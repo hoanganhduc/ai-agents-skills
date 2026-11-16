@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Callable
@@ -241,10 +242,14 @@ def _toolchain_files(directory: Path) -> dict[str, str]:
 MATHLIB_REV = "56a005855ea17e0b0958f73ec801ae140b0a1679"
 BATTERIES_REV = "66e469188fe0" + "a" * 28
 PROOFWIDGETS_REV = "df72b022e558" + "b" * 28
+CLI_REV = "c24fe6078c63" + "c" * 28
 STORE_PACKAGES = {
     "mathlib": (MATHLIB_REV, False),
     "batteries": (BATTERIES_REV, True),
     "proofwidgets": (PROOFWIDGETS_REV, True),
+    # Like the real store's Cli: a dependency only of an executable, with
+    # sources and no .lake/build/lib/lean, so it builds no import root.
+    "Cli": (CLI_REV, True),
 }
 STORE_LAKEFILE = (
     'name = "aas_lean_store"\n'
@@ -268,6 +273,7 @@ STORE_MODULES = {
     ),
     "batteries": ("Batteries.olean", "Batteries/Data/List/Basic.olean"),
     "proofwidgets": ("ProofWidgets/Component/Basic.olean",),
+    "Cli": (),
 }
 MATHLIB_ROOTS = sorted(["Init", "Lake", "Lean", "Std", "Batteries", "Cache", "Mathlib", "ProofWidgets"])
 # A reviewed Mathlib statement. lemma is Mathlib's command, refused in a core challenge.
@@ -291,11 +297,10 @@ def _store_manifest(**changes: Any) -> dict[str, Any]:
 
     entries = []
     for name, (rev, inherited) in STORE_PACKAGES.items():
-        url = (
-            "https://github.com/leanprover-community/mathlib4.git"
-            if name == "mathlib"
-            else f"https://github.com/leanprover-community/{name}"
-        )
+        url = {
+            "mathlib": "https://github.com/leanprover-community/mathlib4.git",
+            "Cli": "https://github.com/leanprover/lean4-cli",
+        }.get(name, f"https://github.com/leanprover-community/{name}")
         entries.append(
             {
                 "url": url,
@@ -341,11 +346,17 @@ def _mathlib_store(
         package = directory / ".lake" / "packages" / name
         (package / ".git").mkdir(parents=True)
         (package / ".git" / "HEAD").write_bytes(f"{rev}\n".encode("ascii"))
+        (package / "README.md").write_bytes(f"# {name}\n".encode("utf-8"))
         library = package / ".lake" / "build" / "lib" / "lean"
         for relative in STORE_MODULES[name]:
             module = library / relative
             module.parent.mkdir(parents=True, exist_ok=True)
             module.write_bytes(f"module file {relative}\n".encode("utf-8"))
+    # Like the real store's batteries/docs/README.md: a symlink that stays inside.
+    docs = directory / ".lake" / "packages" / "batteries" / "docs"
+    docs.mkdir()
+    if hasattr(os, "symlink"):
+        os.symlink(os.path.join("..", "README.md"), docs / "README.md")
     return directory
 
 
@@ -1585,6 +1596,7 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 "lakefile_sha256": _sha256(self.store / "lakefile.toml"),
                 "manifest_sha256": _sha256(self.store / "lake-manifest.json"),
                 "packages": [
+                    {"name": "Cli", "rev": CLI_REV},
                     {"name": "batteries", "rev": BATTERIES_REV},
                     {"name": "mathlib", "rev": MATHLIB_REV},
                     {"name": "proofwidgets", "rev": PROOFWIDGETS_REV},
@@ -1593,7 +1605,13 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 "fingerprint": before[1],
             },
         )
+        # Cli built nothing, so it adds no root; the symlink that stays inside
+        # the store is pinned as a link (the independent inventory above has it).
         self.assertEqual(record["allowed_import_roots"], MATHLIB_ROOTS)
+        if hasattr(os, "symlink"):
+            self.assertTrue(
+                os.path.islink(self.store / ".lake" / "packages" / "batteries" / "docs" / "README.md")
+            )
         self.assertEqual(record["theorem_names"], ["aas_two_add_two_real"])
         self.assertEqual(record["toolchain"]["spec"], DEFAULT_TOOLCHAIN)
         self.assertEqual((out / "Challenge.lean").read_bytes(), MATHLIB_CHALLENGE.encode("utf-8"))
@@ -1656,6 +1674,20 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
             ("another packagesDir", _store_manifest(packagesDir="deps")),
             ("no packages", _store_manifest(packages=[])),
             ("a bad store name", _store_manifest(name="aas lean store")),
+            ("another lakeDir", _store_manifest(lakeDir="build")),
+            (
+                "an absolute configFile",
+                _store_manifest(packages=changed(mathlib, configFile="/opt/elsewhere/lakefile.lean")),
+            ),
+            (
+                "a configFile in another directory",
+                _store_manifest(packages=changed(mathlib, configFile="../elsewhere/lakefile.lean")),
+            ),
+            (
+                "an absolute manifestFile",
+                _store_manifest(packages=changed(batteries, manifestFile="/opt/elsewhere/lake-manifest.json")),
+            ),
+            ("a configFile that is not a string", _store_manifest(packages=changed(batteries, configFile=3))),
             ("a path package", _store_manifest(packages=changed(batteries, type="path"))),
             ("a short revision", _store_manifest(packages=changed(batteries, rev="66e469188fe0"))),
             ("an upper-case revision", _store_manifest(packages=changed(batteries, rev="A" * 40))),
@@ -1804,11 +1836,105 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 "Mathlib.Data.Complex.Basic",
             )
         )
+        if hasattr(os, "symlink"):
+            outside = self.base / "outside"
+            outside.mkdir()
+
+            def moved_out(relative: str, link_to_outside: bool = True) -> Callable[[Path], None]:
+                def change(store: Path) -> None:
+                    place = store / relative
+                    target = outside / f"{store.name}-{place.name}"
+                    place.rename(target)
+                    os.symlink(target if link_to_outside else os.path.relpath(target, place.parent), place)
+
+                return change
+
+            def inside_link(relative: str) -> Callable[[Path], None]:
+                def change(store: Path) -> None:
+                    place = store / relative
+                    target = store / f"real-{place.name}"
+                    place.rename(target)
+                    os.symlink(os.path.relpath(target, place.parent), place)
+
+                return change
+
+            def escaping_file_link(store: Path) -> None:
+                secret = outside / f"{store.name}-module.olean"
+                secret.write_bytes(b"module kept outside\n")
+                library = store / packages / "mathlib" / library_path
+                os.symlink(secret, library / "Mathlib" / "Outside.olean")
+
+            library_path = Path(".lake") / "build" / "lib" / "lean"
+            cases += [
+                (
+                    ".lake/packages linked outside the store",
+                    fresh("link-packages-out", moved_out(".lake/packages")),
+                    "workspace_unusable",
+                    ".lake/packages",
+                ),
+                (
+                    ".lake/packages linked inside the store",
+                    fresh("link-packages-in", inside_link(".lake/packages")),
+                    "workspace_unusable",
+                    ".lake/packages",
+                ),
+                (
+                    "a package's .lake linked outside the store",
+                    fresh("link-pkg-lake-out", moved_out(".lake/packages/mathlib/.lake")),
+                    "workspace_package_mismatch",
+                    "mathlib",
+                ),
+                (
+                    "a package's .git linked inside the store",
+                    fresh("link-pkg-git-in", inside_link(".lake/packages/batteries/.git")),
+                    "workspace_package_mismatch",
+                    "batteries",
+                ),
+                (
+                    "a module file linked outside the store",
+                    fresh("link-module-out", escaping_file_link),
+                    "workspace_unusable",
+                    "outside the store",
+                ),
+            ]
         for label, build, kind, detail in cases:
             with self.subTest(case=label):
                 store, source = build()
                 payload, out = self._freeze(store, source=source)
                 self._assert_refused(payload, out, kind, detail)
+
+    def test_out_inside_the_store_is_refused(self) -> None:
+        """The freeze never writes into the store it pins, not even its own output."""
+
+        before = gate._comparator_tree_fingerprint(self.store)
+        for out in (self.store / "frozen", self.store / ".lake" / "frozen"):
+            with self.subTest(out=str(out)):
+                payload = _freeze(
+                    self.source, out, theorems=("aas_two_add_two_real",), workspace=self.store
+                )
+                self._assert_refused(payload, out, "output_dir_unusable", "trusted store")
+        if hasattr(os, "symlink"):
+            alias = self.base / "alias-of-store"
+            os.symlink(self.store, alias)
+            out = alias / "frozen"
+            payload = _freeze(self.source, out, theorems=("aas_two_add_two_real",), workspace=self.store)
+            self._assert_refused(payload, out, "output_dir_unusable", "trusted store")
+        self.assertEqual(gate._comparator_tree_fingerprint(self.store), before)
+
+    def test_the_fingerprint_covers_the_store_directory_itself(self) -> None:
+        """Renaming the store away and back changes its fingerprint (the root's change time).
+
+        Without the root's own stat, a store moved aside for another tree and
+        put back between two checks would pass both.
+        """
+
+        before = gate._comparator_tree_fingerprint(self.store)
+        # Let the coarse kernel clock move on, so the renames get a new change time.
+        time.sleep(0.05)
+        aside = self.base / "store-aside"
+        self.store.rename(aside)
+        aside.rename(self.store)
+        self.assertNotEqual(gate._comparator_tree_fingerprint(self.store), before)
 
     @unittest.skipUnless(os.name == "posix", "symlinks and FIFOs need POSIX")
     def test_a_symlinked_or_special_store_is_refused(self) -> None:
@@ -1890,6 +2016,12 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
             "same user",
             "sudo",
             "not a default",
+            # The review fixes of 2026-11-16: links, Lake paths, outputs, unbuilt modules.
+            "leads outside the store",
+            "configFile",
+            "the store directory itself",
+            "inside the store",
+            "not built",
         ):
             self.assertIn(phrase, section, phrase)
 

@@ -923,7 +923,11 @@ class ComparatorAdmissionTests(unittest.TestCase):
                 record = _core_record(workspace=workspace, allowed_import_roots=list(roots))
                 path, sha = _write_record(self._directory(), record)
                 _assert_refused(
-                    self, lambda: self._admit(path, sha), "tool_unavailable", "unsupported_workspace"
+                    self,
+                    lambda: self._admit(path, sha),
+                    "tool_unavailable",
+                    "unsupported_workspace",
+                    "Mathlib",
                 )
         for axiom in ("Lean.ofReduceBool", "helper._native.native_decide.ax_1_1"):
             with self.subTest(admitted_compiler_trust=axiom):
@@ -1469,7 +1473,8 @@ class ComparatorPayloadTests(unittest.TestCase):
 
         self._use_record(self._record(workspace={"kind": "lake"}))
         payload = self._payload()
-        self._assert_finding(payload, "tool_unavailable", "unsupported_workspace")
+        # The detail names both kinds this gate judges.
+        self._assert_finding(payload, "tool_unavailable", "unsupported_workspace", "Mathlib")
         self._assert_not_called("resolve_comparator_toolchain")
 
     def _use_mathlib(self, store: Path | None = None) -> Path:
@@ -1580,6 +1585,17 @@ class ComparatorPayloadTests(unittest.TestCase):
             payload = self._payload(input_path=inside)
             self._assert_finding(payload, "tool_unavailable", "trusted_workspace_unavailable", "--input")
             self._assert_not_called("bwrap_status", "solution_closure", "_comparator_run")
+        with self.subTest(case="a state directory inside the store"):
+            # A run writes its state, its workspace and its receipt there, which
+            # would change the store it judges against.
+            store = self._use_mathlib()
+            before = gate._comparator_tree_fingerprint(store)
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(store / "state")}):
+                payload = self._payload()
+            self._assert_finding(payload, "tool_unavailable", "trusted_workspace_unavailable", "state")
+            self._assert_not_called("_comparator_run")
+            self.assertEqual(gate._comparator_tree_fingerprint(store), before)
+            self.assertFalse(os.path.lexists(store / "state"))
 
     def test_the_store_roots_shape_the_solution(self) -> None:
         self._use_mathlib()
@@ -1605,6 +1621,28 @@ class ComparatorPayloadTests(unittest.TestCase):
         payload = self._payload(input_path=shadow, solution_modules=["Mathlib.Foo"])
         self._assert_finding(payload, "not_run", "solution_module_invalid", "Mathlib.Foo")
         self._assert_not_called("_comparator_run")
+        # A store module the store has not built cannot be built in the
+        # read-only store, so the run could only fail on the trusted side: it
+        # is refused before the run, no verdict (ProofWidgets has only its
+        # directory, like the real store's).
+        for module in ("ProofWidgets", "Mathlib.Data.Complex.Basic"):
+            with self.subTest(unbuilt=module):
+                unbuilt = _tree(
+                    self.base / f"unbuilt-{module}", {"Solution.lean": f"import {module}\n" + SOLUTION}
+                )
+                payload = self._payload(input_path=unbuilt)
+                self._assert_finding(payload, "not_run", "solution_import_not_allowed", "not built")
+                self.assertIn(module, payload["findings"][0]["detail"])
+                self._assert_not_called("_comparator_run")
+        built = _tree(
+            self.base / "built",
+            {
+                "Sol/Main.lean": "import ProofWidgets.Component.Basic\nimport Sol.Helper\n" + SOLUTION,
+                "Sol/Helper.lean": "import Batteries\ntheorem helper : True := trivial\n",
+            },
+        )
+        payload = self._payload(input_path=built, solution_modules=["Sol.Main"])
+        self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
 
     def test_toolchain_refusals(self) -> None:
         _skip_as_root(self)
@@ -3680,6 +3718,12 @@ def apply(hook, places):
         os.chmod(argument, 0 if action == "locked_directory" else 0o500)
     elif action == "sleep":
         time.sleep(float(argument))
+    elif action == "rename_back":
+        # Another tree could sit at the path in between; the move itself is
+        # what a check must see. The pause lets the coarse clock move on.
+        time.sleep(0.05)
+        os.rename(argument, argument + "-aside")
+        os.rename(argument + "-aside", argument)
     elif action == "interrupt":
         # Ctrl-C reaching the gate, whose process id is the argument.
         os.kill(int(argument), signal.SIGINT)
@@ -4350,14 +4394,38 @@ class ComparatorRunTests(unittest.TestCase):
 
     def test_a_store_change_during_the_run_takes_the_verdict_back(self) -> None:
         self._use_mathlib()
-        plan = _accepted_plan()
-        plan["after"] = [["touch", "{store}/lakefile.toml"]]
-        self._plan(plan)
-        payload = self._judge()
-        self._assert_no_verdict(payload, "trusted_workspace_changed", "during the run")
-        receipt = self._receipt(payload)
-        self.assertEqual(receipt["result"]["comparator_status"], "command_failed")
-        self.assertEqual(self._runs(), [])
+        for label, hook in (
+            ("a touched file", ["touch", "{store}/lakefile.toml"]),
+            # Moved aside and back: every entry below keeps its stat, the
+            # store directory itself does not.
+            ("the store moved aside and back", ["rename_back", "{store}"]),
+        ):
+            with self.subTest(case=label):
+                plan = _accepted_plan()
+                plan["after"] = [hook]
+                self._plan(plan)
+                payload = self._judge()
+                self._assert_no_verdict(payload, "trusted_workspace_changed", "during the run")
+                receipt = self._receipt(payload)
+                self.assertEqual(receipt["result"]["comparator_status"], "command_failed")
+                self.assertEqual(self._runs(), [])
+                # The next run must find the store changed against the record.
+                self._plan(_accepted_plan())
+                payload = self._judge()
+                self.assertEqual(
+                    (payload["comparator_status"], [item["kind"] for item in payload["findings"]]),
+                    ("tool_unavailable", ["trusted_workspace_changed"]),
+                    payload,
+                )
+                self._use_mathlib_again()
+
+    def _use_mathlib_again(self) -> None:
+        """Freeze the challenge again against the store as it now is."""
+
+        shutil.rmtree(self.base / "mathlib-frozen")
+        shutil.rmtree(self.base / "statement")
+        shutil.rmtree(self.base / "store")
+        self._use_mathlib()
 
     def test_processes_get_a_private_umask(self) -> None:
         """lake resolve-deps and the judge start with umask 077, whatever the gate's umask is.
@@ -5495,6 +5563,30 @@ class RealMathlibComparatorTests(unittest.TestCase):
             {"Solution.lean": REAL_MATHLIB_HEADER + REAL_MATHLIB_STATEMENT + " := by\n  sorry\n"},
         )
         self._assert_result(payload, "rejected", "forbidden_axiom", "Illegal axiom detected: 'sorryAx'")
+
+    def test_an_unbuilt_store_module_is_refused_before_the_run(self) -> None:
+        """The real store has ProofWidgets/ but no ProofWidgets.olean (review finding of 2026-11-16).
+
+        Before the fix this valid proof came back rejected / build_failed: the
+        sandbox could not build the module into the read-only store.
+        """
+
+        payload = self._judge(
+            "unbuilt",
+            {
+                "Solution.lean": "import ProofWidgets\n"
+                + REAL_MATHLIB_HEADER
+                + REAL_MATHLIB_STATEMENT
+                + " := by norm_num\n"
+            },
+        )
+        self.assertEqual(
+            (payload["comparator_status"], [item["kind"] for item in payload["findings"]]),
+            ("not_run", ["solution_import_not_allowed"]),
+            payload,
+        )
+        self.assertIn("not built", payload["findings"][0]["detail"])
+        self.assertEqual(payload["receipt"], {"path": "", "sha256": ""})
 
     def test_a_local_mathlib_module_is_refused_before_the_run(self) -> None:
         payload = self._judge(

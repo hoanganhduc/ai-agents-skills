@@ -570,7 +570,9 @@ the run with its status and finding, and nothing after it runs.
    (`solution_shadows_trusted_module`). Any other import must be a file of
    `--input` and must not be `AASChallenge`, `AASSolution` or `lakefile`
    (`solution_import_not_allowed`); a `Mathlib` import of a core record
-   lands here. Every
+   lands here. For a Mathlib record, an import of a store module the store
+   has not built is refused too (`solution_import_not_allowed`), since the
+   sandbox cannot build it into the read-only store. Every
    file is a regular file with one link, under directories that are not
    symlinks, in UTF-8 that the scanner's lexer reads to its end
    (`solution_file_unsafe`). The walk refuses a solution of more than 240
@@ -582,7 +584,8 @@ the run with its status and finding, and nothing after it runs.
    `$XDG_STATE_HOME/ai-agents-skills/comparator` when `XDG_STATE_HOME` is an
    absolute path, and `~/.local/state/ai-agents-skills/comparator`
    otherwise. It must lie outside `--input` (`state_dir_inside_input`,
-   `not_run`). Then the host:
+   `not_run`) and, for a Mathlib record, outside the trusted store
+   (`trusted_workspace_unavailable`, `tool_unavailable`). Then the host:
    - The state directory, its `receipts/` and its `runs/` are made, or set,
      `0700`. Missing parents are made `0700`, and parents that already exist
      keep their mode. A symlink or a file in place of one of the three is
@@ -902,21 +905,31 @@ judge. The freeze reads the store, never writes to it, and refuses, writing
 nothing, when:
 
 - the store is missing, a symlink, not a directory, the source's directory
-  or inside it, or one of its files cannot be read (`workspace_unusable`);
+  or inside it, or one of its files cannot be read; its `.lake` or
+  `.lake/packages` is not a plain directory; or a symlink in it
+  leads outside the store, so what the link reaches would not be pinned. A
+  link that stays inside, such as Batteries' `docs/README.md`, is pinned as
+  a link (`workspace_unusable`);
 - its `lean-toolchain` names another release than `--toolchain`
   (`workspace_toolchain_mismatch`);
 - its `lake-manifest.json` is not one `lake update` writes for git packages:
-  a Lake package name, `packagesDir` `.lake/packages`, distinct git packages
-  with 40-hex revisions and no `subDir`, and `mathlib` as the store's own
-  requirement (`workspace_manifest_invalid`);
-- a package is not a directory of its own under `.lake/packages`, or its
-  `.git/HEAD` is not the manifest's revision (`workspace_package_mismatch`);
+  a Lake package name, `packagesDir` `.lake/packages`, `lakeDir` `.lake`,
+  distinct git packages with 40-hex revisions, no `subDir`, and a
+  `configFile` and `manifestFile` that are plain file names, since Lake
+  loads them from the package's directory and a path would let it load a
+  file the store does not pin; and `mathlib` as the store's own requirement
+  (`workspace_manifest_invalid`);
+- a package, its `.git` or a directory of its `.lake/build/lib/lean` is not
+  a plain directory, or its `.git/HEAD` is not the manifest's revision
+  (`workspace_package_mismatch`);
 - the import roots the packages build, the top-level `X.olean` files and
   directories of each `.lake/build/lib/lean`, are not one-component Lean
   names, are core roots or module names the comparator workspace owns, or
   are built by two packages (`workspace_import_roots_invalid`);
 - the store changes while the freeze reads it
-  (`workspace_changed_during_freeze`).
+  (`workspace_changed_during_freeze`);
+- `--out` lies inside the store, by real path, since the freeze never writes
+  into the store it pins (`output_dir_unusable`).
 
 A challenge frozen this way may import any module the store's packages
 build (`challenge_import_not_trusted` otherwise) and may use `lemma`, which
@@ -925,13 +938,22 @@ store's absolute `path`, `lakefile_sha256` and `manifest_sha256`,
 `packages` as `{name, rev}` sorted by name, `inventory_sha256` and
 `fingerprint`. `inventory_sha256` is the sha256 of a sorted walk of the
 whole store that hashes every file (about two minutes for Mathlib).
-`fingerprint` is a stat walk over each entry's path, mode, size,
-modification time and change time. `allowed_import_roots` adds the
+`fingerprint` is a stat walk over the store directory itself (mode, inode,
+modification time and change time) and over each entry's path, mode, size,
+modification time and change time. The store directory's own stat catches
+a store moved aside for another tree and moved back, which leaves every
+entry below unchanged. `allowed_import_roots` adds the
 packages' roots, such as `Mathlib`, `Batteries`, `Aesop`, `Qq` and
 `ProofWidgets`, to the core roots.
 
 Each run checks the store against the record before the sandbox starts
-(`trusted_workspace_unavailable`, `trusted_workspace_changed`), works in a
+(`trusted_workspace_unavailable`, `trusted_workspace_changed`). It refuses,
+before the run, a state directory inside the store
+(`trusted_workspace_unavailable`), and a solution import of a store module
+that the store has not built (`solution_import_not_allowed`, `not_run`): the
+real store has, for one, `ProofWidgets/` but no `ProofWidgets.olean`, and the
+sandbox cannot build a module that is not built into the read-only store, so
+the build would fail for a reason that is not the solution's. It works in a
 workspace whose `.lake/packages` links to the store, binds the store
 read-only into every sandboxed step, and checks after the run that the store
 did not change (`trusted_workspace_changed`). Any change to the store after

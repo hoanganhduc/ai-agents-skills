@@ -183,10 +183,12 @@ STORE_LAKEFILE = "lakefile.toml"
 STORE_MANIFEST = "lake-manifest.json"
 # Where lake update puts the store's packages, relative to the store.
 STORE_PACKAGES_DIR = ".lake/packages"
-# A Lake package or workspace name as a store's manifest may hold it, and a
-# git revision as Lake pins it.
+# A Lake package or workspace name as a store's manifest may hold it, a git
+# revision as Lake pins it, and a package's configFile or manifestFile: a
+# plain file name in the package's directory, never a path elsewhere.
 _STORE_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _GIT_REV_RE = re.compile(r"[0-9a-f]{40}")
+_STORE_FILE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 # `leanprover/lean4:vX.Y.Z` names one stable release, and a stable release's
 # `lean --version` banner starts `Lean (version X.Y.Z, `. The digits are ASCII
 # on purpose: \d also matches other scripts' digits, which int() accepts.
@@ -3942,6 +3944,18 @@ def challenge_freeze_payload(
         out_info, out_problem = _challenge_output_dir(out_dir)
         if out_problem:
             findings.append({"kind": "output_dir_unusable", "detail": out_problem})
+        if store is not None:
+            # The freeze never writes into the store it pins, by real path.
+            out_real = Path(os.path.realpath(out_dir))
+            store_real = Path(os.path.realpath(store.path))
+            if out_real == store_real or store_real in out_real.parents:
+                findings.append(
+                    {
+                        "kind": "output_dir_unusable",
+                        "detail": f"{out_dir} lies inside the trusted store, which the freeze never "
+                        "writes to",
+                    }
+                )
         if findings:
             return payload
 
@@ -4077,11 +4091,12 @@ def _store_pins(store: Path, *, toolchain: str, source_dir: Path) -> _StorePins:
     source's directory nor inside it. Its fingerprint is taken first, so
     _store_identity can tell whether anything changed while it was read.
     Its lean-toolchain must name ``toolchain``; its lake-manifest.json must
-    pass _store_manifest_document; each package must be a directory of its
-    own whose .git/HEAD is the manifest's revision; and the import roots the
-    packages build must be one-component Lean names that are neither core
-    roots nor module names the comparator workspace owns, each built by one
-    package only.
+    pass _store_manifest_document; .lake, .lake/packages, each package, its
+    .git and the directories of its .lake/build/lib/lean that exist must be
+    plain directories, never symlinks; each package's .git/HEAD must be the
+    manifest's revision; and the import roots the packages build must be
+    one-component Lean names that are neither core roots nor module names
+    the comparator workspace owns, each built by one package only.
     """
 
     path = Path(os.path.abspath(store))
@@ -4125,22 +4140,30 @@ def _store_pins(store: Path, *, toolchain: str, source_dir: Path) -> _StorePins:
             f"the store's lean-toolchain names {spec!r}, not the record's {toolchain}",
         )
     manifest = _store_manifest_document(texts[STORE_MANIFEST])
+    # Lake reaches the packages through these two directories, so they must
+    # be the store's own: a symlink, even one that stays inside, is refused.
+    for relative in (".lake", STORE_PACKAGES_DIR):
+        if _directory_kind(path.joinpath(*relative.split("/"))) != "directory":
+            raise WorkspaceRefusal(
+                "workspace_unusable",
+                f"{relative} is not a plain directory of the store (missing, a symlink or a file)",
+            )
     packages_dir = path.joinpath(*STORE_PACKAGES_DIR.split("/"))
     roots: dict[str, Path] = {}
     owners: dict[str, str] = {}
     for entry in manifest["packages"]:
         name, rev = entry["name"], entry["rev"]
         package = packages_dir / name
-        try:
-            package_info = os.lstat(package)
-        except OSError as exc:
-            raise WorkspaceRefusal(
-                "workspace_package_mismatch", f"{name}: {package} cannot be examined: {exc}"
-            ) from exc
-        if not stat.S_ISDIR(package_info.st_mode):
+        if _directory_kind(package) != "directory":
             raise WorkspaceRefusal(
                 "workspace_package_mismatch",
-                f"{name}: {package} is not a directory of its own (a symlink or a file)",
+                f"{name}: {package} is not a plain directory of the store (missing, a symlink "
+                "or a file)",
+            )
+        if _directory_kind(package / ".git") != "directory":
+            raise WorkspaceRefusal(
+                "workspace_package_mismatch",
+                f"{name}: .git is not a plain directory of the package (missing, a symlink or a file)",
             )
         try:
             head = stable_regular_file_bytes(
@@ -4155,8 +4178,23 @@ def _store_pins(store: Path, *, toolchain: str, source_dir: Path) -> _StorePins:
                 "workspace_package_mismatch",
                 f"{name}: .git/HEAD is not the manifest's revision {rev}",
             )
-        library = package / ".lake" / "build" / "lib" / "lean"
-        for root in _store_package_roots(library, name):
+        # .lake/build/lib/lean, one plain directory after another; a package
+        # that built nothing stops at the first missing one and has no root.
+        library: Path | None = package
+        for part in (".lake", "build", "lib", "lean"):
+            assert library is not None
+            library = library / part
+            kind = _directory_kind(library)
+            if kind == "missing":
+                library = None
+                break
+            if kind != "directory":
+                raise WorkspaceRefusal(
+                    "workspace_package_mismatch",
+                    f"{name}: {library.relative_to(package).as_posix()} is not a plain directory "
+                    "(a symlink or a file)",
+                )
+        for root in _store_package_roots(library, name) if library is not None else []:
             if not valid_lean_name(root) or root in CORE_IMPORT_ROOTS or _comparator_reserved_module(root):
                 raise WorkspaceRefusal(
                     "workspace_import_roots_invalid",
@@ -4183,14 +4221,32 @@ def _store_pins(store: Path, *, toolchain: str, source_dir: Path) -> _StorePins:
     )
 
 
+def _directory_kind(path: Path) -> str:
+    """"directory" for a plain directory, "missing" when nothing is there, "other" otherwise.
+
+    lstat, so a symlink to a directory is "other".
+    """
+
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "other"
+    return "directory" if stat.S_ISDIR(info.st_mode) else "other"
+
+
 def _store_manifest_document(data: bytes) -> dict[str, Any]:
     """The store's lake-manifest.json, checked as a Mathlib store's (design D2).
 
     It is a JSON object whose name is a Lake package name, whose packagesDir,
-    when present, is .lake/packages, and whose packages are git packages with
-    distinct names, a 40-hex rev, a string url, a boolean inherited, an
-    inputRev that is a string or null, and no subDir. mathlib is among them as
-    the store's own requirement (inherited false). Anything else raises
+    when present, is .lake/packages, whose lakeDir, when present, is .lake,
+    and whose packages are git packages with distinct names, a 40-hex rev, a
+    string url, a boolean inherited, an inputRev that is a string or null, no
+    subDir, and a configFile and a manifestFile, when given, that are plain
+    file names: Lake loads them from the package's directory, and a path would
+    let it load a file the store does not pin. mathlib is among them as the
+    store's own requirement (inherited false). Anything else raises
     WorkspaceRefusal with workspace_manifest_invalid.
     """
 
@@ -4208,6 +4264,8 @@ def _store_manifest_document(data: bytes) -> dict[str, Any]:
         raise invalid("name is not a Lake package name")
     if manifest.get("packagesDir", STORE_PACKAGES_DIR) != STORE_PACKAGES_DIR:
         raise invalid(f"packagesDir is not {STORE_PACKAGES_DIR}")
+    if manifest.get("lakeDir", ".lake") != ".lake":
+        raise invalid("lakeDir is not .lake")
     packages = manifest.get("packages")
     if not isinstance(packages, list) or not packages:
         raise invalid("packages is not a non-empty list")
@@ -4235,6 +4293,12 @@ def _store_manifest_document(data: bytes) -> dict[str, Any]:
             raise invalid(f"{label}'s inputRev is neither a string nor null")
         if entry.get("subDir") is not None:
             raise invalid(f"{label} lies in a subDir of its repository")
+        for key in ("configFile", "manifestFile"):
+            value = entry.get(key)
+            if value is not None and not (
+                isinstance(value, str) and _STORE_FILE_NAME_RE.fullmatch(value)
+            ):
+                raise invalid(f"{label}'s {key} is not a plain file name in the package's directory")
     mathlib = [entry for entry in packages if entry["name"] == "mathlib"]
     if not mathlib:
         raise invalid("no package is mathlib")
@@ -4321,8 +4385,10 @@ def store_inventory_sha256(root: Path) -> str:
     regular file, read once through O_NOFOLLOW and bound to its lstat, and
     ["l", path, target] for a symlink, with POSIX relative paths and the
     mode's permission bits. The digest is the sha256 of the compact ASCII
-    JSON list. Any other kind of entry, or one that cannot be read, raises
-    WorkspaceRefusal; a file that changes while it is read gives
+    JSON list. A symlink must lead to a place inside the store, so whatever a
+    link reaches is pinned where it lies; one that leads outside the store,
+    any other kind of entry, or one that cannot be read raises
+    WorkspaceRefusal, and a file that changes while it is read gives
     workspace_changed_during_freeze.
     """
 
@@ -4331,6 +4397,7 @@ def store_inventory_sha256(root: Path) -> str:
 
     entries: list[list[Any]] = []
     relative = ""
+    root_real = os.path.realpath(root)
     try:
         for directory, directories, files in os.walk(root, onerror=fail):
             directories.sort()
@@ -4340,6 +4407,13 @@ def store_inventory_sha256(root: Path) -> str:
                 info = os.lstat(path)
                 mode = stat.S_IMODE(info.st_mode)
                 if stat.S_ISLNK(info.st_mode):
+                    resolved = os.path.realpath(path)
+                    if resolved != root_real and not resolved.startswith(root_real + os.sep):
+                        raise WorkspaceRefusal(
+                            "workspace_unusable",
+                            f"{relative} is a symlink that leads outside the store, so what it "
+                            "reaches would not be pinned",
+                        )
                     entries.append(["l", relative, os.readlink(path)])
                 elif stat.S_ISDIR(info.st_mode):
                     entries.append(["d", relative, mode])
@@ -4728,6 +4802,8 @@ def comparator_payload(
                 )
 
         closure = solution_closure(input_root, solution_modules, record["allowed_import_roots"])
+        if mathlib:
+            _check_store_imports(closure, record["workspace"])
         files = {relative: hashlib.sha256(data).hexdigest() for relative, data in closure.items()}
         modules = sorted(set(solution_modules))
         payload["solution"].update(modules=modules, files=files, digest=files_digest(files))
@@ -4741,6 +4817,15 @@ def comparator_payload(
                 "state_dir_inside_input",
                 f"the comparator state directory {state_root} lies inside --input",
             )
+        if store:
+            store_real = Path(os.path.realpath(store))
+            if state_real == store_real or store_real in state_real.parents:
+                return fail(
+                    "tool_unavailable",
+                    "trusted_workspace_unavailable",
+                    f"the comparator state directory {state_root} lies inside the trusted store, "
+                    "which a run must leave unchanged",
+                )
         _comparator_run(
             payload,
             ComparatorContext(
@@ -4945,7 +5030,7 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
             "unsupported_workspace",
             (
                 f"the record's workspace is {json.dumps(workspace, sort_keys=True)}; "
-                'this gate judges only {"kind": "core"}'
+                'this gate judges {"kind": "core"} and Mathlib workspaces'
             )[:500],
         )
     if record["allowed_import_roots"] != list(CORE_IMPORT_ROOTS):
@@ -5012,6 +5097,45 @@ def _check_mathlib_workspace(
             raise invalid(
                 f"allowed_import_roots holds {root!r}, which is not a one-component module root"
             )
+
+
+def _check_store_imports(closure: dict[str, bytes], workspace: dict[str, Any]) -> None:
+    """Refuse a solution import of a store module the store has not built (no verdict).
+
+    The sandbox binds the store read-only, so Lake cannot build such a module
+    there, and the solution's build would fail for a reason on the trusted
+    side, not the solution's. Each import of a closure file under a root the
+    store's packages build must have its .olean in that package's
+    .lake/build/lib/lean; otherwise solution_import_not_allowed, not_run. The
+    roots come from the store step 3b has just checked.
+    """
+
+    packages_dir = Path(workspace["path"]).joinpath(*STORE_PACKAGES_DIR.split("/"))
+    roots: dict[str, Path] = {}
+    for package in workspace["packages"]:
+        library = packages_dir / package["name"] / ".lake" / "build" / "lib" / "lean"
+        try:
+            package_roots = _store_package_roots(library, package["name"])
+        except WorkspaceRefusal as exc:
+            raise ComparatorRefusal(
+                "tool_unavailable", "trusted_workspace_changed", exc.detail
+            ) from exc
+        for root in package_roots:
+            roots.setdefault(root, library)
+    for relative, data in closure.items():
+        stripped, _ = _strip_comments_and_strings(data.decode("utf-8"))
+        for module in imported_modules(stripped):
+            root = module.split(".", 1)[0]
+            if root not in roots or root in CORE_IMPORT_ROOTS:
+                continue
+            *parts, name = module.split(".")
+            if not _regular_file(roots[root].joinpath(*parts, name + ".olean")):
+                raise ComparatorRefusal(
+                    "not_run",
+                    "solution_import_not_allowed",
+                    f"{relative} imports {module}, which the trusted store has not built; the "
+                    "sandbox cannot build it into the read-only store",
+                )
 
 
 def _check_trusted_store(workspace: dict[str, Any], input_root: Path) -> tuple[bytes, str]:
@@ -6827,13 +6951,21 @@ def _comparator_tree_fingerprint(root: Path) -> str:
 
     The change time catches a change whose modification time was set back: a
     process of the user can set mtime, but not ctime. The walk never follows a
-    symlink, and an entry or a directory it cannot read raises OSError.
+    symlink, and an entry or a directory it cannot read raises OSError. It
+    starts with ``root`` itself (mode, inode, mtime and ctime), so a tree
+    moved aside for another one and moved back between two walks, which
+    leaves every entry below unchanged, changes the fingerprint too: a
+    rename gives the moved directory a new change time.
     """
 
     def fail(error: OSError) -> None:
         raise error
 
     hasher = hashlib.sha256()
+    info = os.lstat(root)
+    hasher.update(
+        f".\0{info.st_mode}\0{info.st_ino}\0{info.st_mtime_ns}\0{info.st_ctime_ns}\n".encode("ascii")
+    )
     for directory, directories, files in os.walk(root, onerror=fail):
         directories.sort()
         for name in sorted(directories + files):
