@@ -2027,6 +2027,11 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
             self._assert_refused(payload, out, "output_dir_unusable", "trusted store")
         self.assertEqual(gate._comparator_tree_fingerprint(self.store), before)
 
+    @unittest.skipUnless(
+        os.name == "posix",
+        "st_ctime is a change time only on POSIX (Windows gives the creation time), and the "
+        "comparator that relies on it runs only on Linux",
+    )
     def test_the_fingerprint_covers_the_store_directory_itself(self) -> None:
         """Renaming the store away and back changes its fingerprint (the root's change time).
 
