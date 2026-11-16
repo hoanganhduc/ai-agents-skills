@@ -344,8 +344,11 @@ so the same inputs and the same toolchain bytes always give the same bytes:
   relative to the toolchain directory, such as `bin/lake` or
   `lib/lean/libleanshared.so`, as read from the installed toolchain at freeze
   time;
-- `workspace`: `{"kind": "core"}`;
-- `allowed_import_roots`: `Init`, `Lake`, `Lean` and `Std`;
+- `workspace`: `{"kind": "core"}`, or, with `--workspace <store>`, the
+  trusted Mathlib store the challenge imports from (see "Trusted
+  workspaces");
+- `allowed_import_roots`: `Init`, `Lake`, `Lean` and `Std`, plus, with
+  `--workspace`, the import roots the store's packages build;
 - `schema_version`.
 
 Lists are sorted and de-duplicated. The JSON has sorted keys, compact
@@ -527,14 +530,25 @@ the run with its status and finding, and nothing after it runs.
    - `Challenge.lean` hashes to the record's `challenge_sha256`
      (`challenge_mismatch`).
 
-   A record whose `workspace` is not `{"kind": "core"}` gives
-   `unsupported_workspace` (`tool_unavailable`): only the core profile runs.
+   A record whose `workspace` is neither `{"kind": "core"}` nor a Mathlib
+   workspace of the shape `challenge-freeze --workspace` writes gives
+   `unsupported_workspace` (`tool_unavailable`). A Mathlib workspace must
+   hold exactly its seven keys, an absolute path, its digests as 64 hex
+   digits and its packages sorted by name with 40-hex revisions, mathlib
+   among them; its `allowed_import_roots` must hold the core roots and only
+   one-component module names (`challenge_record_invalid`).
 3. The toolchain the record names is found as in "Comparator readiness",
    outside `--input`. A release older than v4.35.0, a release candidate or a
    nightly gives `unsupported_toolchain` before any tool runs. The
    attestation must succeed (`toolchain_unavailable`), and its file digests
    and `lean --version` must equal the record's (`toolchain_changed`, naming
    up to five differing paths); both give `tool_unavailable`.
+   For a Mathlib record, the trusted store comes next (see "Trusted
+   workspaces"). It must be a directory at the record's path, not a symlink,
+   and neither `--input` nor inside it (`trusted_workspace_unavailable`). Its
+   `lakefile.toml` and `lake-manifest.json` must have the record's digests,
+   and a stat walk of the whole store must give the record's fingerprint
+   (`trusted_workspace_changed`). Both give `tool_unavailable`.
 4. The sandbox: `bwrap`, found as in "Comparator readiness", reports 0.12.0
    or later to `bwrap --version`, its preflight starts, and its binary is
    hashed (`sandbox_unavailable`, `tool_unavailable`).
@@ -544,16 +558,19 @@ the run with its status and finding, and nothing after it runs.
 6. The solution gives `not_run` when one of these fails. Each
    `--solution-module` is a valid Lean name without a `_root_` component; it
    is not `AASChallenge`, `AASSolution` or `lakefile`, nor a name below the
-   first two, and it does not lie under `Init`, `Lake`, `Lean` or `Std`
+   first two, and it does not lie under `Init`, `Lake`, `Lean`, `Std` or,
+   for a Mathlib record, a root of the trusted store
    (`solution_module_invalid`). Module `A.B` is the file `A/B.lean` of
    `--input` (`solution_module_missing` when it is not there). From the named
    modules the verb walks the local imports breadth first and reads each
    file once; those bytes are what the run gets. An import under `Init`,
-   `Lake`, `Lean` or `Std` comes from the toolchain and is never copied, and
+   `Lake`, `Lean` or `Std` comes from the toolchain, and one under a root of
+   a Mathlib record's store comes from the store; neither is ever copied, and
    a file of `--input` at that module's path is refused
    (`solution_shadows_trusted_module`). Any other import must be a file of
    `--input` and must not be `AASChallenge`, `AASSolution` or `lakefile`
-   (`solution_import_not_allowed`); a `Mathlib` import lands here. Every
+   (`solution_import_not_allowed`); a `Mathlib` import of a core record
+   lands here. Every
    file is a regular file with one link, under directories that are not
    symlinks, in UTF-8 that the scanner's lexer reads to its end
    (`solution_file_unsafe`). The walk refuses a solution of more than 240
@@ -604,7 +621,13 @@ the solution arrives (`workspace_setup_failed`, `command_failed`, when that
 fails or writes no manifest). Then come `AASChallenge.lean`, the frozen
 challenge bytes, the solution files exactly as the checks read them, and
 `AASSolution.lean`. The files the gate writes are `0600` and its directories
-`0700`.
+`0700`. A Mathlib run differs before the solution arrives: `lakefile.toml`
+takes the store's package name and requires `mathlib` as the store's
+manifest records it, `lake-manifest.json` is the store's own, as the
+trusted-store check read it, and `.lake/packages` is a symlink to the
+store's packages. No `lake resolve-deps` runs on the host, where the store is
+writable; the judge resolves inside the sandbox, where the wrapper binds the
+store read-only.
 
 - `lakefile.toml` is TOML, so no configuration code runs. It declares the
   library `AASChallenge` and the library `AASSolution`, whose `roots` name
@@ -765,6 +788,8 @@ change gives `command_failed`, whatever the judge said:
 - `toolchain_changed_during_verification`: the toolchain's pinned files, or a
   stat walk of its whole tree (path, mode, size, modification time and change
   time, which a user process cannot set back);
+- `trusted_workspace_changed`: for a Mathlib run, a stat walk of the trusted
+  store against the one the check before the run took;
 - `sandbox_changed_during_verification`: the sandbox wrapper, its
   `wrapper.json` or the bwrap;
 - `challenge_changed_during_verification`: the record, its `Challenge.lean`
@@ -805,6 +830,14 @@ The payload's `limitations` always lists:
   this only after the fact
 - core profile: imports outside Init, Std, Lean and Lake are refused
 
+A run against a Mathlib record lists, in place of the core-profile line:
+
+- Mathlib profile: imports outside Init, Std, Lean, Lake and the trusted
+  store's package roots are refused
+- the trusted store is checked by digests at freeze time and by a stat walk
+  before and after each run; a process of the same user can still change it
+  between the checks, which only the next check detects
+
 Without a memory limit, which is the default, it adds "no memory limit was
 applied". Two more limits hold:
 
@@ -822,6 +855,97 @@ applied". Two more limits hold:
 - `doctor`'s `has_comparator` reads directory listings only, so it can say
   `true` for a toolchain whose attestation fails. The comparator's own checks
   of the record's toolchain decide whether a run starts.
+
+### Trusted workspaces
+
+A challenge that imports Mathlib is frozen against a trusted store: a
+directory that holds Mathlib and its dependencies, already built for the
+record's toolchain. Its owner builds it once, outside any project an agent
+works in; the gate only reads it. For Lean v4.35.0:
+
+```bash
+TC="$HOME/.elan/toolchains/leanprover--lean4---v4.35.0"
+STORE="$HOME/.local/share/ai-agents-skills/lean-store/v4.35.0-mathlib-56a0058"
+mkdir -p -m 0700 "$STORE" && cd "$STORE"
+printf 'leanprover/lean4:v4.35.0\n' > lean-toolchain
+cat > lakefile.toml <<'TOML'
+name = "aas_lean_store"
+version = "0.1.0"
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+rev = "56a005855ea17e0b0958f73ec801ae140b0a1679"
+TOML
+env -i PATH="$TC/bin:/usr/bin:/bin" HOME="$HOME" LANG=C.UTF-8 "$TC/bin/lake" update
+env -i PATH="$TC/bin:/usr/bin:/bin" HOME="$HOME" LANG=C.UTF-8 "$TC/bin/lake" build --no-build Mathlib
+```
+
+The commit is Mathlib's tag `v4.35.0`, whose own `lean-toolchain` is
+v4.35.0. `lake update` clones Mathlib and its dependencies and downloads
+their built files through Mathlib's update hook, and then
+`lake build --no-build Mathlib` must report every target up to date. Running
+the toolchain's own `lake` under `env -i` keeps elan and stray `LEAN*` and
+`LAKE*` variables out. The download cache the hook leaves, about 450 MB
+under `~/.cache/mathlib`, can be removed afterwards.
+
+What was measured on the aarch64 host this was written on (4 cores,
+2026-11-11 and 2026-11-16), as a guide, not as a setting: the store takes
+7.3 GB, of which Mathlib is 6.9 GB; `lake update` took 2 min 41 s with a
+peak of about 1 GB; a judge run took 45 to 65 s with the store's modules
+already cached by the system and about 170 s cold, with a peak of about
+1 GB warm and 6 GB cold. No Mathlib run has a default timeout, memory limit
+or disk floor; `--timeout`, `--memory-limit` and `--min-free-disk` set them.
+
+Freeze with `challenge-freeze --workspace <store>`, on the host that will
+judge. The freeze reads the store, never writes to it, and refuses, writing
+nothing, when:
+
+- the store is missing, a symlink, not a directory, the source's directory
+  or inside it, or one of its files cannot be read (`workspace_unusable`);
+- its `lean-toolchain` names another release than `--toolchain`
+  (`workspace_toolchain_mismatch`);
+- its `lake-manifest.json` is not one `lake update` writes for git packages:
+  a Lake package name, `packagesDir` `.lake/packages`, distinct git packages
+  with 40-hex revisions and no `subDir`, and `mathlib` as the store's own
+  requirement (`workspace_manifest_invalid`);
+- a package is not a directory of its own under `.lake/packages`, or its
+  `.git/HEAD` is not the manifest's revision (`workspace_package_mismatch`);
+- the import roots the packages build, the top-level `X.olean` files and
+  directories of each `.lake/build/lib/lean`, are not one-component Lean
+  names, are core roots or module names the comparator workspace owns, or
+  are built by two packages (`workspace_import_roots_invalid`);
+- the store changes while the freeze reads it
+  (`workspace_changed_during_freeze`).
+
+A challenge frozen this way may import any module the store's packages
+build (`challenge_import_not_trusted` otherwise) and may use `lemma`, which
+Mathlib defines. Its record's `workspace` holds `kind` `mathlib`, the
+store's absolute `path`, `lakefile_sha256` and `manifest_sha256`,
+`packages` as `{name, rev}` sorted by name, `inventory_sha256` and
+`fingerprint`. `inventory_sha256` is the sha256 of a sorted walk of the
+whole store that hashes every file (about two minutes for Mathlib).
+`fingerprint` is a stat walk over each entry's path, mode, size,
+modification time and change time. `allowed_import_roots` adds the
+packages' roots, such as `Mathlib`, `Batteries`, `Aesop`, `Qq` and
+`ProofWidgets`, to the core roots.
+
+Each run checks the store against the record before the sandbox starts
+(`trusted_workspace_unavailable`, `trusted_workspace_changed`), works in a
+workspace whose `.lake/packages` links to the store, binds the store
+read-only into every sandboxed step, and checks after the run that the store
+did not change (`trusted_workspace_changed`). Any change to the store after
+the freeze changes its fingerprint, even an update, a rebuild, a copy, a
+restore, a `chmod` or a `touch`, so each record frozen against it
+needs a new freeze. Freeze only once the store is final.
+
+The store, like the toolchain, belongs to the same user who runs the
+agents, and a process of that user can change it. The digests and the stat
+walk detect a change at the next check; they cannot prevent one. A harder
+store would be owned by root and only readable by that user. Setting that up
+needs sudo, is not a default, and was not tested here: git refuses to work in
+a repository another user owns unless `safe.directory` allows it, and Lake
+reads each package's revision with git.
 
 ### Bounds the agent chose
 

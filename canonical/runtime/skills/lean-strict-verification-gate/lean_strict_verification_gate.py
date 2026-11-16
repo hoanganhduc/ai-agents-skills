@@ -18,7 +18,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 
 # The three pattern tables below are frozen. They are an advisory preflight for
@@ -161,6 +161,32 @@ CHALLENGE_RECORD_KEYS = frozenset(
         "allowed_import_roots",
     }
 )
+# A challenge frozen against a trusted Mathlib store (N3 S4): a directory its
+# owner built once with lake update (SKILL.md, "Trusted workspaces"), which
+# the gate never writes to. Its workspace object in a record has exactly
+# these keys: where the store is, the digests of its lakefile.toml and
+# lake-manifest.json, its packages at their revisions, the digest of a full
+# inventory and a stat-walk fingerprint.
+MATHLIB_WORKSPACE_KEYS = frozenset(
+    {
+        "kind",
+        "path",
+        "lakefile_sha256",
+        "manifest_sha256",
+        "packages",
+        "inventory_sha256",
+        "fingerprint",
+    }
+)
+STORE_TOOLCHAIN_FILE = "lean-toolchain"
+STORE_LAKEFILE = "lakefile.toml"
+STORE_MANIFEST = "lake-manifest.json"
+# Where lake update puts the store's packages, relative to the store.
+STORE_PACKAGES_DIR = ".lake/packages"
+# A Lake package or workspace name as a store's manifest may hold it, and a
+# git revision as Lake pins it.
+_STORE_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_GIT_REV_RE = re.compile(r"[0-9a-f]{40}")
 # `leanprover/lean4:vX.Y.Z` names one stable release, and a stable release's
 # `lean --version` banner starts `Lean (version X.Y.Z, `. The digits are ASCII
 # on purpose: \d also matches other scripts' digits, which int() accepts.
@@ -243,6 +269,14 @@ COMPARATOR_LIMITATIONS = (
     "the solution's own build directory is writable inside the sandbox, so a solution can "
     "fill the disk; --min-free-disk, when set, and the cleanup bound this only after the fact",
     "core profile: imports outside Init, Std, Lean and Lake are refused",
+)
+# A run against a Mathlib record puts these lines where the core line stands.
+COMPARATOR_MATHLIB_LIMITATIONS = (
+    "Mathlib profile: imports outside Init, Std, Lean, Lake and the trusted store's package "
+    "roots are refused",
+    "the trusted store is checked by digests at freeze time and by a stat walk before and "
+    "after each run; a process of the same user can still change it between the checks, "
+    "which only the next check detects",
 )
 # The comparator's sandbox wrapper logs each step it runs or refuses as one
 # line: a JSON object with exactly these keys. The log is capped in lines and
@@ -507,6 +541,15 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     freeze.add_argument(
+        "--workspace",
+        default=None,
+        help=(
+            "trusted Mathlib store the challenge imports from, built with lake update for "
+            "--toolchain; the record pins it (see SKILL.md, Trusted workspaces). Without it the "
+            "challenge is core: Init, Std, Lean and Lake only"
+        ),
+    )
+    freeze.add_argument(
         "--out",
         required=True,
         help="directory for Challenge.lean and challenge.json: absent under an existing parent, or empty",
@@ -755,6 +798,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_compiler_trust=bool(args.allow_compiler_trust),
             paranoid=bool(args.paranoid),
             toolchain=args.toolchain,
+            workspace=Path(args.workspace) if args.workspace is not None else None,
         )
         emit(payload)
         return 0 if payload["ok"] else 1
@@ -3633,6 +3677,7 @@ def challenge_freeze_payload(
     allow_compiler_trust: bool,
     paranoid: bool,
     toolchain: str,
+    workspace: Path | None = None,
 ) -> dict[str, Any]:
     """Freeze a reviewed challenge: copy its bytes and pin a comparator record.
 
@@ -3646,6 +3691,11 @@ def challenge_freeze_payload(
     toolchain ships. A refusal is a finding and leaves nothing behind. No
     tool runs here: the checks read names and bytes, and whether the
     statement says what the claim means stays a review step.
+
+    With ``workspace``, the challenge is frozen against that trusted Mathlib
+    store (N3 S4): an import may also name a module the store's packages
+    build, and the record's workspace pins the store as _store_pins() and
+    _store_identity() read it. Without it the record is core, as before.
     """
 
     payload: dict[str, Any] = {
@@ -3772,6 +3822,16 @@ def challenge_freeze_payload(
                 {"kind": "source_unreadable", "detail": "invalid_utf8: the source is not valid UTF-8"}
             )
 
+        # A trusted store is read once here, before the source's imports are
+        # checked against the roots its packages build; its full inventory
+        # waits until every other check has passed (design D2).
+        store: _StorePins | None = None
+        if workspace is not None:
+            try:
+                store = _store_pins(workspace, toolchain=toolchain, source_dir=source.parent)
+            except WorkspaceRefusal as exc:
+                findings.append({"kind": exc.kind, "detail": exc.detail})
+
         imports: list[str] = []
         if text is not None:
             stripped, lexical_errors = _strip_comments_and_strings(text)
@@ -3785,7 +3845,8 @@ def challenge_freeze_payload(
                     }
                 )
             for module in imported_modules(stripped):
-                if valid_lean_name(module) and module.split(".", 1)[0] in CORE_IMPORT_ROOTS:
+                root = module.split(".", 1)[0]
+                if valid_lean_name(module) and root in CORE_IMPORT_ROOTS:
                     imports.append(module)
                     # Lean looks for `import A.B` at <toolchain>/lib/lean/A/B.olean,
                     # so a module the toolchain does not ship can never build.
@@ -3799,6 +3860,20 @@ def challenge_freeze_payload(
                                 "detail": f"{module}: not shipped by {toolchain}",
                             }
                         )
+                elif valid_lean_name(module) and store is not None and root in store.roots:
+                    imports.append(module)
+                    # A store module lies at <package>/.lake/build/lib/lean/A/B.olean.
+                    *package, name = module.split(".")
+                    if not _regular_file(store.roots[root].joinpath(*package, name + ".olean")):
+                        findings.append(
+                            {
+                                "kind": "challenge_import_not_trusted",
+                                "detail": f"{module}: not built in the trusted store",
+                            }
+                        )
+                elif valid_lean_name(module) and workspace is not None and store is None:
+                    # The workspace finding already says why its roots are unknown.
+                    continue
                 else:
                     findings.append(
                         {"kind": "challenge_import_not_trusted", "detail": module or "<missing>"}
@@ -3833,11 +3908,13 @@ def challenge_freeze_payload(
                     }
                 )
             # `lemma` is not a core Lean command, so a core challenge that
-            # declares anything with it does not build.
+            # declares anything with it does not build. Mathlib defines it, so
+            # a challenge frozen against a store may use it.
             lemma_lines = [
                 line.strip()
                 for line in stripped.splitlines()
-                if _DECLARATION_RE.match(line)
+                if workspace is None
+                and _DECLARATION_RE.match(line)
                 and _DECLARATION_KEYWORD_RE.findall(line) == ["lemma"]
             ]
             if lemma_lines:
@@ -3868,6 +3945,17 @@ def challenge_freeze_payload(
         if findings:
             return payload
 
+        record_workspace: dict[str, Any] = {"kind": "core"}
+        allowed_roots = list(CORE_IMPORT_ROOTS)
+        if store is not None:
+            try:
+                record_workspace = _store_identity(store)
+            except WorkspaceRefusal as exc:
+                findings.append({"kind": exc.kind, "detail": exc.detail})
+                return payload
+            allowed_roots = sorted({*CORE_IMPORT_ROOTS, *store.roots})
+            payload["limitations"].extend(COMPARATOR_MATHLIB_LIMITATIONS)
+
         record = {
             "schema_version": CHALLENGE_RECORD_SCHEMA,
             "challenge_sha256": hashlib.sha256(source_bytes).hexdigest(),
@@ -3877,8 +3965,8 @@ def challenge_freeze_payload(
             "permitted_axioms": axioms,
             "paranoid": bool(paranoid),
             "toolchain": {"spec": toolchain, "files": toolchain_files},
-            "workspace": {"kind": "core"},
-            "allowed_import_roots": list(CORE_IMPORT_ROOTS),
+            "workspace": record_workspace,
+            "allowed_import_roots": allowed_roots,
         }
         record_bytes = (
             json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
@@ -3958,6 +4046,319 @@ def _challenge_output_dir(out_dir: Path) -> tuple[os.stat_result | None, str]:
     except OSError as exc:
         return info, f"--out cannot be listed: {exc}"
     return info, ""
+
+
+class WorkspaceRefusal(Exception):
+    """A trusted store challenge-freeze cannot pin: the finding's kind and detail."""
+
+    def __init__(self, kind: str, detail: str):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail[:500]
+
+
+class _StorePins(NamedTuple):
+    """What _store_pins read of a trusted store, before its inventory."""
+
+    path: Path
+    fingerprint: str
+    lakefile_sha256: str
+    manifest_sha256: str
+    packages: list[dict[str, str]]
+    # Each import root the store's packages build, to that package's
+    # .lake/build/lib/lean, where its modules lie.
+    roots: dict[str, Path]
+
+
+def _store_pins(store: Path, *, toolchain: str, source_dir: Path) -> _StorePins:
+    """Read a trusted Mathlib store for a freeze (design D2); raise WorkspaceRefusal.
+
+    The store is an absolute directory, not a symlink, and neither the
+    source's directory nor inside it. Its fingerprint is taken first, so
+    _store_identity can tell whether anything changed while it was read.
+    Its lean-toolchain must name ``toolchain``; its lake-manifest.json must
+    pass _store_manifest_document; each package must be a directory of its
+    own whose .git/HEAD is the manifest's revision; and the import roots the
+    packages build must be one-component Lean names that are neither core
+    roots nor module names the comparator workspace owns, each built by one
+    package only.
+    """
+
+    path = Path(os.path.abspath(store))
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise WorkspaceRefusal("workspace_unusable", f"{path} does not exist") from exc
+    except (OSError, ValueError) as exc:
+        raise WorkspaceRefusal("workspace_unusable", f"{path} cannot be examined: {exc}") from exc
+    if stat.S_ISLNK(info.st_mode):
+        raise WorkspaceRefusal(
+            "workspace_unusable", f"{path} is a symlink; name the store's own directory"
+        )
+    if not stat.S_ISDIR(info.st_mode):
+        raise WorkspaceRefusal("workspace_unusable", f"{path} is not a directory")
+    real = Path(os.path.realpath(path))
+    source_real = Path(os.path.realpath(source_dir))
+    if real == source_real or source_real in real.parents:
+        raise WorkspaceRefusal(
+            "workspace_unusable",
+            f"{path} is the source's directory or lies in it; a trusted store lies outside the "
+            "statement under review",
+        )
+    try:
+        fingerprint = _comparator_tree_fingerprint(path)
+    except OSError as exc:
+        raise WorkspaceRefusal("workspace_unusable", f"the store cannot be walked: {exc}") from exc
+    texts: dict[str, bytes] = {}
+    for name in (STORE_TOOLCHAIN_FILE, STORE_LAKEFILE, STORE_MANIFEST):
+        try:
+            texts[name] = stable_regular_file_bytes(path / name, max_bytes=CHALLENGE_SOURCE_MAX_BYTES)
+        except StableReadError as exc:
+            raise WorkspaceRefusal("workspace_unusable", f"{name}: {exc.kind}: {exc.detail}") from exc
+    try:
+        spec = texts[STORE_TOOLCHAIN_FILE].decode("utf-8").strip()
+    except UnicodeDecodeError:
+        spec = "<not UTF-8>"
+    if spec != toolchain:
+        raise WorkspaceRefusal(
+            "workspace_toolchain_mismatch",
+            f"the store's lean-toolchain names {spec!r}, not the record's {toolchain}",
+        )
+    manifest = _store_manifest_document(texts[STORE_MANIFEST])
+    packages_dir = path.joinpath(*STORE_PACKAGES_DIR.split("/"))
+    roots: dict[str, Path] = {}
+    owners: dict[str, str] = {}
+    for entry in manifest["packages"]:
+        name, rev = entry["name"], entry["rev"]
+        package = packages_dir / name
+        try:
+            package_info = os.lstat(package)
+        except OSError as exc:
+            raise WorkspaceRefusal(
+                "workspace_package_mismatch", f"{name}: {package} cannot be examined: {exc}"
+            ) from exc
+        if not stat.S_ISDIR(package_info.st_mode):
+            raise WorkspaceRefusal(
+                "workspace_package_mismatch",
+                f"{name}: {package} is not a directory of its own (a symlink or a file)",
+            )
+        try:
+            head = stable_regular_file_bytes(
+                package / ".git" / "HEAD", max_bytes=CHALLENGE_SOURCE_MAX_BYTES
+            )
+        except StableReadError as exc:
+            raise WorkspaceRefusal(
+                "workspace_package_mismatch", f"{name}: .git/HEAD: {exc.kind}: {exc.detail}"
+            ) from exc
+        if head != f"{rev}\n".encode("ascii"):
+            raise WorkspaceRefusal(
+                "workspace_package_mismatch",
+                f"{name}: .git/HEAD is not the manifest's revision {rev}",
+            )
+        library = package / ".lake" / "build" / "lib" / "lean"
+        for root in _store_package_roots(library, name):
+            if not valid_lean_name(root) or root in CORE_IMPORT_ROOTS or _comparator_reserved_module(root):
+                raise WorkspaceRefusal(
+                    "workspace_import_roots_invalid",
+                    f"{name} builds the import root {root!r}, which is not a Lean name, is a core "
+                    "root or is a module name the comparator workspace owns",
+                )
+            if root in owners and owners[root] != name:
+                raise WorkspaceRefusal(
+                    "workspace_import_roots_invalid",
+                    f"both {owners[root]} and {name} build the import root {root}",
+                )
+            owners[root] = name
+            roots[root] = library
+    return _StorePins(
+        path=path,
+        fingerprint=fingerprint,
+        lakefile_sha256=hashlib.sha256(texts[STORE_LAKEFILE]).hexdigest(),
+        manifest_sha256=hashlib.sha256(texts[STORE_MANIFEST]).hexdigest(),
+        packages=sorted(
+            ({"name": entry["name"], "rev": entry["rev"]} for entry in manifest["packages"]),
+            key=lambda package: package["name"],
+        ),
+        roots=roots,
+    )
+
+
+def _store_manifest_document(data: bytes) -> dict[str, Any]:
+    """The store's lake-manifest.json, checked as a Mathlib store's (design D2).
+
+    It is a JSON object whose name is a Lake package name, whose packagesDir,
+    when present, is .lake/packages, and whose packages are git packages with
+    distinct names, a 40-hex rev, a string url, a boolean inherited, an
+    inputRev that is a string or null, and no subDir. mathlib is among them as
+    the store's own requirement (inherited false). Anything else raises
+    WorkspaceRefusal with workspace_manifest_invalid.
+    """
+
+    def invalid(rule: str) -> WorkspaceRefusal:
+        return WorkspaceRefusal("workspace_manifest_invalid", f"{STORE_MANIFEST}: {rule}")
+
+    try:
+        manifest = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise invalid("not JSON text") from exc
+    if not isinstance(manifest, dict):
+        raise invalid("not a JSON object")
+    name = manifest.get("name")
+    if not isinstance(name, str) or not _STORE_NAME_RE.fullmatch(name):
+        raise invalid("name is not a Lake package name")
+    if manifest.get("packagesDir", STORE_PACKAGES_DIR) != STORE_PACKAGES_DIR:
+        raise invalid(f"packagesDir is not {STORE_PACKAGES_DIR}")
+    packages = manifest.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise invalid("packages is not a non-empty list")
+    seen: set[str] = set()
+    for entry in packages:
+        if not isinstance(entry, dict):
+            raise invalid("a package entry is not an object")
+        label = entry.get("name")
+        if not isinstance(label, str) or not _STORE_NAME_RE.fullmatch(label):
+            raise invalid(f"the package name {label!r} is not a Lake package name")
+        if label in seen:
+            raise invalid(f"{label} appears twice")
+        seen.add(label)
+        if entry.get("type") != "git":
+            raise invalid(f"{label} is not a git package")
+        rev = entry.get("rev")
+        if not isinstance(rev, str) or not _GIT_REV_RE.fullmatch(rev):
+            raise invalid(f"{label}'s rev is not 40 lowercase hex digits")
+        if not isinstance(entry.get("url"), str):
+            raise invalid(f"{label}'s url is not a string")
+        if not isinstance(entry.get("inherited"), bool):
+            raise invalid(f"{label}'s inherited is not a boolean")
+        input_rev = entry.get("inputRev")
+        if input_rev is not None and not isinstance(input_rev, str):
+            raise invalid(f"{label}'s inputRev is neither a string nor null")
+        if entry.get("subDir") is not None:
+            raise invalid(f"{label} lies in a subDir of its repository")
+    mathlib = [entry for entry in packages if entry["name"] == "mathlib"]
+    if not mathlib:
+        raise invalid("no package is mathlib")
+    if mathlib[0]["inherited"]:
+        raise invalid("mathlib is not the store's own requirement (inherited is true)")
+    return manifest
+
+
+def _store_package_roots(library: Path, package: str) -> list[str]:
+    """The import roots one store package builds: top-level X.olean files and directories.
+
+    A package that built nothing, such as a dependency only of an executable,
+    has no .lake/build/lib/lean and builds no root. A directory or an X.olean
+    whose name holds a dot, such as Mathlib.ir, names no root.
+    """
+
+    try:
+        info = os.lstat(library)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise WorkspaceRefusal(
+            "workspace_unusable", f"{package}: {library} cannot be examined: {exc}"
+        ) from exc
+    if not stat.S_ISDIR(info.st_mode):
+        raise WorkspaceRefusal(
+            "workspace_import_roots_invalid", f"{package}: {library} is not a directory"
+        )
+    roots: set[str] = set()
+    try:
+        with os.scandir(library) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    candidate = entry.name
+                elif entry.is_file(follow_symlinks=False) and entry.name.endswith(".olean"):
+                    candidate = entry.name[: -len(".olean")]
+                else:
+                    continue
+                if "." not in candidate:
+                    roots.add(candidate)
+    except OSError as exc:
+        raise WorkspaceRefusal(
+            "workspace_unusable", f"{package}: {library} cannot be listed: {exc}"
+        ) from exc
+    return sorted(roots)
+
+
+def _store_identity(pins: _StorePins) -> dict[str, Any]:
+    """The record's workspace object for a pinned store (design D2 to D4).
+
+    It takes the store's full inventory, then its fingerprint again: a store
+    that changed after _store_pins read it is refused with
+    workspace_changed_during_freeze.
+    """
+
+    inventory = store_inventory_sha256(pins.path)
+    try:
+        after = _comparator_tree_fingerprint(pins.path)
+    except OSError as exc:
+        raise WorkspaceRefusal(
+            "workspace_changed_during_freeze", f"the store cannot be walked again: {exc}"
+        ) from exc
+    if after != pins.fingerprint:
+        raise WorkspaceRefusal(
+            "workspace_changed_during_freeze",
+            "the store changed while the freeze read it; freeze again once nothing writes to it",
+        )
+    return {
+        "kind": "mathlib",
+        "path": str(pins.path),
+        "lakefile_sha256": pins.lakefile_sha256,
+        "manifest_sha256": pins.manifest_sha256,
+        "packages": pins.packages,
+        "inventory_sha256": inventory,
+        "fingerprint": pins.fingerprint,
+    }
+
+
+def store_inventory_sha256(root: Path) -> str:
+    """The digest of a trusted store's full inventory (design D3).
+
+    A sorted walk that follows no symlink gives one entry per path:
+    ["d", path, mode] for a directory, ["f", path, mode, size, sha256] for a
+    regular file, read once through O_NOFOLLOW and bound to its lstat, and
+    ["l", path, target] for a symlink, with POSIX relative paths and the
+    mode's permission bits. The digest is the sha256 of the compact ASCII
+    JSON list. Any other kind of entry, or one that cannot be read, raises
+    WorkspaceRefusal; a file that changes while it is read gives
+    workspace_changed_during_freeze.
+    """
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    entries: list[list[Any]] = []
+    relative = ""
+    try:
+        for directory, directories, files in os.walk(root, onerror=fail):
+            directories.sort()
+            for name in sorted(directories + files):
+                path = os.path.join(directory, name)
+                relative = os.path.relpath(path, root).replace(os.sep, "/")
+                info = os.lstat(path)
+                mode = stat.S_IMODE(info.st_mode)
+                if stat.S_ISLNK(info.st_mode):
+                    entries.append(["l", relative, os.readlink(path)])
+                elif stat.S_ISDIR(info.st_mode):
+                    entries.append(["d", relative, mode])
+                elif stat.S_ISREG(info.st_mode):
+                    digest = stable_regular_file_sha256(Path(path), max_bytes=max(1, info.st_size))
+                    entries.append(["f", relative, mode, info.st_size, digest])
+                else:
+                    raise WorkspaceRefusal(
+                        "workspace_unusable",
+                        f"{relative} is neither a regular file, a directory nor a symlink",
+                    )
+    except StableReadError as exc:
+        raise WorkspaceRefusal(
+            "workspace_changed_during_freeze", f"{relative}: {exc.kind}: {exc.detail}"
+        ) from exc
+    except OSError as exc:
+        raise WorkspaceRefusal("workspace_unusable", f"the store cannot be read: {exc}") from exc
+    data = json.dumps(entries, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _write_new_private_file(path: Path, data: bytes, created: list[Path]) -> None:
@@ -4095,6 +4496,12 @@ class ComparatorContext(NamedTuple):
     memory_limit: str
     min_free_disk: int | None = None
     nice: int | None = None
+    # A Mathlib run's trusted store (step 3b): its path, the manifest bytes
+    # the run copies, and the fingerprint the run must leave unchanged.
+    # Empty for a core run.
+    store: str = ""
+    store_manifest: bytes = b""
+    store_fingerprint: str = ""
 
 
 def comparator_payload(
@@ -4120,6 +4527,10 @@ def comparator_payload(
        Challenge.lean are admitted by admit_challenge_record (not_run);
     3. the record's toolchain resolves outside --input, and its attestation
        matches the record's files and version (unsupported_toolchain or
+       tool_unavailable);
+    3b. for a Mathlib record, the trusted store is where the record says,
+       outside --input, and as the freeze saw it (_check_trusted_store:
+       trusted_workspace_unavailable or trusted_workspace_changed, both
        tool_unavailable);
     4. the pinned bwrap reports a supported version, starts its sandbox and
        is hashed (tool_unavailable);
@@ -4227,6 +4638,10 @@ def comparator_payload(
             paranoid=record["paranoid"],
             workspace=record["workspace"],
         )
+        mathlib = record["workspace"]["kind"] == "mathlib"
+        if mathlib:
+            core_line = payload["limitations"].index(COMPARATOR_LIMITATIONS[-1])
+            payload["limitations"][core_line : core_line + 1] = list(COMPARATOR_MATHLIB_LIMITATIONS)
 
         spec = record["toolchain"]["spec"]
         pinned = record["toolchain"]["files"]
@@ -4268,6 +4683,11 @@ def comparator_payload(
             lean_version=attested["lean_version"],
             files_sha256=files_digest(pinned),
         )
+
+        store, store_manifest, store_fingerprint = "", b"", ""
+        if mathlib:
+            store_manifest, store_fingerprint = _check_trusted_store(record["workspace"], input_root)
+            store = record["workspace"]["path"]
 
         bwrap = bwrap_status(probe=True)
         if bwrap["status"] != "available":
@@ -4343,6 +4763,9 @@ def comparator_payload(
                 memory_limit=memory_limit,
                 min_free_disk=min_free_disk,
                 nice=nice,
+                store=store,
+                store_manifest=store_manifest,
+                store_fingerprint=store_fingerprint,
             ),
         )
     except ComparatorRefusal as exc:
@@ -4450,9 +4873,10 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
     """The record ``data`` holds, which must be exactly what challenge-freeze writes.
 
     Each violation is challenge_record_invalid with the rule as its detail.
-    A workspace other than {"kind": "core"} is unsupported_workspace, after
-    the shape checks; the core import roots are checked only for a core
-    workspace.
+    A Mathlib workspace is admitted by _check_mathlib_workspace, with its own
+    import roots. Any other workspace than {"kind": "core"} is
+    unsupported_workspace, after the shape checks; the core import roots are
+    checked only for a core workspace.
     """
 
     def invalid(rule: str) -> ComparatorRefusal:
@@ -4512,6 +4936,9 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
     workspace = record["workspace"]
     if not isinstance(workspace, dict) or not isinstance(workspace.get("kind"), str):
         raise invalid("workspace is not an object with a string kind")
+    if workspace["kind"] == "mathlib":
+        _check_mathlib_workspace(workspace, record["allowed_import_roots"], invalid)
+        return record
     if workspace != {"kind": "core"}:
         raise ComparatorRefusal(
             "tool_unavailable",
@@ -4526,6 +4953,124 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
             f"allowed_import_roots is not {', '.join(CORE_IMPORT_ROOTS)}, as a core workspace has"
         )
     return record
+
+
+def _check_mathlib_workspace(
+    workspace: dict[str, Any], roots: object, invalid: Callable[[str], ComparatorRefusal]
+) -> None:
+    """Admit a Mathlib record's workspace and import roots, as challenge-freeze writes them (D5).
+
+    The workspace has exactly MATHLIB_WORKSPACE_KEYS: an absolute path, four
+    64-hex digests, and packages as a non-empty list of {name, rev} objects
+    sorted by distinct Lake package name, each rev 40 hex digits, with
+    mathlib among them. allowed_import_roots is sorted and distinct, holds
+    every core root, and each entry is a one-component Lean name that is not
+    a module name the comparator workspace owns.
+    """
+
+    if set(workspace) != MATHLIB_WORKSPACE_KEYS:
+        raise invalid(
+            "workspace is not a Mathlib workspace with exactly the keys "
+            + ", ".join(sorted(MATHLIB_WORKSPACE_KEYS))
+        )
+    path = workspace["path"]
+    if not isinstance(path, str) or not os.path.isabs(path):
+        raise invalid("workspace path is not an absolute path")
+    for key in ("lakefile_sha256", "manifest_sha256", "inventory_sha256", "fingerprint"):
+        if not _is_sha256(workspace[key]):
+            raise invalid(f"workspace {key} is not 64 lowercase hex digits")
+    packages = workspace["packages"]
+    if not (
+        isinstance(packages, list)
+        and packages
+        and all(
+            isinstance(package, dict)
+            and set(package) == {"name", "rev"}
+            and isinstance(package["name"], str)
+            and _STORE_NAME_RE.fullmatch(package["name"]) is not None
+            and isinstance(package["rev"], str)
+            and _GIT_REV_RE.fullmatch(package["rev"]) is not None
+            for package in packages
+        )
+    ):
+        raise invalid(
+            "workspace packages is not a non-empty list of {name, rev} objects with Lake "
+            "package names and 40-hex revisions"
+        )
+    names = [package["name"] for package in packages]
+    if names != sorted(set(names)):
+        raise invalid("workspace packages are not sorted by distinct name")
+    if "mathlib" not in names:
+        raise invalid("workspace packages hold no mathlib")
+    if not _sorted_distinct_strings(roots) or not set(CORE_IMPORT_ROOTS) <= set(roots):
+        raise invalid(
+            "allowed_import_roots is not a sorted list of distinct names that holds "
+            + ", ".join(CORE_IMPORT_ROOTS)
+        )
+    for root in roots:
+        if "." in root or not valid_lean_name(root) or _comparator_reserved_module(root):
+            raise invalid(
+                f"allowed_import_roots holds {root!r}, which is not a one-component module root"
+            )
+
+
+def _check_trusted_store(workspace: dict[str, Any], input_root: Path) -> tuple[bytes, str]:
+    """Step 3b (design D6): the Mathlib record's store, as the freeze pinned it.
+
+    The store must be a directory, not a symlink, and neither --input nor
+    inside it; otherwise trusted_workspace_unavailable. Its lakefile.toml and
+    lake-manifest.json, each read once, must have the record's digests, and
+    a stat walk of the store, taken after those reads, the record's
+    fingerprint; otherwise trusted_workspace_changed. Both are
+    tool_unavailable, no verdict. Returns the manifest bytes the run copies
+    and the fingerprint the run must leave unchanged.
+    """
+
+    path = Path(workspace["path"])
+
+    def unavailable(detail: str) -> ComparatorRefusal:
+        return ComparatorRefusal("tool_unavailable", "trusted_workspace_unavailable", detail[:500])
+
+    def changed(detail: str) -> ComparatorRefusal:
+        return ComparatorRefusal(
+            "tool_unavailable",
+            "trusted_workspace_changed",
+            (detail + "; a changed store needs a new freeze")[:500],
+        )
+
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise unavailable(f"the trusted store {path} does not exist") from exc
+    except (OSError, ValueError) as exc:
+        raise unavailable(f"the trusted store {path} cannot be examined: {exc}") from exc
+    if stat.S_ISLNK(info.st_mode):
+        raise unavailable(f"the trusted store {path} is a symlink")
+    if not stat.S_ISDIR(info.st_mode):
+        raise unavailable(f"the trusted store {path} is not a directory")
+    real = Path(os.path.realpath(path))
+    input_real = Path(os.path.realpath(input_root))
+    if real == input_real or input_real in real.parents:
+        raise unavailable(f"the trusted store {path} is --input or lies inside it")
+    contents: dict[str, bytes] = {}
+    for name, key in ((STORE_LAKEFILE, "lakefile_sha256"), (STORE_MANIFEST, "manifest_sha256")):
+        try:
+            data = stable_regular_file_bytes(path / name, max_bytes=CHALLENGE_SOURCE_MAX_BYTES)
+        except StableReadError as exc:
+            raise changed(f"{name} cannot be read: {exc.kind}: {exc.detail}") from exc
+        if hashlib.sha256(data).hexdigest() != workspace[key]:
+            raise changed(f"{name} differs from the one the record pins")
+        contents[name] = data
+    try:
+        fingerprint = _comparator_tree_fingerprint(path)
+    except OSError as exc:
+        raise changed(f"the store cannot be walked: {exc}") from exc
+    if fingerprint != workspace["fingerprint"]:
+        raise changed(
+            "a stat walk of the store differs from the freeze's: an entry was added, removed, "
+            "changed or touched"
+        )
+    return contents[STORE_MANIFEST], fingerprint
 
 
 def _is_sha256(value: object) -> bool:
@@ -4692,7 +5237,7 @@ def solution_closure(
                     raise refuse(
                         "solution_shadows_trusted_module",
                         f"--input holds a file for {imported}, which {relative} imports "
-                        "from the toolchain",
+                        "from the toolchain or the trusted store",
                     )
                 continue
             if imported not in seen:
@@ -4722,7 +5267,9 @@ def comparator_state_root() -> Path:
     return base / "ai-agents-skills" / "comparator"
 
 
-def comparator_lakefile(closure_modules: list[str]) -> str:
+def comparator_lakefile(
+    closure_modules: list[str], require: tuple[str, str, str] | None = None
+) -> str:
     """The workspace's lakefile.toml, for the modules of the solution closure.
 
     TOML runs no configuration code. AASSolution's roots are its own name and
@@ -4733,6 +5280,11 @@ def comparator_lakefile(closure_modules: list[str]) -> str:
     TOML basic strings; a JSON string is one for every name valid_lean_name
     admits, and a character outside the BMP stays raw, since TOML has no
     surrogate-pair escape.
+
+    For a Mathlib run, ``require`` is (name, git URL, rev) from the trusted
+    store's manifest: the package takes the store's name and requires
+    mathlib as the store does, so Lake finds the copied manifest current and
+    the linked packages at their revisions (design D7).
     """
 
     modules = sorted(set(closure_modules))
@@ -4741,11 +5293,23 @@ def comparator_lakefile(closure_modules: list[str]) -> str:
     def strings(names: list[str]) -> str:
         return ", ".join(json.dumps(name, ensure_ascii=False) for name in names)
 
+    if require is None:
+        head = 'name = "aas_comparator"\nversion = "0.1.0"\n\n'
+    else:
+        package, url, rev = require
+        head = (
+            f"name = {json.dumps(package, ensure_ascii=False)}\n"
+            'version = "0.1.0"\n'
+            "\n"
+            "[[require]]\n"
+            'name = "mathlib"\n'
+            f"git = {json.dumps(url, ensure_ascii=False)}\n"
+            f"rev = {json.dumps(rev, ensure_ascii=False)}\n"
+            "\n"
+        )
     return (
-        'name = "aas_comparator"\n'
-        'version = "0.1.0"\n'
-        "\n"
-        "[[lean_lib]]\n"
+        head
+        + "[[lean_lib]]\n"
         f"name = {json.dumps(CHALLENGE_MODULE)}\n"
         "\n"
         "[[lean_lib]]\n"
@@ -4795,7 +5359,9 @@ COMPARATOR_WRAPPER_SOURCE = r'''"""COMPARATOR_BWRAP for a comparator run of the 
 lake comparator runs this program in place of bwrap for each sandboxed step of
 a run, with an empty environment, bwrap's options, "--" and the step's command.
 The program checks them against the steps lake comparator takes, drops
---share-net, runs the pinned bwrap and waits for it, then appends one line for
+--share-net, and, for a run against a trusted Mathlib store, adds --ro-bind of
+the store onto itself after lake's own options, since lake covers /home with a
+tmpfs. It then runs the pinned bwrap and waits for it, appends one line for
 the step to the run's phase log and exits as bwrap did. A step it refuses never
 runs and is logged as refused. Its settings are wrapper.json, beside its real
 path. It never writes to stdout: in an export step, stdout is the export. Each
@@ -4809,7 +5375,9 @@ import os
 import sys
 import time
 
-CONFIG_KEYS = frozenset({"bwrap", "log", "toolchain_dir", "run_dir", "writable", "cgroup_root"})
+CONFIG_KEYS = frozenset(
+    {"bwrap", "log", "toolchain_dir", "run_dir", "writable", "cgroup_root", "store"}
+)
 PHASE_LOG_KEYS = frozenset(
     {"phase", "target", "rc", "seconds", "dropped", "refused", "oom_kills"}
 )
@@ -4986,7 +5554,10 @@ def oom_kills(config):
 
 
 def load_config(program):
-    """wrapper.json beside the real path of program: exactly CONFIG_KEYS, each an absolute path."""
+    """wrapper.json beside the real path of program: exactly CONFIG_KEYS, each an absolute path.
+
+    store alone may also be "", for a run without a trusted store.
+    """
     path = os.path.join(os.path.dirname(os.path.realpath(program)), "wrapper.json")
     try:
         descriptor = os.open(path, read_flags())
@@ -5000,6 +5571,8 @@ def load_config(program):
     if not isinstance(config, dict) or set(config) != CONFIG_KEYS:
         raise Refused("wrapper.json does not hold exactly " + ", ".join(sorted(CONFIG_KEYS)))
     for key in sorted(CONFIG_KEYS):
+        if key == "store" and config[key] == "":
+            continue
         if not isinstance(config[key], str) or not os.path.isabs(config[key]):
             raise Refused(f"wrapper.json's {key} is not an absolute path")
     return config
@@ -5066,6 +5639,9 @@ def main(argv=None):
         opts, cmd, phase, target, dropped = validate_bwrap_argv(args, config)
     except Refused as exc:
         return refuse(log, str(exc))
+    if config["store"]:
+        # The packages the workspace links to, read-only (S0 layout D).
+        opts = opts + ["--ro-bind", config["store"], config["store"]]
     before = oom_kills(config)
     started = time.monotonic()
     pid = os.fork()
@@ -5579,15 +6155,16 @@ def _comparator_workspace(
 ) -> _ComparatorWorkspace:
     """Make the run's workspace and files, then take W0 (design section 7).
 
-    ws/ gets the generated lakefile.toml and lean-toolchain, then the
-    manifest that lake resolve-deps writes for them, before any byte of the
-    solution; then AASChallenge.lean, the solution's files and
-    AASSolution.lean, from the bytes admission read. The run directory gets
-    comparator.json, an empty phases.jsonl, the wrapper program and its
-    wrapper.json. Each file is new (O_EXCL) and 0600, the wrapper program
-    0700, and each directory 0700. lake resolve-deps runs with
-    COMPARATOR_UMASK; one that fails, or that leaves no manifest, is
-    workspace_setup_failed. W0 maps what ws/ holds outside .lake.
+    ws/ gets the generated lakefile.toml and lean-toolchain, then, before any
+    byte of the solution, its manifest: for core the one lake resolve-deps
+    writes (_comparator_resolve_deps), for Mathlib the trusted store's own,
+    with .lake/packages linked to the store (_comparator_store_layout). Then
+    AASChallenge.lean, the solution's files and AASSolution.lean, from the
+    bytes admission read. The run directory gets comparator.json, an empty
+    phases.jsonl, the wrapper program and its wrapper.json, whose store is
+    the trusted store or "". Each file is new (O_EXCL) and 0600, the wrapper
+    program 0700, and each directory 0700. W0 maps what ws/ holds outside
+    .lake.
     """
 
     ws, home, tmp = run_dir / "ws", run_dir / "home", run_dir / "tmp"
@@ -5595,12 +6172,80 @@ def _comparator_workspace(
         _comparator_private_directory(directory)
     created: list[Path] = []
     modules = [relative[: -len(".lean")].replace("/", ".") for relative in context.closure]
+    require: tuple[str, str, str] | None = None
+    if context.store:
+        # The manifest step 3b read and checked, as challenge-freeze admitted it.
+        manifest = json.loads(context.store_manifest.decode("utf-8"))
+        mathlib = next(entry for entry in manifest["packages"] if entry["name"] == "mathlib")
+        rev = mathlib["inputRev"] if isinstance(mathlib.get("inputRev"), str) else mathlib["rev"]
+        require = (manifest["name"], mathlib["url"], rev)
     _write_new_private_file(
-        ws / "lakefile.toml", comparator_lakefile(modules).encode("utf-8"), created
+        ws / "lakefile.toml", comparator_lakefile(modules, require).encode("utf-8"), created
     )
     _write_new_private_file(
         ws / "lean-toolchain", (context.record["toolchain"]["spec"] + "\n").encode("utf-8"), created
     )
+    if context.store:
+        _comparator_store_layout(ws, context, created)
+    else:
+        _comparator_resolve_deps(ws, home, tmp, context)
+    _write_new_private_file(ws / f"{CHALLENGE_MODULE}.lean", context.challenge_bytes, created)
+    for relative, data in context.closure.items():
+        *parts, name = relative.split("/")
+        directory = ws
+        for part in parts:
+            directory = directory / part
+            if not os.path.lexists(directory):
+                _comparator_private_directory(directory)
+        _write_new_private_file(directory / name, data, created)
+    _write_new_private_file(
+        ws / f"{COMPARATOR_SOLUTION_MODULE}.lean",
+        comparator_solution_source(context.modules).encode("utf-8"),
+        created,
+    )
+    config = run_dir / "comparator.json"
+    config_bytes = comparator_config(context.record)
+    _write_new_private_file(config, config_bytes, created)
+    log = run_dir / "phases.jsonl"
+    _write_new_private_file(log, b"", created)
+    wrapper = run_dir / "bwrap-wrapper"
+    program = f"#!{COMPARATOR_WRAPPER_INTERPRETER} -I\n{COMPARATOR_WRAPPER_SOURCE}".encode("utf-8")
+    _write_new_private_file(wrapper, program, created)
+    os.chmod(wrapper, 0o700)
+    payload["sandbox"]["wrapper_sha256"] = hashlib.sha256(program).hexdigest()
+    settings = {
+        "bwrap": context.bwrap,
+        "log": str(log),
+        "toolchain_dir": context.toolchain_dir,
+        "run_dir": str(run_dir),
+        "writable": str(ws / ".lake"),
+        "cgroup_root": COMPARATOR_CGROUP_ROOT,
+        "store": context.store,
+    }
+    settings_bytes = (json.dumps(settings, sort_keys=True) + "\n").encode("ascii")
+    _write_new_private_file(run_dir / "wrapper.json", settings_bytes, created)
+    return _ComparatorWorkspace(
+        ws,
+        home,
+        tmp,
+        config,
+        log,
+        wrapper,
+        _comparator_workspace_digests(ws),
+        hashlib.sha256(config_bytes).hexdigest(),
+        hashlib.sha256(settings_bytes).hexdigest(),
+    )
+
+
+def _comparator_resolve_deps(
+    ws: Path, home: Path, tmp: Path, context: ComparatorContext
+) -> None:
+    """Core: let lake resolve-deps write ws/lake-manifest.json for the generated files alone.
+
+    It runs before any byte of the solution is written, with COMPARATOR_UMASK.
+    One that fails, or that leaves no manifest, is workspace_setup_failed.
+    """
+
     bin_dir = os.path.join(context.toolchain_dir, "bin")
     environment = {
         "PATH": os.pathsep.join([bin_dir, "/usr/bin", "/bin"]),
@@ -5641,51 +6286,21 @@ def _comparator_workspace(
             "workspace_setup_failed",
             "lake resolve-deps wrote no lake-manifest.json",
         )
-    _write_new_private_file(ws / f"{CHALLENGE_MODULE}.lean", context.challenge_bytes, created)
-    for relative, data in context.closure.items():
-        *parts, name = relative.split("/")
-        directory = ws
-        for part in parts:
-            directory = directory / part
-            if not os.path.lexists(directory):
-                _comparator_private_directory(directory)
-        _write_new_private_file(directory / name, data, created)
-    _write_new_private_file(
-        ws / f"{COMPARATOR_SOLUTION_MODULE}.lean",
-        comparator_solution_source(context.modules).encode("utf-8"),
-        created,
-    )
-    config = run_dir / "comparator.json"
-    config_bytes = comparator_config(context.record)
-    _write_new_private_file(config, config_bytes, created)
-    log = run_dir / "phases.jsonl"
-    _write_new_private_file(log, b"", created)
-    wrapper = run_dir / "bwrap-wrapper"
-    program = f"#!{COMPARATOR_WRAPPER_INTERPRETER} -I\n{COMPARATOR_WRAPPER_SOURCE}".encode("utf-8")
-    _write_new_private_file(wrapper, program, created)
-    os.chmod(wrapper, 0o700)
-    payload["sandbox"]["wrapper_sha256"] = hashlib.sha256(program).hexdigest()
-    settings = {
-        "bwrap": context.bwrap,
-        "log": str(log),
-        "toolchain_dir": context.toolchain_dir,
-        "run_dir": str(run_dir),
-        "writable": str(ws / ".lake"),
-        "cgroup_root": COMPARATOR_CGROUP_ROOT,
-    }
-    settings_bytes = (json.dumps(settings, sort_keys=True) + "\n").encode("ascii")
-    _write_new_private_file(run_dir / "wrapper.json", settings_bytes, created)
-    return _ComparatorWorkspace(
-        ws,
-        home,
-        tmp,
-        config,
-        log,
-        wrapper,
-        _comparator_workspace_digests(ws),
-        hashlib.sha256(config_bytes).hexdigest(),
-        hashlib.sha256(settings_bytes).hexdigest(),
-    )
+
+
+def _comparator_store_layout(ws: Path, context: ComparatorContext, created: list[Path]) -> None:
+    """Mathlib: the store's manifest and .lake/packages linked to the store (S0 layout D, D7).
+
+    ws/lake-manifest.json gets the bytes step 3b checked, and ws/.lake (0700)
+    a symlink packages to <store>/.lake/packages. No lake resolve-deps runs
+    on the host, where the store is writable; the judge resolves in the
+    sandbox, where the wrapper binds the store read-only.
+    """
+
+    _write_new_private_file(ws / STORE_MANIFEST, context.store_manifest, created)
+    dot_lake = ws / ".lake"
+    _comparator_private_directory(dot_lake)
+    os.symlink(os.path.join(context.store, *STORE_PACKAGES_DIR.split("/")), dot_lake / "packages")
 
 
 def _comparator_argv(
@@ -5825,8 +6440,9 @@ def _comparator_integrity(
     Each change found is a finding that makes the result command_failed: the
     solution's files in --input (S1 against S0, giving post_digest), the
     workspace outside .lake (W1 against W0), the toolchain's pinned files or
-    its stat walk, the wrapper program, its wrapper.json or the bwrap binary,
-    and the record, its Challenge.lean or the run's comparator.json.
+    its stat walk, a Mathlib run's trusted store (its stat walk against the
+    one step 3b took), the wrapper program, its wrapper.json or the bwrap
+    binary, and the record, its Challenge.lean or the run's comparator.json.
     """
 
     after: dict[str, str] = {}
@@ -5879,6 +6495,20 @@ def _comparator_integrity(
                 "the toolchain changed during the run: " + "; ".join(reasons),
             )
         )
+    if context.store:
+        # The run must leave the trusted store as step 3b found it (design D9).
+        try:
+            store_after = _comparator_tree_fingerprint(Path(context.store))
+        except OSError:
+            store_after = ""
+        if store_after != context.store_fingerprint:
+            problems.append(
+                (
+                    "trusted_workspace_changed",
+                    "the trusted store changed during the run (stat walk); a changed store "
+                    "needs a new freeze",
+                )
+            )
     reasons = []
     if _comparator_sha256(workspace.wrapper) != payload["sandbox"]["wrapper_sha256"]:
         reasons.append("the wrapper program")

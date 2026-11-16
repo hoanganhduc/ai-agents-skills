@@ -106,7 +106,10 @@ def _freeze(
     allow_compiler_trust: bool = False,
     paranoid: bool = False,
     toolchain: str = DEFAULT_TOOLCHAIN,
+    workspace: Path | None = None,
 ) -> dict[str, Any]:
+    # A core freeze passes no workspace at all, as the CLI does without --workspace.
+    extra: dict[str, Any] = {} if workspace is None else {"workspace": workspace}
     return gate.challenge_freeze_payload(
         source,
         out_dir=out,
@@ -116,6 +119,7 @@ def _freeze(
         allow_compiler_trust=allow_compiler_trust,
         paranoid=paranoid,
         toolchain=toolchain,
+        **extra,
     )
 
 
@@ -228,6 +232,148 @@ def _toolchain_files(directory: Path) -> dict[str, str]:
     for name in ("libInit_shared.so", "libleanshared.so"):
         files[f"lib/lean/{name}"] = _sha256(directory / "lib" / "lean" / name)
     return files
+
+
+# A trusted Mathlib store as its owner builds it with lake update (SKILL.md,
+# "Trusted workspaces"), in the shape Lake v4.35.0 leaves: the store's own
+# lakefile.toml, lean-toolchain and lake-manifest.json, and per package a git
+# HEAD and a module tree. Nothing in it runs.
+MATHLIB_REV = "56a005855ea17e0b0958f73ec801ae140b0a1679"
+BATTERIES_REV = "66e469188fe0" + "a" * 28
+PROOFWIDGETS_REV = "df72b022e558" + "b" * 28
+STORE_PACKAGES = {
+    "mathlib": (MATHLIB_REV, False),
+    "batteries": (BATTERIES_REV, True),
+    "proofwidgets": (PROOFWIDGETS_REV, True),
+}
+STORE_LAKEFILE = (
+    'name = "aas_lean_store"\n'
+    'version = "0.1.0"\n'
+    "\n"
+    "[[require]]\n"
+    'name = "mathlib"\n'
+    'git = "https://github.com/leanprover-community/mathlib4.git"\n'
+    f'rev = "{MATHLIB_REV}"\n'
+)
+# Each package's .lake/build/lib/lean. A root is a top-level X.olean or a
+# top-level directory: proofwidgets, like Mathlib's own Cache, has only the
+# directory. Mathlib.ilean and Mathlib.ir name no root.
+STORE_MODULES = {
+    "mathlib": (
+        "Mathlib.olean",
+        "Mathlib.ilean",
+        "Mathlib.ir",
+        "Mathlib/Data/Real/Basic.olean",
+        "Cache/IO.olean",
+    ),
+    "batteries": ("Batteries.olean", "Batteries/Data/List/Basic.olean"),
+    "proofwidgets": ("ProofWidgets/Component/Basic.olean",),
+}
+MATHLIB_ROOTS = sorted(["Init", "Lake", "Lean", "Std", "Batteries", "Cache", "Mathlib", "ProofWidgets"])
+# A reviewed Mathlib statement. lemma is Mathlib's command, refused in a core challenge.
+MATHLIB_CHALLENGE = (
+    "import Mathlib.Data.Real.Basic\n"
+    "\n"
+    "lemma aas_two_add_two_real : (2 : ℝ) + 2 = 4 := by\n"
+    "  sorry\n"
+)
+MATHLIB_LIMITATIONS = [
+    "Mathlib profile: imports outside Init, Std, Lean, Lake and the trusted store's package "
+    "roots are refused",
+    "the trusted store is checked by digests at freeze time and by a stat walk before and "
+    "after each run; a process of the same user can still change it between the checks, "
+    "which only the next check detects",
+]
+
+
+def _store_manifest(**changes: Any) -> dict[str, Any]:
+    """The lake-manifest.json lake update writes for STORE_LAKEFILE, with ``changes``."""
+
+    entries = []
+    for name, (rev, inherited) in STORE_PACKAGES.items():
+        url = (
+            "https://github.com/leanprover-community/mathlib4.git"
+            if name == "mathlib"
+            else f"https://github.com/leanprover-community/{name}"
+        )
+        entries.append(
+            {
+                "url": url,
+                "type": "git",
+                "subDir": None,
+                "scope": "leanprover-community" if inherited else "",
+                "rev": rev,
+                "name": name,
+                "manifestFile": "lake-manifest.json",
+                "inputRev": "main" if inherited else rev,
+                "inherited": inherited,
+                "configFile": "lakefile.toml",
+            }
+        )
+    manifest: dict[str, Any] = {
+        "version": "1.3.0",
+        "packagesDir": ".lake/packages",
+        "packages": entries,
+        "name": "aas_lean_store",
+        "lakeDir": ".lake",
+        "fixedToolchain": False,
+    }
+    manifest.update(changes)
+    return manifest
+
+
+def _mathlib_store(
+    directory: Path,
+    *,
+    toolchain: str = DEFAULT_TOOLCHAIN,
+    manifest: Any = None,
+) -> Path:
+    """A trusted store tree under ``directory``; ``manifest`` replaces the manifest object."""
+
+    directory.mkdir(parents=True)
+    (directory / "lean-toolchain").write_bytes(f"{toolchain}\n".encode("utf-8"))
+    (directory / "lakefile.toml").write_bytes(STORE_LAKEFILE.encode("utf-8"))
+    document = _store_manifest() if manifest is None else manifest
+    (directory / "lake-manifest.json").write_bytes(
+        (json.dumps(document, indent=2) + "\n").encode("utf-8")
+    )
+    for name, (rev, _) in STORE_PACKAGES.items():
+        package = directory / ".lake" / "packages" / name
+        (package / ".git").mkdir(parents=True)
+        (package / ".git" / "HEAD").write_bytes(f"{rev}\n".encode("ascii"))
+        library = package / ".lake" / "build" / "lib" / "lean"
+        for relative in STORE_MODULES[name]:
+            module = library / relative
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.write_bytes(f"module file {relative}\n".encode("utf-8"))
+    return directory
+
+
+def _store_inventory_sha256(root: Path) -> str:
+    """The inventory digest a Mathlib record pins (design D3), computed independently.
+
+    A sorted walk that follows no symlink gives, per entry, ["d", path, mode]
+    for a directory, ["f", path, mode, size, sha256] for a regular file and
+    ["l", path, target] for a symlink, with POSIX relative paths and the mode's
+    permission bits; the digest is the sha256 of the compact ASCII JSON list.
+    """
+
+    entries: list[list[Any]] = []
+    for directory, directories, files in os.walk(root):
+        directories.sort()
+        for name in sorted(directories + files):
+            path = os.path.join(directory, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            info = os.lstat(path)
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode):
+                entries.append(["l", relative, os.readlink(path)])
+            elif stat.S_ISDIR(info.st_mode):
+                entries.append(["d", relative, mode])
+            else:
+                entries.append(["f", relative, mode, info.st_size, _sha256(Path(path))])
+    data = json.dumps(entries, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(data).hexdigest()
 
 
 class ChallengeFreezeTests(unittest.TestCase):
@@ -1373,6 +1519,379 @@ class ChallengeFreezeTests(unittest.TestCase):
             self.assertFalse(os.path.lexists(usage_out))
         skill = SKILL_MD.read_text(encoding="utf-8")
         self.assertIn("run_lean_strict_verification_gate.sh challenge-freeze", skill)
+
+
+class ChallengeFreezeWorkspaceTests(unittest.TestCase):
+    """challenge-freeze --workspace: a challenge frozen against a trusted Mathlib store (N3 S4).
+
+    The record pins the store as the comparator will find it: its path, the
+    digests of its lakefile.toml and lake-manifest.json, its packages and
+    revisions, the digest of a full inventory and a stat-walk fingerprint;
+    and allowed_import_roots grows by the roots the store's packages build.
+    The freeze reads the store and never writes to it.
+    """
+
+    def setUp(self) -> None:
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.base = Path(os.path.realpath(stack.enter_context(tempfile.TemporaryDirectory())))
+        self.elan_home = self.base / "elan"
+        self.toolchain = _comparator_toolchain(
+            self.elan_home / "toolchains" / "leanprover--lean4---v4.35.0"
+        )
+        stack.enter_context(mock.patch.dict(os.environ, {"ELAN_HOME": str(self.elan_home)}))
+        os.environ.pop("AAS_LEAN_COMPARATOR_TOOLCHAIN", None)
+        self.store = _mathlib_store(self.base / "store")
+        self.statement = self.base / "statement"
+        self.statement.mkdir()
+        self.source = _write_source(self.statement, MATHLIB_CHALLENGE)
+        self.cases = 0
+
+    def _freeze(
+        self, store: Path | None = None, *, source: Path | None = None, **options: Any
+    ) -> tuple[dict[str, Any], Path]:
+        self.cases += 1
+        out = self.base / f"out{self.cases}"
+        options.setdefault("theorems", ("aas_two_add_two_real",))
+        payload = _freeze(source or self.source, out, workspace=store or self.store, **options)
+        return payload, out
+
+    def _store(self, label: str, **options: Any) -> Path:
+        return _mathlib_store(self.base / f"store-{label}", **options)
+
+    def _assert_refused(self, payload: dict[str, Any], out: Path, kind: str, detail: str = "") -> None:
+        self.assertFalse(payload["ok"], payload)
+        self.assertEqual(set(payload), PAYLOAD_KEYS, payload)
+        matching = [item for item in payload["findings"] if item["kind"] == kind]
+        self.assertTrue(matching, payload)
+        self.assertIn(detail, matching[0]["detail"])
+        for key in ("challenge_record", "challenge_file", "record_sha256", "challenge_sha256"):
+            self.assertEqual(payload[key], "", payload)
+        self.assertFalse(os.path.lexists(out), payload)
+
+    def test_the_record_pins_the_trusted_store(self) -> None:
+        before = (_store_inventory_sha256(self.store), gate._comparator_tree_fingerprint(self.store))
+        payload, out = self._freeze()
+        self.assertTrue(payload["ok"], payload)
+        self.assertEqual(set(payload), PAYLOAD_KEYS)
+        record_bytes = (out / "challenge.json").read_bytes()
+        record = json.loads(record_bytes.decode("ascii"))
+        self.assertEqual(set(record), RECORD_KEYS)
+        self.assertEqual(
+            record["workspace"],
+            {
+                "kind": "mathlib",
+                "path": str(self.store),
+                "lakefile_sha256": _sha256(self.store / "lakefile.toml"),
+                "manifest_sha256": _sha256(self.store / "lake-manifest.json"),
+                "packages": [
+                    {"name": "batteries", "rev": BATTERIES_REV},
+                    {"name": "mathlib", "rev": MATHLIB_REV},
+                    {"name": "proofwidgets", "rev": PROOFWIDGETS_REV},
+                ],
+                "inventory_sha256": before[0],
+                "fingerprint": before[1],
+            },
+        )
+        self.assertEqual(record["allowed_import_roots"], MATHLIB_ROOTS)
+        self.assertEqual(record["theorem_names"], ["aas_two_add_two_real"])
+        self.assertEqual(record["toolchain"]["spec"], DEFAULT_TOOLCHAIN)
+        self.assertEqual((out / "Challenge.lean").read_bytes(), MATHLIB_CHALLENGE.encode("utf-8"))
+        self.assertEqual(payload["record_sha256"], hashlib.sha256(record_bytes).hexdigest())
+        for line in MATHLIB_LIMITATIONS:
+            self.assertIn(line, payload["limitations"])
+        # The freeze reads the store and never writes to it.
+        self.assertEqual(
+            (_store_inventory_sha256(self.store), gate._comparator_tree_fingerprint(self.store)),
+            before,
+        )
+        # The same inputs give the same bytes.
+        again, out_again = self._freeze()
+        self.assertTrue(again["ok"], again)
+        self.assertEqual((out_again / "challenge.json").read_bytes(), record_bytes)
+        # A relative --workspace is recorded as the absolute path it names.
+        with _working_directory(self.base):
+            relative, out_relative = self._freeze(Path("store"))
+        self.assertTrue(relative["ok"], relative)
+        self.assertEqual((out_relative / "challenge.json").read_bytes(), record_bytes)
+
+    def test_lemma_and_store_imports_need_the_workspace(self) -> None:
+        """Without --workspace the same source is a core challenge: lemma and Mathlib are refused."""
+
+        out = self.base / "core-out"
+        payload = _freeze(self.source, out, theorems=("aas_two_add_two_real",))
+        self.assertFalse(payload["ok"], payload)
+        kinds = _kinds(payload)
+        self.assertIn("challenge_import_not_trusted", kinds)
+        self.assertIn("theorem_not_declared", kinds)
+        self.assertFalse(os.path.lexists(out))
+        # A core challenge frozen without the flag is still a core record.
+        core_directory = self.base / "core"
+        core_directory.mkdir()
+        core_out = self.base / "core-out-ok"
+        core = _freeze(_write_source(core_directory, CHALLENGE), core_out)
+        self.assertTrue(core["ok"], core)
+        record = json.loads((core_out / "challenge.json").read_text(encoding="ascii"))
+        self.assertEqual(
+            (record["workspace"], record["allowed_import_roots"]),
+            ({"kind": "core"}, ["Init", "Lake", "Lean", "Std"]),
+        )
+
+    def test_each_store_refusal_writes_nothing(self) -> None:
+        bad_manifests = {
+            "not JSON": b"{ not json\n",
+            "an array": b"[]\n",
+        }
+        manifest_cases: list[tuple[str, dict[str, Any]]] = []
+        entries = _store_manifest()["packages"]
+
+        def changed(index: int, **values: Any) -> list[dict[str, Any]]:
+            copied = [dict(entry) for entry in entries]
+            copied[index].update(values)
+            return copied
+
+        mathlib = next(index for index, entry in enumerate(entries) if entry["name"] == "mathlib")
+        batteries = next(index for index, entry in enumerate(entries) if entry["name"] == "batteries")
+        manifest_cases += [
+            ("another packagesDir", _store_manifest(packagesDir="deps")),
+            ("no packages", _store_manifest(packages=[])),
+            ("a bad store name", _store_manifest(name="aas lean store")),
+            ("a path package", _store_manifest(packages=changed(batteries, type="path"))),
+            ("a short revision", _store_manifest(packages=changed(batteries, rev="66e469188fe0"))),
+            ("an upper-case revision", _store_manifest(packages=changed(batteries, rev="A" * 40))),
+            ("a subDir", _store_manifest(packages=changed(batteries, subDir="sub"))),
+            ("a package name with a slash", _store_manifest(packages=changed(batteries, name="../x"))),
+            ("an inputRev that is a number", _store_manifest(packages=changed(batteries, inputRev=7))),
+            ("inherited that is a string", _store_manifest(packages=changed(batteries, inherited="no"))),
+            ("a URL that is not a string", _store_manifest(packages=changed(batteries, url=None))),
+            (
+                "a duplicated package",
+                _store_manifest(packages=[*entries, dict(entries[batteries])]),
+            ),
+            (
+                "no mathlib",
+                _store_manifest(packages=[entry for entry in entries if entry["name"] != "mathlib"]),
+            ),
+            ("an inherited mathlib", _store_manifest(packages=changed(mathlib, inherited=True))),
+        ]
+        cases: list[tuple[str, Callable[[], tuple[Path, Path]], str, str]] = []
+
+        def store_case(label: str, **options: Any) -> Callable[[], tuple[Path, Path]]:
+            return lambda: (self._store(label, **options), self.source)
+
+        def fresh(label: str, change: Callable[[Path], Any]) -> Callable[[], tuple[Path, Path]]:
+            def build() -> tuple[Path, Path]:
+                store = self._store(label)
+                change(store)
+                return store, self.source
+
+            return build
+
+        cases.append(("missing", lambda: (self.base / "no-such-store", self.source), "workspace_unusable", "does not exist"))
+        cases.append(("a file", lambda: (self.source, self.source), "workspace_unusable", "not a directory"))
+        cases.append(
+            ("the source's directory", lambda: (self.statement, self.source), "workspace_unusable", "source")
+        )
+        cases.append(
+            (
+                "inside the source's directory",
+                lambda: (_mathlib_store(self.statement / "store"), self.source),
+                "workspace_unusable",
+                "source",
+            )
+        )
+        cases.append(
+            (
+                "another toolchain",
+                store_case("toolchain", toolchain="leanprover/lean4:v4.36.0"),
+                "workspace_toolchain_mismatch",
+                "v4.36.0",
+            )
+        )
+        cases.append(
+            (
+                "no lakefile.toml",
+                fresh("no-lakefile", lambda store: (store / "lakefile.toml").unlink()),
+                "workspace_unusable",
+                "lakefile.toml",
+            )
+        )
+        cases.append(
+            (
+                "no lake-manifest.json",
+                fresh("no-manifest", lambda store: (store / "lake-manifest.json").unlink()),
+                "workspace_unusable",
+                "lake-manifest.json",
+            )
+        )
+        for label, data in bad_manifests.items():
+            cases.append(
+                (
+                    f"a manifest that is {label}",
+                    fresh(
+                        f"manifest-{len(cases)}",
+                        lambda store, data=data: (store / "lake-manifest.json").write_bytes(data),
+                    ),
+                    "workspace_manifest_invalid",
+                    "",
+                )
+            )
+        for label, manifest in manifest_cases:
+            cases.append(
+                (
+                    f"a manifest with {label}",
+                    store_case(f"manifest-{len(cases)}", manifest=manifest),
+                    "workspace_manifest_invalid",
+                    "",
+                )
+            )
+        packages = Path(".lake") / "packages"
+
+        def remove_package(store: Path) -> None:
+            shutil.rmtree(store / packages / "batteries")
+
+        def link_package(store: Path) -> None:
+            moved = store.parent / f"{store.name}-batteries"
+            (store / packages / "batteries").rename(moved)
+            os.symlink(moved, store / packages / "batteries")
+
+        cases += [
+            ("a package that is missing", fresh("pkg-missing", remove_package), "workspace_package_mismatch", "batteries"),
+            ("a package behind a symlink", fresh("pkg-link", link_package), "workspace_package_mismatch", "batteries"),
+            (
+                "a package at another revision",
+                fresh(
+                    "pkg-head",
+                    lambda store: (store / packages / "batteries" / ".git" / "HEAD").write_bytes(
+                        b"0" * 40 + b"\n"
+                    ),
+                ),
+                "workspace_package_mismatch",
+                "batteries",
+            ),
+        ]
+        library = Path(".lake") / "build" / "lib" / "lean"
+        for label, root in (
+            ("a root two packages build", "Mathlib.olean"),
+            ("a core root", "Lean.olean"),
+            ("a reserved module name", "AASSolution.olean"),
+            ("a root that is not a Lean name", "1Bad.olean"),
+        ):
+            cases.append(
+                (
+                    label,
+                    fresh(
+                        f"root-{len(cases)}",
+                        lambda store, root=root: (store / packages / "batteries" / library / root).write_bytes(
+                            b"module\n"
+                        ),
+                    ),
+                    "workspace_import_roots_invalid",
+                    root[: -len(".olean")],
+                )
+            )
+        def other_import() -> tuple[Path, Path]:
+            directory = self.base / "other-import"
+            directory.mkdir()
+            text = MATHLIB_CHALLENGE.replace("Mathlib.Data.Real.Basic", "Mathlib.Data.Complex.Basic")
+            return self.store, _write_source(directory, text)
+
+        cases.append(
+            (
+                "an import the store does not build",
+                other_import,
+                "challenge_import_not_trusted",
+                "Mathlib.Data.Complex.Basic",
+            )
+        )
+        for label, build, kind, detail in cases:
+            with self.subTest(case=label):
+                store, source = build()
+                payload, out = self._freeze(store, source=source)
+                self._assert_refused(payload, out, kind, detail)
+
+    @unittest.skipUnless(os.name == "posix", "symlinks and FIFOs need POSIX")
+    def test_a_symlinked_or_special_store_is_refused(self) -> None:
+        link = self.base / "store-link"
+        os.symlink(self.store, link)
+        payload, out = self._freeze(link)
+        self._assert_refused(payload, out, "workspace_unusable", "symlink")
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no os.mkfifo on this host")
+        store = self._store("fifo")
+        os.mkfifo(store / ".lake" / "pipe")
+        payload, out = self._freeze(store)
+        self._assert_refused(payload, out, "workspace_unusable", "pipe")
+
+    def test_a_store_that_changes_during_the_freeze_is_refused(self) -> None:
+        fingerprints = ["1" * 64, "2" * 64]
+        with mock.patch.object(gate, "_comparator_tree_fingerprint", side_effect=fingerprints):
+            payload, out = self._freeze()
+        self._assert_refused(payload, out, "workspace_changed_during_freeze", "")
+
+    def test_cli_takes_the_workspace(self) -> None:
+        out = self.base / "cli-out"
+        environment = dict(os.environ, ELAN_HOME=str(self.elan_home), PYTHONDONTWRITEBYTECODE="1")
+        environment.pop("AAS_LEAN_COMPARATOR_TOOLCHAIN", None)
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                str(GATE_PY),
+                "challenge-freeze",
+                "--source",
+                str(self.source),
+                "--theorem",
+                "aas_two_add_two_real",
+                "--workspace",
+                str(self.store),
+                "--out",
+                str(out),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            env=environment,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        payload = json.loads(completed.stdout)
+        record = json.loads(Path(payload["challenge_record"]).read_text(encoding="ascii"))
+        self.assertEqual(record["workspace"]["kind"], "mathlib")
+        helped = subprocess.run(
+            [sys.executable, "-I", "-B", str(GATE_PY), "challenge-freeze", "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            env=environment,
+            check=False,
+        )
+        self.assertEqual(helped.returncode, 0, helped.stderr)
+        self.assertIn("--workspace", helped.stdout)
+
+    def test_trusted_workspaces_are_documented(self) -> None:
+        text = SKILL_MD.read_text(encoding="utf-8")
+        self.assertIn("### Trusted workspaces", text)
+        section = text.split("### Trusted workspaces", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+        for phrase in (
+            "challenge-freeze --workspace",
+            "lake update",
+            "lake build --no-build Mathlib",
+            "inventory_sha256",
+            "fingerprint",
+            "trusted_workspace_changed",
+            "trusted_workspace_unavailable",
+            "needs a new freeze",
+            "same user",
+            "sudo",
+            "not a default",
+        ):
+            self.assertIn(phrase, section, phrase)
 
 
 class ComparatorReadinessTests(unittest.TestCase):

@@ -35,6 +35,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -125,6 +126,35 @@ LIMITATIONS = [
     "core profile: imports outside Init, Std, Lean and Lake are refused",
 ]
 NO_MEMORY_LIMIT = "no memory limit was applied"
+# The Mathlib profile (N3 S4): a record frozen against a trusted store. Its
+# run's limitations put the Mathlib lines where the core line stands.
+MATHLIB_LIMITATIONS = [*LIMITATIONS[:-1], *challenge_tests.MATHLIB_LIMITATIONS]
+MATHLIB_THEOREM = "aas_two_add_two_real"
+MATHLIB_WORKSPACE = {
+    "kind": "mathlib",
+    "path": "/srv/lean-store/v4.35.0-mathlib-56a0058",
+    "lakefile_sha256": "3" * 64,
+    "manifest_sha256": "4" * 64,
+    "packages": [
+        {"name": "batteries", "rev": challenge_tests.BATTERIES_REV},
+        {"name": "mathlib", "rev": challenge_tests.MATHLIB_REV},
+    ],
+    "inventory_sha256": "5" * 64,
+    "fingerprint": "6" * 64,
+}
+MATHLIB_ROOTS = sorted([*CORE_ROOTS, "Batteries", "Mathlib"])
+
+
+def _mathlib_record(**changes: Any) -> dict[str, Any]:
+    """A Mathlib record as challenge-freeze --workspace writes it, with ``changes``."""
+
+    workspace = changes.pop("workspace", None)
+    record = _core_record(
+        workspace=json.loads(json.dumps(MATHLIB_WORKSPACE)) if workspace is None else workspace,
+        allowed_import_roots=list(MATHLIB_ROOTS),
+    )
+    record.update(changes)
+    return record
 # The payload tests check what comes before the run; this refusal stands in
 # for the run itself, which ComparatorRunTests covers on Linux.
 STAND_IN_RUN = "the payload tests stand in for the run"
@@ -467,6 +497,8 @@ class ComparatorCliTests(unittest.TestCase):
             "unsupported_workspace",
             "toolchain_unavailable",
             "toolchain_changed",
+            "trusted_workspace_unavailable",
+            "trusted_workspace_changed",
             "sandbox_unavailable",
             "paranoid_kernel_missing",
             "solution_module_invalid",
@@ -523,6 +555,7 @@ class ComparatorCliTests(unittest.TestCase):
             *(f"`{kind}`" for kind in findings_before_the_run + findings_without_a_verdict),
             *messages,
             *(" ".join(line.split()) for line in gate.COMPARATOR_LIMITATIONS),
+            *(" ".join(line.split()) for line in challenge_tests.MATHLIB_LIMITATIONS),
             NO_MEMORY_LIMIT,
             "`wrapper.json`",
             "`phases.jsonl`",
@@ -576,6 +609,84 @@ class ComparatorAdmissionTests(unittest.TestCase):
         self.assertEqual(challenge_bytes, source.read_bytes())
         self.assertEqual(record, json.loads(record_bytes.decode("ascii")))
         self.assertEqual(record["theorem_names"], ["AASDemo.two_add_two", "add_zero_right"])
+
+    def test_mathlib_record_admission(self) -> None:
+        """A record frozen against a trusted store is admitted when its workspace has the S4 shape."""
+
+        home = self.base / "home"
+        home.mkdir()
+        elan = self.base / "elan"
+        challenge_tests._comparator_toolchain(elan / "toolchains" / "leanprover--lean4---v4.35.0")
+        store = challenge_tests._mathlib_store(self.base / "store")
+        statement = self.base / "statement"
+        statement.mkdir()
+        source = challenge_tests._write_source(statement, challenge_tests.MATHLIB_CHALLENGE)
+        with challenge_tests._readiness_environment(home, ELAN_HOME=str(elan)):
+            frozen = challenge_tests._freeze(
+                source, self.base / "frozen", theorems=(MATHLIB_THEOREM,), workspace=store
+            )
+        self.assertTrue(frozen["ok"], frozen)
+        record, record_bytes, _ = self._admit(Path(frozen["challenge_record"]), frozen["record_sha256"])
+        self.assertEqual(record["workspace"]["kind"], "mathlib")
+        self.assertEqual(record, json.loads(record_bytes.decode("ascii")))
+
+        valid = _mathlib_record()
+        path, sha = _write_record(self._directory(), valid)
+        self.assertEqual(self._admit(path, sha)[0], valid)
+
+        def workspace(**values: Any) -> dict[str, Any]:
+            changed = json.loads(json.dumps(MATHLIB_WORKSPACE))
+            changed.update(values)
+            return {key: value for key, value in changed.items() if value is not None}
+
+        packages = MATHLIB_WORKSPACE["packages"]
+        cases = [
+            ("a missing key", workspace(fingerprint=None), MATHLIB_ROOTS),
+            ("an extra key", workspace(store="x"), MATHLIB_ROOTS),
+            ("a relative path", workspace(path="lean-store/mathlib"), MATHLIB_ROOTS),
+            ("a path that is a number", workspace(path=7), MATHLIB_ROOTS),
+            ("a digest that is not hex", workspace(lakefile_sha256="z" * 64), MATHLIB_ROOTS),
+            ("a short manifest digest", workspace(manifest_sha256="4" * 63), MATHLIB_ROOTS),
+            ("an inventory digest in upper case", workspace(inventory_sha256="A" * 64), MATHLIB_ROOTS),
+            ("a fingerprint that is a list", workspace(fingerprint=["6" * 64]), MATHLIB_ROOTS),
+            ("no packages", workspace(packages=[]), MATHLIB_ROOTS),
+            ("unsorted packages", workspace(packages=list(reversed(packages))), MATHLIB_ROOTS),
+            ("a duplicated package", workspace(packages=[packages[0], *packages]), MATHLIB_ROOTS),
+            ("no mathlib package", workspace(packages=[packages[0]]), MATHLIB_ROOTS),
+            (
+                "a short revision",
+                workspace(packages=[{"name": "mathlib", "rev": "56a0058"}]),
+                MATHLIB_ROOTS,
+            ),
+            (
+                "a package with another key",
+                workspace(packages=[{"name": "mathlib", "rev": challenge_tests.MATHLIB_REV, "url": "x"}]),
+                MATHLIB_ROOTS,
+            ),
+            (
+                "a package name that is not a store name",
+                workspace(
+                    packages=[
+                        {"name": "../x", "rev": challenge_tests.BATTERIES_REV},
+                        {"name": "mathlib", "rev": challenge_tests.MATHLIB_REV},
+                    ]
+                ),
+                MATHLIB_ROOTS,
+            ),
+            ("roots without a core root", MATHLIB_WORKSPACE, ["Batteries", "Init", "Lake", "Lean", "Mathlib"]),
+            ("unsorted roots", MATHLIB_WORKSPACE, list(reversed(MATHLIB_ROOTS))),
+            ("a root with a dot", MATHLIB_WORKSPACE, sorted([*MATHLIB_ROOTS, "Mathlib.Data"])),
+            ("a reserved root", MATHLIB_WORKSPACE, sorted([*MATHLIB_ROOTS, "AASSolution"])),
+            ("a root that is not a Lean name", MATHLIB_WORKSPACE, sorted([*MATHLIB_ROOTS, "1Bad"])),
+        ]
+        for label, value, roots in cases:
+            with self.subTest(case=label):
+                record = _mathlib_record(workspace=value, allowed_import_roots=list(roots))
+                path, sha = _write_record(self._directory(), record)
+                detail = "allowed_import_roots" if value is MATHLIB_WORKSPACE else "workspace"
+                _assert_refused(
+                    self, lambda: self._admit(path, sha), "not_run", "challenge_record_invalid", detail
+                )
 
     def test_record_file_and_content_refusals(self) -> None:
         valid, valid_sha = _write_record(self._directory(), _core_record())
@@ -779,6 +890,12 @@ class ComparatorAdmissionTests(unittest.TestCase):
             ("a workspace string", _core_record(workspace="core"), None, "workspace"),
             ("a workspace kind as a number", _core_record(workspace={"kind": 1}), None, "workspace"),
             (
+                "a mathlib workspace with the kind alone",
+                _core_record(workspace={"kind": "mathlib"}),
+                None,
+                "workspace",
+            ),
+            (
                 "a mathlib workspace whose paranoid is a string",
                 _core_record(workspace={"kind": "mathlib"}, paranoid="yes"),
                 None,
@@ -798,8 +915,8 @@ class ComparatorAdmissionTests(unittest.TestCase):
                     self, lambda: self._admit(path, sha), "not_run", "challenge_record_invalid", detail
                 )
         for label, workspace, roots in (
-            ("a mathlib workspace", {"kind": "mathlib"}, CORE_ROOTS),
-            ("a mathlib workspace with its own roots", {"kind": "mathlib"}, [*CORE_ROOTS, "Mathlib"]),
+            ("another kind", {"kind": "lake"}, CORE_ROOTS),
+            ("another kind with its own roots", {"kind": "nix"}, [*CORE_ROOTS, "Mathlib"]),
             ("a core workspace with another key", {"kind": "core", "store": "x"}, CORE_ROOTS),
         ):
             with self.subTest(workspace=label):
@@ -1094,6 +1211,33 @@ class ComparatorGeneratorTests(unittest.TestCase):
                     gate.comparator_lakefile(modules),
                     header + f"roots = [{roots}]\n" + f"globs = [{globs}]\n",
                 )
+        # A Mathlib run's lakefile carries the store's name and its one require
+        # of mathlib, as the store's manifest records it (design D7).
+        self.assertEqual(
+            gate.comparator_lakefile(
+                ["Solution"],
+                require=(
+                    "aas_lean_store",
+                    "https://github.com/leanprover-community/mathlib4.git",
+                    challenge_tests.MATHLIB_REV,
+                ),
+            ),
+            'name = "aas_lean_store"\n'
+            'version = "0.1.0"\n'
+            "\n"
+            "[[require]]\n"
+            'name = "mathlib"\n'
+            'git = "https://github.com/leanprover-community/mathlib4.git"\n'
+            f'rev = "{challenge_tests.MATHLIB_REV}"\n'
+            "\n"
+            "[[lean_lib]]\n"
+            'name = "AASChallenge"\n'
+            "\n"
+            "[[lean_lib]]\n"
+            'name = "AASSolution"\n'
+            'roots = ["AASSolution", "Solution"]\n'
+            'globs = ["AASSolution", "Solution"]\n',
+        )
         self.assertEqual(
             gate.comparator_solution_source(["Sol.Main", "Sol.Lemmas", "Sol.Main"]),
             "prelude\nimport Sol.Lemmas\nimport Sol.Main\n",
@@ -1323,10 +1467,144 @@ class ComparatorPayloadTests(unittest.TestCase):
         self._assert_not_called("resolve_comparator_toolchain")
         self.assertEqual(payload["challenge"]["record"], "")
 
-        self._use_record(self._record(workspace={"kind": "mathlib"}))
+        self._use_record(self._record(workspace={"kind": "lake"}))
         payload = self._payload()
         self._assert_finding(payload, "tool_unavailable", "unsupported_workspace")
         self._assert_not_called("resolve_comparator_toolchain")
+
+    def _use_mathlib(self, store: Path | None = None) -> Path:
+        """Freeze the Mathlib challenge against a fake trusted store; use its record."""
+
+        self.cases = getattr(self, "cases", 0) + 1
+        store = store or challenge_tests._mathlib_store(self.base / f"store{self.cases}")
+        statement = self.base / f"statement{self.cases}"
+        statement.mkdir()
+        source = challenge_tests._write_source(statement, challenge_tests.MATHLIB_CHALLENGE)
+        frozen = challenge_tests._freeze(
+            source, self.base / f"mathlib{self.cases}", theorems=(MATHLIB_THEOREM,), workspace=store
+        )
+        self.assertTrue(frozen["ok"], frozen)
+        self.record_path = Path(frozen["challenge_record"])
+        self.record_sha = frozen["record_sha256"]
+        self.record = json.loads(self.record_path.read_text(encoding="ascii"))
+        return store
+
+    def test_a_mathlib_run_gets_the_checked_store(self) -> None:
+        store = self._use_mathlib()
+        payload = self._payload()
+        # Every check passed, so the stand-in run is what ends it.
+        self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
+        self.assertEqual(payload["challenge"]["workspace"], self.record["workspace"])
+        self.assertEqual(payload["limitations"], MATHLIB_LIMITATIONS)
+        context = self.calls["_comparator_run"].call_args[0][1]
+        self.assertEqual(
+            (context.store, context.store_manifest, context.store_fingerprint),
+            (
+                str(store),
+                (store / "lake-manifest.json").read_bytes(),
+                self.record["workspace"]["fingerprint"],
+            ),
+        )
+        # A core run gets no store.
+        self._use_record(self._record())
+        payload = self._payload()
+        self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
+        self.assertEqual(payload["limitations"], LIMITATIONS)
+        context = self.calls["_comparator_run"].call_args[0][1]
+        self.assertEqual((context.store, context.store_manifest, context.store_fingerprint), ("", b"", ""))
+
+    def test_trusted_workspace_refusals(self) -> None:
+        """Step 3b: the store must be where the record says and as the freeze saw it (no verdict)."""
+
+        def moved(store: Path) -> Path:
+            store.rename(store.parent / (store.name + "-moved"))
+            return self.input
+
+        def linked(store: Path) -> Path:
+            target = store.parent / (store.name + "-real")
+            store.rename(target)
+            os.symlink(target, store)
+            return self.input
+
+        def replaced_by_a_file(store: Path) -> Path:
+            shutil.rmtree(store)
+            store.write_bytes(b"not a store\n")
+            return self.input
+
+        def lakefile(store: Path) -> Path:
+            with open(store / "lakefile.toml", "ab") as handle:
+                handle.write(b"# edited\n")
+            return self.input
+
+        def manifest(store: Path) -> Path:
+            with open(store / "lake-manifest.json", "ab") as handle:
+                handle.write(b"\n")
+            return self.input
+
+        def touched(store: Path) -> Path:
+            module = store / ".lake" / "packages" / "mathlib" / ".lake" / "build" / "lib" / "lean" / "Mathlib.olean"
+            info = os.lstat(module)
+            os.utime(module, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+            return self.input
+
+        def added(store: Path) -> Path:
+            (store / ".lake" / "packages" / "mathlib" / "Planted.lean").write_bytes(b"-- planted\n")
+            return self.input
+
+        def is_the_input(store: Path) -> Path:
+            return store
+
+        cases: list[tuple[str, Callable[[Path], Path], str, str]] = [
+            ("missing", moved, "trusted_workspace_unavailable", "does not exist"),
+            ("a symlink", linked, "trusted_workspace_unavailable", "symlink"),
+            ("a file", replaced_by_a_file, "trusted_workspace_unavailable", "not a directory"),
+            ("--input itself", is_the_input, "trusted_workspace_unavailable", "--input"),
+            ("an edited lakefile.toml", lakefile, "trusted_workspace_changed", "lakefile.toml"),
+            ("an edited lake-manifest.json", manifest, "trusted_workspace_changed", "lake-manifest.json"),
+            ("a touched module", touched, "trusted_workspace_changed", "stat walk"),
+            ("an added file", added, "trusted_workspace_changed", "stat walk"),
+        ]
+        if os.name != "posix":
+            cases = [case for case in cases if case[1] is not linked]
+        for label, change, kind, detail in cases:
+            with self.subTest(case=label):
+                store = self._use_mathlib()
+                input_path = change(store)
+                payload = self._payload(input_path=input_path)
+                self._assert_finding(payload, "tool_unavailable", kind, detail)
+                self.assertTrue(self.calls["toolchain_attestation"].called)
+                self._assert_not_called("bwrap_status", "solution_closure", "_comparator_run")
+        with self.subTest(case="inside --input"):
+            inside = _tree(self.base / "holder", {"Solution.lean": SOLUTION})
+            self._use_mathlib(challenge_tests._mathlib_store(inside / "store"))
+            payload = self._payload(input_path=inside)
+            self._assert_finding(payload, "tool_unavailable", "trusted_workspace_unavailable", "--input")
+            self._assert_not_called("bwrap_status", "solution_closure", "_comparator_run")
+
+    def test_the_store_roots_shape_the_solution(self) -> None:
+        self._use_mathlib()
+        # A solution may import a store module; it is the store's, never copied.
+        uses = _tree(
+            self.base / "uses", {"Solution.lean": "import Mathlib.Data.Real.Basic\n" + SOLUTION}
+        )
+        payload = self._payload(input_path=uses)
+        self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
+        self.assertEqual(list(payload["solution"]["files"]), ["Solution.lean"])
+        # A local file for a module under a store root would shadow the trusted one.
+        shadow = _tree(
+            self.base / "shadow",
+            {
+                "Solution.lean": "import Mathlib.Foo\n" + SOLUTION,
+                "Mathlib/Foo.lean": "theorem foo : True := trivial\n",
+            },
+        )
+        payload = self._payload(input_path=shadow)
+        self._assert_finding(payload, "not_run", "solution_shadows_trusted_module", "Mathlib.Foo")
+        self._assert_not_called("_comparator_run")
+        # So would a solution module named under a store root.
+        payload = self._payload(input_path=shadow, solution_modules=["Mathlib.Foo"])
+        self._assert_finding(payload, "not_run", "solution_module_invalid", "Mathlib.Foo")
+        self._assert_not_called("_comparator_run")
 
     def test_toolchain_refusals(self) -> None:
         _skip_as_root(self)
@@ -1654,6 +1932,9 @@ class ComparatorPayloadTests(unittest.TestCase):
             "COMPARATOR_LOCK_MAX_WAIT",
             "COMPARATOR_RESOLVE_TIMEOUT",
             "TOOLCHAIN_ATTESTATION_TIMEOUT_SECONDS",
+            # S0 measured a Mathlib run and suggested 900 s; it is not a default either.
+            "COMPARATOR_MATHLIB_TIMEOUT",
+            "COMPARATOR_DEFAULT_MATHLIB_TIMEOUT",
         ):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(gate, name))
@@ -1876,6 +2157,8 @@ class ComparatorWrapperTests(unittest.TestCase):
             "run_dir": str(self.run),
             "writable": str(self.ws / ".lake"),
             "cgroup_root": str(self.base / "cgroup"),
+            # A core run binds no trusted store.
+            "store": "",
         }
         (self.base / "cgroup").mkdir()
         # The wrapper counts OOM kills from its cgroup's memory.events: 0 here,
@@ -2407,12 +2690,16 @@ class ComparatorWrapperTests(unittest.TestCase):
         resolve = self._upstream_shapes()[0][1]
         relative = dict(self.config, log="phases.jsonl")
         wrong_type = dict(self.config, run_dir=["/"])
-        extra = dict(self.config, store=str(self.base))
+        extra = dict(self.config, mount=str(self.base))
         missing = {key: value for key, value in self.config.items() if key != "writable"}
+        no_store = {key: value for key, value in self.config.items() if key != "store"}
         for label, settings in (
             ("a missing key", json.dumps(missing)),
+            ("no store key", json.dumps(no_store)),
             ("an extra key", json.dumps(extra)),
             ("a relative path", json.dumps(relative)),
+            ("a relative store", json.dumps(dict(self.config, store="lean-store"))),
+            ("a store that is not a string", json.dumps(dict(self.config, store=None))),
             ("a path that is not a string", json.dumps(wrong_type)),
             ("not JSON", "{"),
             ("a list", json.dumps([self.config])),
@@ -2446,6 +2733,35 @@ class ComparatorWrapperTests(unittest.TestCase):
             _symlink_or_skip(self, alias, program)
             completed, calls = self._call(alias, resolve)
             self.assertEqual((completed.returncode, len(calls)), (0, 1), completed.stderr)
+
+    @unittest.skipUnless(*POSIX_WRAPPER)
+    def test_main_binds_the_trusted_store(self) -> None:
+        """A Mathlib run's wrapper adds --ro-bind <store> <store> to each step, before --.
+
+        Lake covers /home with a tmpfs, so the store that ws/.lake/packages
+        links to is visible in the sandbox only through this bind, read-only
+        (S0 layout D). A core run's wrapper.json holds an empty store and adds
+        nothing.
+        """
+
+        store = self.base / "lean-store"
+        store.mkdir()
+        program = self._install(dict(self.config, store=str(store)))
+        for label, args, _ in self._upstream_shapes():
+            with self.subTest(step=label):
+                self.log.write_bytes(b"")
+                completed, calls = self._call(program, args)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                separator = args.index("--")
+                kept = [arg for arg in args[:separator] if arg != "--share-net"]
+                self.assertEqual(
+                    calls, [kept + ["--ro-bind", str(store), str(store)] + args[separator:]]
+                )
+        program = self._install()
+        resolve = self._upstream_shapes()[0][1]
+        completed, calls = self._call(program, resolve)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertNotIn(str(store), calls[0])
 
     @unittest.skipUnless(*POSIX_WRAPPER)
     def test_main_keeps_its_log_bounded_and_never_creates_or_follows_it(self) -> None:
@@ -3256,6 +3572,21 @@ def text(path):
         return handle.read().decode("utf-8", "replace")
 
 
+def dot_lake(root):
+    """What root/.lake holds when the judge starts: name to [kind] or ["symlink", target]."""
+    path = os.path.join(root, ".lake")
+    if not os.path.isdir(path):
+        return None
+    entries = {}
+    for name in sorted(os.listdir(path)):
+        entry = os.path.join(path, name)
+        if os.path.islink(entry):
+            entries[name] = ["symlink", os.readlink(entry)]
+        else:
+            entries[name] = ["directory" if os.path.isdir(entry) else "file"]
+    return entries
+
+
 def workspace(root):
     """Each entry below root outside its .lake: relative path to [text or None, mode]."""
     entries = {}
@@ -3364,6 +3695,7 @@ def comparator(args):
     wrapper = os.environ.get("COMPARATOR_BWRAP", "")
     run = os.path.dirname(wrapper)
     config = args[args.index("--config") + 1]
+    settings = json.loads(text(os.path.join(run, "wrapper.json")))
     record({
         "call": "comparator",
         "args": args,
@@ -3371,15 +3703,16 @@ def comparator(args):
         "env": environment(),
         "umask": umask(),
         "workspace": workspace(project),
+        "dot_lake": dot_lake(project),
         "run": sorted(os.listdir(run)),
         "modes": {name: mode(os.path.join(run, name)) for name in os.listdir(run)},
         "config": text(config),
         "wrapper": text(wrapper),
-        "settings": json.loads(text(os.path.join(run, "wrapper.json"))),
+        "settings": settings,
         "log": text(os.path.join(run, "phases.jsonl")),
     })
     os.makedirs(os.path.join(project, ".lake"), exist_ok=True)
-    places = {"ws": project, "run": run}
+    places = {"ws": project, "run": run, "store": settings.get("store", "")}
     for hook in PLAN.get("before", []):
         apply(hook, places)
     for step in PLAN.get("steps", []):
@@ -3903,8 +4236,10 @@ class ComparatorRunTests(unittest.TestCase):
                 "run_dir": str(run),
                 "writable": str(ws / ".lake"),
                 "cgroup_root": str(self.cgroup_root),
+                "store": "",
             },
         )
+        self.assertIsNone(judged["dot_lake"])
         self.assertEqual(
             payload["solution"]["files"],
             {name: _sha256(files[name].encode("utf-8")) for name in ("Sol/Main.lean", "Sol/Lemmas.lean")},
@@ -3945,6 +4280,83 @@ class ComparatorRunTests(unittest.TestCase):
             },
         )
         self._receipt(payload)
+        self.assertEqual(self._runs(), [])
+
+    def _use_mathlib(self) -> Path:
+        """Freeze the Mathlib challenge against a fake trusted store and judge against it."""
+
+        store = challenge_tests._mathlib_store(self.base / "store")
+        statement = self.base / "statement"
+        statement.mkdir()
+        source = challenge_tests._write_source(statement, challenge_tests.MATHLIB_CHALLENGE)
+        frozen = challenge_tests._freeze(
+            source, self.base / "mathlib-frozen", theorems=(MATHLIB_THEOREM,), workspace=store
+        )
+        self.assertTrue(frozen["ok"], frozen)
+        self.record_path = Path(frozen["challenge_record"])
+        self.record_sha = frozen["record_sha256"]
+        self.record = json.loads(self.record_path.read_text(encoding="ascii"))
+        return store
+
+    def test_a_mathlib_run_uses_the_trusted_store(self) -> None:
+        """Layout D (S0): the store's manifest, .lake/packages linked to it, the store bound read-only."""
+
+        store = self._use_mathlib()
+        before = gate._comparator_tree_fingerprint(store)
+        payload = self._judge()
+        self.assertEqual(
+            (payload["comparator_status"], payload["findings"]), ("accepted", []), payload
+        )
+        self.assertEqual(payload["limitations"], [*MATHLIB_LIMITATIONS, NO_MEMORY_LIMIT])
+        run = self._run_path(payload)
+        ws = run / "ws"
+        # No lake resolve-deps on the host, where the store is writable (design D7).
+        self.assertEqual(self._calls("resolve-deps"), [])
+        (judged,) = self._calls("comparator")
+        manifest_text = (store / "lake-manifest.json").read_text(encoding="utf-8")
+        mathlib = next(
+            entry for entry in json.loads(manifest_text)["packages"] if entry["name"] == "mathlib"
+        )
+        self.assertEqual(
+            judged["workspace"],
+            {
+                "AASChallenge.lean": [challenge_tests.MATHLIB_CHALLENGE, 0o600],
+                "AASSolution.lean": ["prelude\nimport Solution\n", 0o600],
+                "Solution.lean": [SOLUTION, 0o600],
+                "lake-manifest.json": [manifest_text, 0o600],
+                "lakefile.toml": [
+                    gate.comparator_lakefile(
+                        ["Solution"], require=("aas_lean_store", mathlib["url"], mathlib["inputRev"])
+                    ),
+                    0o600,
+                ],
+                "lean-toolchain": [DEFAULT_TOOLCHAIN + "\n", 0o600],
+            },
+        )
+        self.assertEqual(judged["dot_lake"], {"packages": ["symlink", str(store / ".lake" / "packages")]})
+        self.assertEqual(judged["settings"]["store"], str(store))
+        self.assertEqual(judged["settings"]["writable"], str(ws / ".lake"))
+        # Every sandboxed step binds the store read-only, just before its command.
+        steps = self._calls("bwrap")
+        self.assertEqual(len(steps), len(payload["run"]["phases"]))
+        for step in steps:
+            args = step["args"]
+            separator = args.index("--")
+            self.assertEqual(args[separator - 3 : separator], ["--ro-bind", str(store), str(store)])
+        receipt = self._receipt(payload)
+        self.assertEqual(receipt["challenge"]["workspace"], self.record["workspace"])
+        self.assertEqual(gate._comparator_tree_fingerprint(store), before)
+        self.assertEqual(self._runs(), [])
+
+    def test_a_store_change_during_the_run_takes_the_verdict_back(self) -> None:
+        self._use_mathlib()
+        plan = _accepted_plan()
+        plan["after"] = [["touch", "{store}/lakefile.toml"]]
+        self._plan(plan)
+        payload = self._judge()
+        self._assert_no_verdict(payload, "trusted_workspace_changed", "during the run")
+        receipt = self._receipt(payload)
+        self.assertEqual(receipt["result"]["comparator_status"], "command_failed")
         self.assertEqual(self._runs(), [])
 
     def test_processes_get_a_private_umask(self) -> None:
@@ -4959,6 +5371,145 @@ class RealComparatorTests(unittest.TestCase):
         )
         self._assert_result(payload, "accepted")
         self._assert_steps(payload, ACCEPTED_STEPS)
+
+
+# The Mathlib profile with Lean itself (N3 S4): a trusted store built as
+# SKILL.md's "Trusted workspaces" says, named by this variable. The header is
+# S0's minimal one, so each run loads only what norm_num needs.
+MATHLIB_STORE_VARIABLE = "AAS_TEST_MATHLIB_WORKSPACE"
+REAL_MATHLIB_HEADER = "import Mathlib.Tactic.NormNum\nimport Mathlib.Data.Real.Basic\n\n"
+REAL_MATHLIB_STATEMENT = "theorem aas_two_add_two_real : (2 : ℝ) + 2 = 4"
+
+
+@unittest.skipUnless(
+    os.environ.get(MATHLIB_STORE_VARIABLE),
+    f"set {MATHLIB_STORE_VARIABLE} to a trusted Mathlib store to run the Mathlib profile on Lean",
+)
+class RealMathlibComparatorTests(unittest.TestCase):
+    """The Mathlib profile on Lean v4.35.0, the local bwrap and a real trusted store.
+
+    One challenge is frozen against the store once for the class, which hashes
+    the whole store (about two minutes for Mathlib). Each case then judges one
+    solution project; a warm run takes about a minute. The store must come out
+    of every run with the fingerprint the record pinned.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        RealComparatorTests.setUpClass()
+        cls.store = Path(os.path.abspath(os.environ[MATHLIB_STORE_VARIABLE]))
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.base = Path(os.path.realpath(cls.tmp.name))
+        statement = cls.base / "statement"
+        statement.mkdir()
+        source = challenge_tests._write_source(
+            statement, REAL_MATHLIB_HEADER + REAL_MATHLIB_STATEMENT + " := by\n  sorry\n"
+        )
+        cls.frozen = challenge_tests._freeze(
+            source,
+            cls.base / "frozen",
+            theorems=("aas_two_add_two_real",),
+            toolchain=REAL_TOOLCHAIN,
+            workspace=cls.store,
+        )
+        if not cls.frozen["ok"]:
+            cls.tmp.cleanup()
+            raise AssertionError(f"the Mathlib challenge did not freeze: {cls.frozen}")
+        cls.record = json.loads(Path(cls.frozen["challenge_record"]).read_text(encoding="ascii"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def _judge(self, label: str, files: dict[str, str]) -> dict[str, Any]:
+        project = _tree(self.base / f"input-{label}", files)
+        state = self.base / f"state-{label}"
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}):
+            payload = gate.comparator_payload(
+                project,
+                challenge_record=Path(self.frozen["challenge_record"]),
+                challenge_record_sha256=self.frozen["record_sha256"],
+                solution_modules=["Solution"],
+                timeout=None,
+                paranoid=False,
+                keep_workspace=False,
+                memory_limit="off",
+            )
+        runs = state / "ai-agents-skills" / "comparator" / "runs"
+        self.assertEqual(os.listdir(runs) if runs.exists() else [], [], payload)
+        # The run read the store and left it as the freeze saw it.
+        self.assertEqual(
+            gate._comparator_tree_fingerprint(self.store), self.record["workspace"]["fingerprint"]
+        )
+        return payload
+
+    def _assert_result(self, payload: dict[str, Any], status: str, kind: str = "", detail: str = "") -> None:
+        self.assertEqual(
+            (
+                payload["comparator_status"],
+                payload["comparator_rejection_kind"],
+                payload["comparator_detail"],
+                payload["ok"],
+                payload["findings"],
+            ),
+            (status, kind, detail, status == "accepted", []),
+            payload,
+        )
+
+    def test_the_record_pins_the_store(self) -> None:
+        workspace = self.record["workspace"]
+        self.assertEqual((workspace["kind"], workspace["path"]), ("mathlib", str(self.store)))
+        self.assertIn("mathlib", [package["name"] for package in workspace["packages"]])
+        self.assertIn("Mathlib", self.record["allowed_import_roots"])
+
+    def test_accepted(self) -> None:
+        payload = self._judge(
+            "accepted",
+            {"Solution.lean": REAL_MATHLIB_HEADER + REAL_MATHLIB_STATEMENT + " := by norm_num\n"},
+        )
+        self._assert_result(payload, "accepted")
+        phases = payload["run"]["phases"]
+        self.assertEqual([(step["phase"], step["target"], step["rc"]) for step in phases], ACCEPTED_STEPS)
+        self.assertEqual(phases[0]["dropped"], ["--share-net"])
+        self.assertEqual(payload["challenge"]["workspace"], self.record["workspace"])
+        self.assertTrue(payload["receipt"]["path"], payload)
+
+    def test_weakened_statement(self) -> None:
+        payload = self._judge(
+            "weakened",
+            {
+                "Solution.lean": REAL_MATHLIB_HEADER
+                + "theorem aas_two_add_two_real : (2 : ℝ) + 2 = 2 + 2 := by norm_num\n"
+            },
+        )
+        self._assert_result(
+            payload,
+            "rejected",
+            "statement_mismatch",
+            "Challenge and solution theorem statement do not match: 'aas_two_add_two_real'",
+        )
+
+    def test_sorry(self) -> None:
+        payload = self._judge(
+            "sorry",
+            {"Solution.lean": REAL_MATHLIB_HEADER + REAL_MATHLIB_STATEMENT + " := by\n  sorry\n"},
+        )
+        self._assert_result(payload, "rejected", "forbidden_axiom", "Illegal axiom detected: 'sorryAx'")
+
+    def test_a_local_mathlib_module_is_refused_before_the_run(self) -> None:
+        payload = self._judge(
+            "shadow",
+            {
+                "Solution.lean": REAL_MATHLIB_HEADER + REAL_MATHLIB_STATEMENT + " := by norm_num\n",
+                "Mathlib/Tactic/NormNum.lean": "-- a planted copy\n",
+            },
+        )
+        self.assertEqual(
+            (payload["comparator_status"], [item["kind"] for item in payload["findings"]]),
+            ("not_run", ["solution_shadows_trusted_module"]),
+            payload,
+        )
+        self.assertEqual(payload["receipt"], {"path": "", "sha256": ""})
 
 
 if __name__ == "__main__":
