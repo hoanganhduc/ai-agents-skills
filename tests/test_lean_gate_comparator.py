@@ -1569,7 +1569,7 @@ class ComparatorPayloadTests(unittest.TestCase):
             ("a touched module", touched, "trusted_workspace_changed", "stat walk"),
             ("an added file", added, "trusted_workspace_changed", "stat walk"),
         ]
-        if os.name != "posix":
+        if not challenge_tests._can_symlink():
             cases = [case for case in cases if case[1] is not linked]
         for label, change, kind, detail in cases:
             with self.subTest(case=label):
@@ -1689,10 +1689,11 @@ class ComparatorPayloadTests(unittest.TestCase):
             payload = self._payload(input_path=uses)
             self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
 
-    @unittest.skipUnless(os.name == "posix", "a symlinked .olean needs POSIX symlinks")
     def test_a_store_module_linked_inside_the_store_is_built(self) -> None:
         """An .olean that is a symlink resolving inside the store is pinned there, and Lake reads it."""
 
+        if not challenge_tests._can_symlink():
+            self.skipTest("this host does not let this user make symlinks")
         store = challenge_tests._mathlib_store(self.base / "linked-olean")
         library = store / ".lake" / "packages" / "batteries" / ".lake" / "build" / "lib" / "lean"
         (library / "Batteries.olean").unlink()

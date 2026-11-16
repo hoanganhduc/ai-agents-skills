@@ -4378,6 +4378,41 @@ def _store_identity(pins: _StorePins) -> dict[str, Any]:
     }
 
 
+def _store_link_problem(root: Path, relative: str, target: str) -> str:
+    """Why a relative symlink in the store at ``relative`` must be refused, or "".
+
+    The target is followed from the link's directory one component at a
+    time, as the kernel follows it. It must never climb above the store, and
+    each component it passes through must be a plain directory or file of
+    the store, never another symlink: after a link to a directory, a ".."
+    climbs from wherever that link leads, so a path normalized as text could
+    say "inside" while the kernel goes outside. A path that stops resolving
+    (a missing or non-directory component) leads nowhere and is allowed;
+    making it resolve would change the store, and so its fingerprint.
+    """
+
+    stack = relative.split("/")[:-1]
+    parts = [part for part in target.split("/") if part not in ("", ".")]
+    for index, part in enumerate(parts):
+        if part == "..":
+            if not stack:
+                return "leads outside the store"
+            stack.pop()
+            continue
+        stack.append(part)
+        try:
+            info = os.lstat(root.joinpath(*stack))
+        except FileNotFoundError:
+            return ""
+        except OSError as exc:
+            return f"cannot be followed ({exc})"
+        if stat.S_ISLNK(info.st_mode):
+            return "leads through another symlink"
+        if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+            return ""
+    return ""
+
+
 def store_inventory_sha256(root: Path) -> str:
     """The digest of a trusted store's full inventory (design D3).
 
@@ -4386,13 +4421,14 @@ def store_inventory_sha256(root: Path) -> str:
     regular file, read once through O_NOFOLLOW and bound to its lstat, and
     ["l", path, target] for a symlink, with POSIX relative paths and the
     mode's permission bits. The digest is the sha256 of the compact ASCII
-    JSON list. A symlink must have a relative target whose path, taken from
-    the link's directory, never leaves the store, and must resolve inside
-    it, so whatever a link reaches is pinned where it lies and no step of
+    JSON list. A symlink must have a relative target that
+    _store_link_problem finds no fault with, and must resolve inside the
+    store, so whatever a link reaches is pinned where it lies and no step of
     the way depends on a directory outside the store. An absolute target, a
-    link that leaves the store, any other kind of entry, or one that cannot
-    be read raises WorkspaceRefusal, and a file that changes while it is
-    read gives workspace_changed_during_freeze.
+    link that leaves the store or passes through another link, any other
+    kind of entry, or one that cannot be read raises WorkspaceRefusal, and a
+    file that changes while it is read gives
+    workspace_changed_during_freeze.
     """
 
     def fail(error: OSError) -> None:
@@ -4400,6 +4436,7 @@ def store_inventory_sha256(root: Path) -> str:
 
     entries: list[list[Any]] = []
     relative = ""
+    root_real = os.path.realpath(root)
     try:
         for directory, directories, files in os.walk(root, onerror=fail):
             directories.sort()
@@ -4418,17 +4455,20 @@ def store_inventory_sha256(root: Path) -> str:
                             f"{relative} is a symlink with an absolute target; a link in the store "
                             "must be relative",
                         )
-                    # Each hop stays inside: every link in the store meets this
-                    # rule, so no chain of them leaves the store on its way,
-                    # and none resolves outside it.
-                    lexical = os.path.normpath(
-                        os.path.join(os.path.dirname(relative), target)
-                    ).replace(os.sep, "/")
-                    if lexical == ".." or lexical.startswith("../"):
+                    # Followed one component at a time from the link's
+                    # directory, as the kernel follows it; the realpath check
+                    # stays as a second guard.
+                    problem = _store_link_problem(root, relative, target)
+                    resolved = os.path.realpath(path)
+                    if not problem and resolved != root_real and not resolved.startswith(
+                        root_real + os.sep
+                    ):
+                        problem = "leads outside the store"
+                    if problem:
                         raise WorkspaceRefusal(
                             "workspace_unusable",
-                            f"{relative} is a symlink that leads outside the store, so what it "
-                            "reaches would not be pinned",
+                            f"{relative} is a symlink that {problem}, so what it reaches would "
+                            "not be pinned",
                         )
                     entries.append(["l", relative, target])
                 elif stat.S_ISDIR(info.st_mode):
@@ -5128,23 +5168,32 @@ def _store_module_built(library: Path, module: str, store: Path) -> bool:
     """Whether the store holds ``module`` built, as Lake checks it before it rebuilds one.
 
     Lake's Module.checkArtifactsExist (v4.35.0) wants the .olean and .ilean
-    and the .c under .lake/build/ir, and the .trace says whether they are
-    current. Each must be a regular file, which may be reached through a
+    and the .c under .lake/build/ir, and, for a module of the module system,
+    its .olean.server, .olean.private, .ir.sig and .ir; the .trace says
+    whether they are current. When any of those four is there, all four
+    must be. Each must be a regular file, which may be reached through a
     symlink that resolves inside the store, since the store pins what such a
-    link reaches. Whether the .trace still matches its inputs is not checked
-    here: in a store unchanged since the freeze it matches what it matched
-    then.
+    link reaches. Not checked: whether the .trace still matches its inputs,
+    whether the modules this one imports are built, and the .bc of a
+    toolchain with the LLVM backend (SKILL.md, Trusted workspaces).
     """
 
     *parts, name = module.split(".")
     ir = library.parent.parent / "ir"
     store_real = os.path.realpath(store)
-    for path in (
+    required = [
         library.joinpath(*parts, name + ".olean"),
         library.joinpath(*parts, name + ".ilean"),
         library.joinpath(*parts, name + ".trace"),
         ir.joinpath(*parts, name + ".c"),
-    ):
+    ]
+    module_system = [
+        library.joinpath(*parts, name + suffix)
+        for suffix in (".olean.server", ".olean.private", ".ir.sig", ".ir")
+    ]
+    if any(os.path.lexists(path) for path in module_system):
+        required += module_system
+    for path in required:
         resolved = os.path.realpath(path)
         if not resolved.startswith(store_real + os.sep) or not os.path.isfile(resolved):
             return False

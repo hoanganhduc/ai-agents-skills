@@ -357,8 +357,9 @@ def _mathlib_store(
                 # A built module, as Lake checks it: .ilean and .trace beside
                 # the .olean, and the .c under .lake/build/ir.
                 stem = relative[: -len(".olean")]
-                for companion in (library / f"{stem}.ilean", library / f"{stem}.trace"):
-                    companion.write_bytes(f"companion of {relative}\n".encode("utf-8"))
+                companions = (".ilean", ".trace", ".olean.server", ".olean.private", ".ir.sig", ".ir")
+                for suffix in companions:
+                    (library / f"{stem}{suffix}").write_bytes(f"companion of {relative}\n".encode("utf-8"))
                 c_file = package / ".lake" / "build" / "ir" / f"{stem}.c"
                 c_file.parent.mkdir(parents=True, exist_ok=True)
                 c_file.write_bytes(f"// compiled {relative}\n".encode("utf-8"))
@@ -367,6 +368,13 @@ def _mathlib_store(
     docs.mkdir()
     _store_symlink(os.path.join("..", "README.md"), docs / "README.md")
     return directory
+
+
+def _can_symlink() -> bool:
+    """Whether this host lets this user make a symlink; most Windows hosts, and some mounts, do not."""
+
+    with tempfile.TemporaryDirectory() as directory:
+        return _store_symlink("target", Path(directory) / "link")
 
 
 def _store_symlink(target: str | Path, link: Path) -> bool:
@@ -1629,7 +1637,7 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
         # Cli built nothing, so it adds no root; the symlink that stays inside
         # the store is pinned as a link (the independent inventory above has it).
         self.assertEqual(record["allowed_import_roots"], MATHLIB_ROOTS)
-        if os.name == "posix":
+        if _can_symlink():
             self.assertTrue(
                 os.path.islink(self.store / ".lake" / "packages" / "batteries" / "docs" / "README.md")
             )
@@ -1853,6 +1861,10 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
             ("an imported module without its .ilean", "lib/lean/Mathlib/Data/Real/Basic.ilean"),
             ("an imported module without its .trace", "lib/lean/Mathlib/Data/Real/Basic.trace"),
             ("an imported module without its .c", "ir/Mathlib/Data/Real/Basic.c"),
+            (
+                "an imported module-system module without its .olean.private",
+                "lib/lean/Mathlib/Data/Real/Basic.olean.private",
+            ),
         ):
             cases.append(
                 (
@@ -1877,7 +1889,7 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 "Mathlib.Data.Complex.Basic",
             )
         )
-        if os.name == "posix":
+        if _can_symlink():
             outside = self.base / "outside"
             outside.mkdir()
 
@@ -1921,8 +1933,22 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 target = "../" * 5 + f"{store.name}/.lake/packages/batteries/README.md"
                 os.symlink(target, docs / "round-trip.md")
 
+            def through_directory_link(store: Path) -> None:
+                # Read as text, up/../x.toml is the package's own x.toml; the
+                # kernel follows up to the store's root, and .. climbs out.
+                package = store / packages / "mathlib"
+                os.symlink(os.path.join("..", "..", ".."), package / "up")
+                (store.parent / f"{store.name}-outside.toml").write_bytes(b"outside the store\n")
+                os.symlink(f"up/../{store.name}-outside.toml", package / "config.toml")
+
             library_path = Path(".lake") / "build" / "lib" / "lean"
             cases += [
+                (
+                    "a symlink through a directory link that climbs out",
+                    fresh("link-through-up", through_directory_link),
+                    "workspace_unusable",
+                    "another symlink",
+                ),
                 (
                     ".lake/packages linked outside the store",
                     fresh("link-packages-out", moved_out(".lake/packages")),
@@ -1972,6 +1998,17 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                 payload, out = self._freeze(store, source=source)
                 self._assert_refused(payload, out, kind, detail)
 
+    def test_a_directory_link_inside_the_store_is_allowed(self) -> None:
+        """A link to a directory of the store is pinned as a link, as long as no other link goes through it."""
+
+        if not _can_symlink():
+            self.skipTest("this host does not let this user make symlinks")
+        os.symlink(os.path.join("..", "..", ".."), self.store / ".lake" / "packages" / "mathlib" / "up")
+        payload, out = self._freeze()
+        self.assertTrue(payload["ok"], payload)
+        record = json.loads((out / "challenge.json").read_text(encoding="ascii"))
+        self.assertEqual(record["workspace"]["inventory_sha256"], _store_inventory_sha256(self.store))
+
     def test_out_inside_the_store_is_refused(self) -> None:
         """The freeze never writes into the store it pins, not even its own output."""
 
@@ -1982,7 +2019,7 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
                     self.source, out, theorems=("aas_two_add_two_real",), workspace=self.store
                 )
                 self._assert_refused(payload, out, "output_dir_unusable", "trusted store")
-        if os.name == "posix":
+        if _can_symlink():
             alias = self.base / "alias-of-store"
             os.symlink(self.store, alias)
             out = alias / "frozen"
@@ -2007,10 +2044,11 @@ class ChallengeFreezeWorkspaceTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "symlinks and FIFOs need POSIX")
     def test_a_symlinked_or_special_store_is_refused(self) -> None:
-        link = self.base / "store-link"
-        os.symlink(self.store, link)
-        payload, out = self._freeze(link)
-        self._assert_refused(payload, out, "workspace_unusable", "symlink")
+        if _can_symlink():
+            link = self.base / "store-link"
+            os.symlink(self.store, link)
+            payload, out = self._freeze(link)
+            self._assert_refused(payload, out, "workspace_unusable", "symlink")
         if not hasattr(os, "mkfifo"):
             self.skipTest("no os.mkfifo on this host")
         store = self._store("fifo")

@@ -908,11 +908,12 @@ nothing, when:
 - the store is missing, a symlink, not a directory, the source's directory
   or inside it, or one of its files cannot be read; its `.lake` or
   `.lake/packages` is not a plain directory; or a symlink in it has an
-  absolute target, or one whose path from the link's directory
-  leads outside the store, even if it comes back in, so that a directory
-  outside the store would decide what the link reaches. A relative link that
-  stays inside, such as Batteries' `docs/README.md`, is pinned as a link
-  (`workspace_unusable`);
+  absolute target, or a target that, followed from the link's directory one
+  component at a time as the kernel follows it, climbs above the store or
+  passes through another symlink: it then leads outside the store or could,
+  and what it reaches would not be pinned. A relative link that stays
+  inside, such as the one from Batteries' docs folder to its README, is
+  pinned as a link (`workspace_unusable`);
 - its `lean-toolchain` names another release than `--toolchain`
   (`workspace_toolchain_mismatch`);
 - its `lake-manifest.json` is not one `lake update` writes for git packages:
@@ -938,10 +939,14 @@ A challenge frozen this way may import any module the store's packages
 have built (`challenge_import_not_trusted` otherwise) and may use `lemma`,
 which Mathlib defines. A module counts as built when the files Lake checks
 before it rebuilds one are there: the `.olean`, `.ilean` and `.trace` in
-`.lake/build/lib/lean` and the `.c` in `.lake/build/ir`, each a regular file
-or a link that resolves inside the store. Whether a `.trace` still matches
-its inputs is not checked; in a store unchanged since the freeze it matches
-what it matched then. Its record's `workspace` holds `kind` `mathlib`, the
+`.lake/build/lib/lean` and the `.c` in `.lake/build/ir`, and, for a module
+of the module system, its `.olean.server`, `.olean.private`, `.ir.sig` and
+`.ir`; each a regular file or a link that resolves inside the store. Not
+checked: whether a `.trace` matches its inputs, whether the modules a module
+imports are built in turn, and the `.bc` of a toolchain with the LLVM
+backend. A store built as documented passes `lake build --no-build Mathlib`,
+which checks the first two for every module Mathlib holds; in a store built
+otherwise, a failure of this kind can still come back as `build_failed`. Its record's `workspace` holds `kind` `mathlib`, the
 store's absolute `path`, `lakefile_sha256` and `manifest_sha256`,
 `packages` as `{name, rev}` sorted by name, `inventory_sha256` and
 `fingerprint`. `inventory_sha256` is the sha256 of a sorted walk of the
@@ -976,7 +981,11 @@ walk detect a change at the next check; they cannot prevent one. They also
 miss one case: each sandboxed step binds the store by its path, so a
 process that moves a parent directory of the store aside, puts another
 tree there for the run, and moves the parent back before the check after
-the run leaves the store itself, and so every check, unchanged. A harder
+the run leaves the store itself, and so every check, unchanged. And the
+freeze pins the store's files without reading its packages' own
+configurations as Lake does, so a configuration that names files outside
+the store, such as an absolute `srcDir`, would let those files change
+unnoticed; the packages of a store built as documented name none. A harder
 store would be owned by root and only readable by that user. Setting that up
 needs sudo, is not a default, and was not tested here: git refuses to work in
 a repository another user owns unless `safe.directory` allows it, and Lake
