@@ -839,7 +839,8 @@ A run against a Mathlib record lists, in place of the core-profile line:
   store's package roots are refused
 - the trusted store is checked by digests at freeze time and by a stat walk
   before and after each run; a process of the same user can still change it
-  between the checks, which only the next check detects
+  between the checks, which only the next check detects, and a parent
+  directory of the store moved aside and back during a run goes undetected
 
 Without a memory limit, which is the default, it adds "no memory limit was
 applied". Two more limits hold:
@@ -906,10 +907,12 @@ nothing, when:
 
 - the store is missing, a symlink, not a directory, the source's directory
   or inside it, or one of its files cannot be read; its `.lake` or
-  `.lake/packages` is not a plain directory; or a symlink in it
-  leads outside the store, so what the link reaches would not be pinned. A
-  link that stays inside, such as Batteries' `docs/README.md`, is pinned as
-  a link (`workspace_unusable`);
+  `.lake/packages` is not a plain directory; or a symlink in it has an
+  absolute target, or one whose path from the link's directory
+  leads outside the store, even if it comes back in, so that a directory
+  outside the store would decide what the link reaches. A relative link that
+  stays inside, such as Batteries' `docs/README.md`, is pinned as a link
+  (`workspace_unusable`);
 - its `lean-toolchain` names another release than `--toolchain`
   (`workspace_toolchain_mismatch`);
 - its `lake-manifest.json` is not one `lake update` writes for git packages:
@@ -932,8 +935,13 @@ nothing, when:
   into the store it pins (`output_dir_unusable`).
 
 A challenge frozen this way may import any module the store's packages
-build (`challenge_import_not_trusted` otherwise) and may use `lemma`, which
-Mathlib defines. Its record's `workspace` holds `kind` `mathlib`, the
+have built (`challenge_import_not_trusted` otherwise) and may use `lemma`,
+which Mathlib defines. A module counts as built when the files Lake checks
+before it rebuilds one are there: the `.olean`, `.ilean` and `.trace` in
+`.lake/build/lib/lean` and the `.c` in `.lake/build/ir`, each a regular file
+or a link that resolves inside the store. Whether a `.trace` still matches
+its inputs is not checked; in a store unchanged since the freeze it matches
+what it matched then. Its record's `workspace` holds `kind` `mathlib`, the
 store's absolute `path`, `lakefile_sha256` and `manifest_sha256`,
 `packages` as `{name, rev}` sorted by name, `inventory_sha256` and
 `fingerprint`. `inventory_sha256` is the sha256 of a sorted walk of the
@@ -948,9 +956,10 @@ packages' roots, such as `Mathlib`, `Batteries`, `Aesop`, `Qq` and
 
 Each run checks the store against the record before the sandbox starts
 (`trusted_workspace_unavailable`, `trusted_workspace_changed`). It refuses,
-before the run, a state directory inside the store
-(`trusted_workspace_unavailable`), and a solution import of a store module
-that the store has not built (`solution_import_not_allowed`, `not_run`): the
+before the run, a state directory inside the store, or a store inside the
+state directory (`trusted_workspace_unavailable`), and a solution import of
+a store module that the store has not built, in the sense above
+(`solution_import_not_allowed`, `not_run`): the
 real store has, for one, `ProofWidgets/` but no `ProofWidgets.olean`, and the
 sandbox cannot build a module that is not built into the read-only store, so
 the build would fail for a reason that is not the solution's. It works in a
@@ -963,7 +972,11 @@ needs a new freeze. Freeze only once the store is final.
 
 The store, like the toolchain, belongs to the same user who runs the
 agents, and a process of that user can change it. The digests and the stat
-walk detect a change at the next check; they cannot prevent one. A harder
+walk detect a change at the next check; they cannot prevent one. They also
+miss one case: each sandboxed step binds the store by its path, so a
+process that moves a parent directory of the store aside, puts another
+tree there for the run, and moves the parent back before the check after
+the run leaves the store itself, and so every check, unchanged. A harder
 store would be owned by root and only readable by that user. Setting that up
 needs sudo, is not a default, and was not tested here: git refuses to work in
 a repository another user owns unless `safe.directory` allows it, and Lake

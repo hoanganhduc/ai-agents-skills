@@ -1596,6 +1596,20 @@ class ComparatorPayloadTests(unittest.TestCase):
             self._assert_not_called("_comparator_run")
             self.assertEqual(gate._comparator_tree_fingerprint(store), before)
             self.assertFalse(os.path.lexists(store / "state"))
+        with self.subTest(case="the store inside the state directory"):
+            # The run would make the state directory's runs/ and receipts/
+            # private (chmod) and write there, possibly over the store.
+            xdg = self.base / "xdg-holding-the-store"
+            state_root = xdg / "ai-agents-skills" / "comparator"
+            store = self._use_mathlib(challenge_tests._mathlib_store(state_root / "receipts" / "store"))
+            before = gate._comparator_tree_fingerprint(store)
+            receipts_mode = stat.S_IMODE(os.lstat(state_root / "receipts").st_mode)
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(xdg)}):
+                payload = self._payload()
+            self._assert_finding(payload, "tool_unavailable", "trusted_workspace_unavailable", "state")
+            self._assert_not_called("_comparator_run")
+            self.assertEqual(gate._comparator_tree_fingerprint(store), before)
+            self.assertEqual(stat.S_IMODE(os.lstat(state_root / "receipts").st_mode), receipts_mode)
 
     def test_the_store_roots_shape_the_solution(self) -> None:
         self._use_mathlib()
@@ -1642,6 +1656,50 @@ class ComparatorPayloadTests(unittest.TestCase):
             },
         )
         payload = self._payload(input_path=built, solution_modules=["Sol.Main"])
+        self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
+
+    def test_a_built_store_module_needs_every_artifact_lake_checks(self) -> None:
+        """Lake rebuilds a module whose .ilean, .trace or .c is missing, which the read-only store refuses.
+
+        So a solution import of such a module is refused before the run, no
+        verdict, like one with no .olean. The store is incomplete before the
+        freeze, so the record pins it as it is.
+        """
+
+        library = Path(".lake") / "packages" / "batteries" / ".lake" / "build"
+        uses = _tree(
+            self.base / "uses-batteries",
+            {"Solution.lean": "import Batteries.Data.List.Basic\n" + SOLUTION},
+        )
+        for missing in (
+            "lib/lean/Batteries/Data/List/Basic.ilean",
+            "lib/lean/Batteries/Data/List/Basic.trace",
+            "ir/Batteries/Data/List/Basic.c",
+        ):
+            with self.subTest(missing=missing):
+                self.cases = getattr(self, "cases", 0) + 1
+                store = challenge_tests._mathlib_store(self.base / f"incomplete{self.cases}")
+                (store / library / missing).unlink()
+                self._use_mathlib(store)
+                payload = self._payload(input_path=uses)
+                self._assert_finding(payload, "not_run", "solution_import_not_allowed", "not built")
+                self._assert_not_called("_comparator_run")
+        with self.subTest(case="every artifact present"):
+            self._use_mathlib()
+            payload = self._payload(input_path=uses)
+            self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
+
+    @unittest.skipUnless(os.name == "posix", "a symlinked .olean needs POSIX symlinks")
+    def test_a_store_module_linked_inside_the_store_is_built(self) -> None:
+        """An .olean that is a symlink resolving inside the store is pinned there, and Lake reads it."""
+
+        store = challenge_tests._mathlib_store(self.base / "linked-olean")
+        library = store / ".lake" / "packages" / "batteries" / ".lake" / "build" / "lib" / "lean"
+        (library / "Batteries.olean").unlink()
+        os.symlink(os.path.join("..", "..", "..", "..", "README.md"), library / "Batteries.olean")
+        self._use_mathlib(store)
+        uses = _tree(self.base / "uses-linked", {"Solution.lean": "import Batteries\n" + SOLUTION})
+        payload = self._payload(input_path=uses)
         self._assert_finding(payload, "command_failed", "comparator_failed", STAND_IN_RUN)
 
     def test_toolchain_refusals(self) -> None:

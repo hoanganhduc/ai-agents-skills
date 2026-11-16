@@ -278,7 +278,8 @@ COMPARATOR_MATHLIB_LIMITATIONS = (
     "roots are refused",
     "the trusted store is checked by digests at freeze time and by a stat walk before and "
     "after each run; a process of the same user can still change it between the checks, "
-    "which only the next check detects",
+    "which only the next check detects, and a parent directory of the store moved aside "
+    "and back during a run goes undetected",
 )
 # The comparator's sandbox wrapper logs each step it runs or refuses as one
 # line: a JSON object with exactly these keys. The log is capped in lines and
@@ -3864,9 +3865,9 @@ def challenge_freeze_payload(
                         )
                 elif valid_lean_name(module) and store is not None and root in store.roots:
                     imports.append(module)
-                    # A store module lies at <package>/.lake/build/lib/lean/A/B.olean.
-                    *package, name = module.split(".")
-                    if not _regular_file(store.roots[root].joinpath(*package, name + ".olean")):
+                    # A store module lies at <package>/.lake/build/lib/lean/A/B.olean,
+                    # with the other files Lake checks before it rebuilds one.
+                    if not _store_module_built(store.roots[root], module, store.path):
                         findings.append(
                             {
                                 "kind": "challenge_import_not_trusted",
@@ -4385,11 +4386,13 @@ def store_inventory_sha256(root: Path) -> str:
     regular file, read once through O_NOFOLLOW and bound to its lstat, and
     ["l", path, target] for a symlink, with POSIX relative paths and the
     mode's permission bits. The digest is the sha256 of the compact ASCII
-    JSON list. A symlink must lead to a place inside the store, so whatever a
-    link reaches is pinned where it lies; one that leads outside the store,
-    any other kind of entry, or one that cannot be read raises
-    WorkspaceRefusal, and a file that changes while it is read gives
-    workspace_changed_during_freeze.
+    JSON list. A symlink must have a relative target whose path, taken from
+    the link's directory, never leaves the store, and must resolve inside
+    it, so whatever a link reaches is pinned where it lies and no step of
+    the way depends on a directory outside the store. An absolute target, a
+    link that leaves the store, any other kind of entry, or one that cannot
+    be read raises WorkspaceRefusal, and a file that changes while it is
+    read gives workspace_changed_during_freeze.
     """
 
     def fail(error: OSError) -> None:
@@ -4397,7 +4400,6 @@ def store_inventory_sha256(root: Path) -> str:
 
     entries: list[list[Any]] = []
     relative = ""
-    root_real = os.path.realpath(root)
     try:
         for directory, directories, files in os.walk(root, onerror=fail):
             directories.sort()
@@ -4407,14 +4409,28 @@ def store_inventory_sha256(root: Path) -> str:
                 info = os.lstat(path)
                 mode = stat.S_IMODE(info.st_mode)
                 if stat.S_ISLNK(info.st_mode):
-                    resolved = os.path.realpath(path)
-                    if resolved != root_real and not resolved.startswith(root_real + os.sep):
+                    target = os.readlink(path)
+                    if os.path.isabs(target):
+                        # Even one into the store goes through its parents,
+                        # which lie outside it and nothing pins.
+                        raise WorkspaceRefusal(
+                            "workspace_unusable",
+                            f"{relative} is a symlink with an absolute target; a link in the store "
+                            "must be relative",
+                        )
+                    # Each hop stays inside: every link in the store meets this
+                    # rule, so no chain of them leaves the store on its way,
+                    # and none resolves outside it.
+                    lexical = os.path.normpath(
+                        os.path.join(os.path.dirname(relative), target)
+                    ).replace(os.sep, "/")
+                    if lexical == ".." or lexical.startswith("../"):
                         raise WorkspaceRefusal(
                             "workspace_unusable",
                             f"{relative} is a symlink that leads outside the store, so what it "
                             "reaches would not be pinned",
                         )
-                    entries.append(["l", relative, os.readlink(path)])
+                    entries.append(["l", relative, target])
                 elif stat.S_ISDIR(info.st_mode):
                     entries.append(["d", relative, mode])
                 elif stat.S_ISREG(info.st_mode):
@@ -4818,6 +4834,8 @@ def comparator_payload(
                 f"the comparator state directory {state_root} lies inside --input",
             )
         if store:
+            # A run makes the state directory, its runs/ and receipts/
+            # private and writes under them, so neither may hold the other.
             store_real = Path(os.path.realpath(store))
             if state_real == store_real or store_real in state_real.parents:
                 return fail(
@@ -4825,6 +4843,13 @@ def comparator_payload(
                     "trusted_workspace_unavailable",
                     f"the comparator state directory {state_root} lies inside the trusted store, "
                     "which a run must leave unchanged",
+                )
+            if state_real in store_real.parents:
+                return fail(
+                    "tool_unavailable",
+                    "trusted_workspace_unavailable",
+                    f"the trusted store lies inside the comparator state directory {state_root}, "
+                    "where a run makes directories private and writes",
                 )
         _comparator_run(
             payload,
@@ -5099,15 +5124,42 @@ def _check_mathlib_workspace(
             )
 
 
+def _store_module_built(library: Path, module: str, store: Path) -> bool:
+    """Whether the store holds ``module`` built, as Lake checks it before it rebuilds one.
+
+    Lake's Module.checkArtifactsExist (v4.35.0) wants the .olean and .ilean
+    and the .c under .lake/build/ir, and the .trace says whether they are
+    current. Each must be a regular file, which may be reached through a
+    symlink that resolves inside the store, since the store pins what such a
+    link reaches. Whether the .trace still matches its inputs is not checked
+    here: in a store unchanged since the freeze it matches what it matched
+    then.
+    """
+
+    *parts, name = module.split(".")
+    ir = library.parent.parent / "ir"
+    store_real = os.path.realpath(store)
+    for path in (
+        library.joinpath(*parts, name + ".olean"),
+        library.joinpath(*parts, name + ".ilean"),
+        library.joinpath(*parts, name + ".trace"),
+        ir.joinpath(*parts, name + ".c"),
+    ):
+        resolved = os.path.realpath(path)
+        if not resolved.startswith(store_real + os.sep) or not os.path.isfile(resolved):
+            return False
+    return True
+
+
 def _check_store_imports(closure: dict[str, bytes], workspace: dict[str, Any]) -> None:
     """Refuse a solution import of a store module the store has not built (no verdict).
 
     The sandbox binds the store read-only, so Lake cannot build such a module
     there, and the solution's build would fail for a reason on the trusted
     side, not the solution's. Each import of a closure file under a root the
-    store's packages build must have its .olean in that package's
-    .lake/build/lib/lean; otherwise solution_import_not_allowed, not_run. The
-    roots come from the store step 3b has just checked.
+    store's packages build must be built in that package, as
+    _store_module_built checks; otherwise solution_import_not_allowed,
+    not_run. The roots come from the store step 3b has just checked.
     """
 
     packages_dir = Path(workspace["path"]).joinpath(*STORE_PACKAGES_DIR.split("/"))
@@ -5128,8 +5180,7 @@ def _check_store_imports(closure: dict[str, bytes], workspace: dict[str, Any]) -
             root = module.split(".", 1)[0]
             if root not in roots or root in CORE_IMPORT_ROOTS:
                 continue
-            *parts, name = module.split(".")
-            if not _regular_file(roots[root].joinpath(*parts, name + ".olean")):
+            if not _store_module_built(roots[root], module, Path(workspace["path"])):
                 raise ComparatorRefusal(
                     "not_run",
                     "solution_import_not_allowed",
