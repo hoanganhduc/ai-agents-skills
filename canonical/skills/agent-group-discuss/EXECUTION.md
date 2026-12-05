@@ -462,8 +462,8 @@ Files written by the orchestrator:
 
 | When | File | Content |
 |------|------|---------|
-| Before execution | `plan.md` | roles, models, rounds, estimated time |
-| Before execution | `state.json` | full state |
+| After the user confirms the plan, before execution | `plan.md` | roles, models, rounds, estimated time |
+| After the user confirms the plan, before execution | `state.json` | full state |
 | Every 15 minutes for long correctness reviews | `progress_15m.md`, `progress_30m.md`, ... | durable progress checkpoints |
 | After each round | `round_01.md`, `round_02.md`, ... | compressed role outputs |
 | After completion | `final.md` | final synthesis or ledger |
@@ -686,11 +686,13 @@ applies the retry rule to all of them, forwarded or not.
 
 1. Show the plan to the user.
 2. Show the selected template and why it was chosen.
-3. For research templates, produce the Step 0 claim restatement and record it
-   as `fixed_claim` in `state.json`; a later correction is reported as
-   `corrected claim (delta: ...)`, never as an edit of `fixed_claim`.
+3. For research templates, produce the Step 0 claim restatement and show it
+   with the plan.
 4. Get explicit user confirmation.
-5. Only then spawn agents.
+5. Only then write run files: record the restatement as `fixed_claim` in
+   `state.json`; a later correction is reported as
+   `corrected claim (delta: ...)`, never as an edit of `fixed_claim`.
+6. Then spawn agents.
 
 ## Quick reference
 

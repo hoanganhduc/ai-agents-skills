@@ -21,6 +21,7 @@ from .openclaw_target_gate import openclaw_target_block_reason
 from .openclaw_target_paths import path_leak_block_reason
 from .render import (
     MANAGED_MARKER,
+    SCOPE_CONSENT_SKILL,
     block_id,
     canonical_skill_dir,
     canonical_skill_path,
@@ -76,6 +77,29 @@ WRITING_CONSUMER_SKILLS = (
 )
 
 RETIRED_WRITING_DOC = "claim-preserving-writing"
+
+# Copilot and CodeWhale receive no per-skill instruction block except the
+# scope-consent contract, which has to be in context in every session.  Copilot
+# CLI loads ~/.copilot/copilot-instructions.md as personal instructions in every
+# session.  CodeWhale loads one global AGENTS.md, the first of
+# ~/.codewhale/AGENTS.md, ~/.agents/AGENTS.md and ~/.deepseek/AGENTS.md that
+# loads; codewhale-tui 0.9.12 skips a missing, empty or whitespace-only file and
+# a symlink.  Writing the block into a ~/.codewhale/AGENTS.md that CodeWhale
+# skips would make that file load and hide the other two, so the block is
+# written there only when CodeWhale already loads that file.
+SCOPE_CONSENT_ONLY_TARGETS = frozenset({"copilot", "codewhale"})
+CODEWHALE_SCOPE_CONSENT_SKIP_REASON = (
+    "~/.codewhale/AGENTS.md is missing, empty or a symlink, which CodeWhale skips: "
+    "it loads only the first of ~/.codewhale/AGENTS.md, ~/.agents/AGENTS.md "
+    "and ~/.deepseek/AGENTS.md that loads, so writing the block there would hide the other two"
+)
+# Preflight refuses to read or replace a symlinked instruction file, and that
+# stops the whole install.  When ~/.copilot/copilot-instructions.md is a
+# symlink, the plan therefore declares the block excluded and leaves the file
+# alone; on CodeWhale the reason above already covers a symlink.
+COPILOT_SCOPE_CONSENT_SKIP_REASON = (
+    "~/.copilot/copilot-instructions.md is a symlink, which the installer does not read or replace"
+)
 
 
 def build_plan(
@@ -217,25 +241,29 @@ def build_plan(
                         ),
                     )
                 )
-            if agent.instruction_blocks_enabled:
-                block = render_instruction_block(skill, spec)
-                actions.append(
-                    classify_instruction_block(
-                        agent,
-                        skill,
-                        block,
-                        file_action,
-                        previous_state_artifact=managed_state_skill_block_for(
-                            state,
-                            agent=agent.name,
-                            path=agent.instructions_file,
-                            skill=skill,
-                        ),
-                        preserve_managed_drift=(
-                            skill in auto_refresh_skills and skill not in requested_skill_set
-                        ),
+            if instruction_block_planned(agent, skill):
+                block_exclusion = scope_consent_block_exclusion(agent, skill)
+                if block_exclusion is not None:
+                    actions.append(block_exclusion)
+                else:
+                    block = render_instruction_block(skill, spec)
+                    actions.append(
+                        classify_instruction_block(
+                            agent,
+                            skill,
+                            block,
+                            file_action,
+                            previous_state_artifact=managed_state_skill_block_for(
+                                state,
+                                agent=agent.name,
+                                path=agent.instructions_file,
+                                skill=skill,
+                            ),
+                            preserve_managed_drift=(
+                                skill in auto_refresh_skills and skill not in requested_skill_set
+                            ),
+                        )
                     )
-                )
             if migrate and skill_action_is_active(file_action) and file_action.get("legacy_path"):
                 actions.append(
                     legacy_removal_action(
@@ -350,10 +378,63 @@ def skill_supported_by_agent(spec: dict[str, Any], agent: AgentTarget) -> bool:
     return agent_supports_manifest_entry(agent.name, spec["supported_agents"])
 
 
+def instruction_block_planned(agent: AgentTarget, skill: str) -> bool:
+    """Say whether ``skill`` gets its managed instruction block on ``agent``."""
+    if agent.instruction_blocks_enabled:
+        return True
+    return skill == SCOPE_CONSENT_SKILL and agent.name in SCOPE_CONSENT_ONLY_TARGETS
+
+
+def codewhale_loads_instructions_file(path: Path) -> bool:
+    """Say whether CodeWhale loads ``path`` as its global ``AGENTS.md``.
+
+    codewhale-tui 0.9.12 skips a missing, empty or whitespace-only file and a
+    symlink, and tries the next candidate.
+    """
+    if path.is_symlink() or not path.is_file():
+        return False
+    return bool(path.read_text(encoding="utf-8", errors="replace").strip())
+
+
+def scope_consent_block_exclusion(agent: AgentTarget, skill: str) -> dict[str, Any] | None:
+    """Return the declared exclusion for a scope-consent block left unwritten, if any.
+
+    The block is excluded, and the instruction file is left as it is, when
+    CodeWhale does not load ``~/.codewhale/AGENTS.md`` or when Copilot's
+    instruction file is a symlink.  ``cli.declared_install_exclusion`` accepts
+    the action only with the agent, skill, path and reason planned here.
+    """
+    if skill != SCOPE_CONSENT_SKILL:
+        return None
+    path = agent.instructions_file
+    if agent.name == "codewhale" and not codewhale_loads_instructions_file(path):
+        reason = CODEWHALE_SCOPE_CONSENT_SKIP_REASON
+        exclusion_code = "codewhale-instructions-file-not-loaded"
+    elif agent.name == "copilot" and path.is_symlink():
+        reason = COPILOT_SCOPE_CONSENT_SKIP_REASON
+        exclusion_code = "copilot-instructions-file-symlink"
+    else:
+        return None
+    return blocked_file_action(
+        agent=agent.name,
+        skill=skill,
+        path=path,
+        artifact_type="instruction-block",
+        reason=reason,
+        declared_exclusion=True,
+        exclusion_code=exclusion_code,
+    )
+
+
 def artifact_supported_by_agent(artifact_type: str, spec: dict[str, Any], agent: AgentTarget) -> bool:
     if agent.name == "openclaw":
         return False
     if agent.name == "copilot" and artifact_type != "agent-persona":
+        return False
+    # No management notice for CodeWhale: writing one into a ~/.codewhale/AGENTS.md
+    # that CodeWhale skips would make that file load and hide ~/.agents/AGENTS.md
+    # and ~/.deepseek/AGENTS.md.
+    if agent.name == "codewhale" and artifact_type == "management-notice":
         return False
     # Kimi has no commands/ or discrete hooks/ loader surfaces; do not fall back
     # to skills_dir and create stray files via adapter inheritance.

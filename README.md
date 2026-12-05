@@ -281,8 +281,10 @@ the wildcard `complete-restore` profile, the exhaustive `workflow-artifacts`
 profile, the full portable runtime, exact target enforcement, and complete
 action enforcement. The command fails before writing if any requested agent
 home is absent or any requested action has an unresolved conflict. Explicit
-manifest-declared platform-inapplicable support files and Antigravity alias collisions with the
-managed skill surface are recorded as declared neutral exclusions:
+manifest-declared platform-inapplicable support files, Antigravity alias collisions with the
+managed skill surface, and the `scope-consent` block on CodeWhale when CodeWhale does not
+load `~/.codewhale/AGENTS.md` (missing, empty or a symlink) or on Copilot when
+`~/.copilot/copilot-instructions.md` is a symlink are recorded as declared neutral exclusions:
 
 ```bash
 export AAS_RESTORE_AGENTS="codex,claude,deepseek,codewhale,copilot,opencode,antigravity,grok,kimi,chatgpt-local-coder"

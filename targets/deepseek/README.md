@@ -43,6 +43,23 @@ The writing-document bundle receives a short managed router in
 remain reported as unverified when no compatible DeepSeek/CodeWhale CLI is
 available.
 
+The `scope-consent` contract is one of the managed blocks in
+`~/.deepseek/AGENTS.md`. The separate `codewhale` target writes that one block,
+and no other per-skill block, to `~/.codewhale/AGENTS.md`, but only when
+CodeWhale already loads that file. CodeWhale loads a single global instruction
+file: the first of `~/.codewhale/AGENTS.md`, `~/.agents/AGENTS.md` and
+`~/.deepseek/AGENTS.md` that loads (codewhale-engine 0.10.4,
+https://docs.rs/crate/codewhale-engine/0.10.4/source/src/project_context.rs,
+read 2026-12-04). It skips a missing, empty or whitespace-only file and a
+symlink (codewhale-tui 0.9.12,
+https://docs.rs/crate/codewhale-tui/0.9.12/source/src/project_context.rs,
+read 2026-12-04). Writing the block into a `~/.codewhale/AGENTS.md` that
+CodeWhale skips would make that file load and hide the other two, so the
+installer skips the block there and reports why. The block in
+`~/.deepseek/AGENTS.md` reaches CodeWhale only when neither
+`~/.codewhale/AGENTS.md` nor `~/.agents/AGENTS.md` loads; this installer does
+not manage `~/.agents/AGENTS.md`.
+
 Zotero and Calibre adapters should remain thin. They must not hardcode local
 database or library paths, and they should route through the shared
 profile-aware runtime commands used by the other agents.
@@ -50,6 +67,16 @@ profile-aware runtime commands used by the other agents.
 ## Autonomous loop enforcement
 
 DeepSeek has no built-in autonomous-loop enforcement: skills are adapters with
-no managed settings/hook surface or headless runner here. Loop stop-conditions
+no managed settings/hook surface or headless runner here. CodeWhale itself
+documents hooks, which this installer does not write: hooks in
+`~/.codewhale/config.toml`, where a `tool_call_before` hook can allow, deny or
+ask. A hook `ask` forces the approval prompt in the Ask and Auto-Review modes,
+and Full Access ignores it. No hook can keep the agent from stopping, because
+`turn_end` only observes. Hooks fail open by default, gate only the root agent,
+and fire in headless `codewhale exec` only with `--hooks` (CodeWhale's HOOKS.md
+on the main branch, https://raw.githubusercontent.com/Hmbown/CodeWhale/main/docs/HOOKS.md,
+read 2026-12-04; the Full Access, fail-open and `--hooks` statements were also
+read at the v0.10.4 tag of 2026-11-24, the `turn_end` statement at v0.9.12, and
+the `ask` prompt statement in CodeWhale's CONFIGURATION.md at v0.9.12). Loop stop-conditions
 remain policy-based via the installed `autonomous-loop-enforcement` rule. See the
 repo [Architecture](../../docs/architecture.md) for the full per-target matrix.

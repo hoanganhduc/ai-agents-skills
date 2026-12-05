@@ -5,6 +5,16 @@ target for portable skill files and personas, but it does not receive Codex or
 Claude instruction blocks, command aliases, templates, or `.github/*`
 repository workflow files from this installer.
 
+The one exception is the `scope-consent` contract. The installer writes that
+single managed block (`ai-agents-skills:scope-consent`), and no other per-skill
+block, to `~/.copilot/copilot-instructions.md`. Copilot CLI loads that file as
+personal instructions in every session
+(https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference,
+page undated, read 2026-12-04, when Copilot CLI 1.0.120 of 2026-12-03 was the
+newest release). Copilot reads the file from `$COPILOT_HOME` instead when that
+variable is set, and a session started with `--no-custom-instructions` loads no
+custom instructions.
+
 Copilot skills should stay thin and reference the canonical skill sources.
 Runtime-backed behavior must go through the shared runtime files selected by
 the installer, and evidence-bearing delegated work must be parent-owned and
@@ -33,7 +43,14 @@ digest drift is `TECHNICAL_FAIL`, never an authentication failure.
 ## Autonomous loop enforcement
 
 Copilot has no built-in autonomous-loop enforcement: it is adapter-only with no
-managed settings/hook surface or headless runner in this installer. Loop
+managed settings/hook surface or headless runner in this installer. Copilot CLI
+itself documents hooks, which this installer does not write: personal hooks in
+`~/.copilot/hooks/*.json` or under `hooks` in `~/.copilot/settings.json`. A
+`preToolUse` hook can allow, deny or ask, and an `agentStop` hook can block the
+end of a turn up to 8 consecutive times
+(https://docs.github.com/en/copilot/reference/hooks-reference, page undated,
+read 2026-12-04; personal hook files since Copilot CLI 0.0.422 of 2026-03-05,
+`ask` since 1.0.4 of 2026-03-11). Loop
 stop-conditions on this target remain policy-based via the installed
 `autonomous-loop-enforcement` rule. See the repo
 [Architecture](../../docs/architecture.md) for the full per-target matrix.

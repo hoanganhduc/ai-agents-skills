@@ -48,7 +48,7 @@ class CourseManagementSkillsTests(unittest.TestCase):
     def test_profile_lists_all_course_skills(self):
         self.assertIn("course-management", self.profiles)
         listed = self.profiles["course-management"]["skills"]
-        self.assertEqual(set(listed), set(COURSE_SKILLS))
+        self.assertEqual(set(listed), {*COURSE_SKILLS, "scope-consent"})
 
     def test_reciprocal_membership(self):
         for sk in COURSE_SKILLS:

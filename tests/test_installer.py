@@ -1011,7 +1011,7 @@ class ManifestTests(unittest.TestCase):
         args = Args()
         args.profile = "writing-workflow"
         selected = resolve_skills(args, manifests)
-        self.assertEqual(selected, ["draft-writing"])
+        self.assertEqual(selected, ["draft-writing", "scope-consent"])
 
     def test_review_skills_disclose_when_optional_review_overlay_is_not_installed(self) -> None:
         manifests = load_manifests()
@@ -3452,10 +3452,14 @@ class PlanInstallVerifyTests(unittest.TestCase):
             ]
             block_actions = [action for action in plan["actions"] if action["kind"] == "managed-block"]
 
-            self.assertEqual(len(file_actions), 1)
-            self.assertEqual(file_actions[0]["agent"], "openclaw")
-            self.assertEqual(file_actions[0]["operation"], "create")
-            self.assertEqual(file_actions[0]["install_mode"], "copy")
+            self.assertEqual(
+                sorted(action["skill"] for action in file_actions),
+                ["draft-writing", "scope-consent"],
+            )
+            for action in file_actions:
+                self.assertEqual(action["agent"], "openclaw")
+                self.assertEqual(action["operation"], "create")
+                self.assertEqual(action["install_mode"], "copy")
             self.assertFalse(block_actions)
 
             apply_plan(root, plan, dry_run=False)
@@ -8629,12 +8633,14 @@ class CopilotTargetTests(unittest.TestCase):
             ]
             artifact_actions = [action for action in plan["actions"] if action.get("artifact_id")]
 
-            self.assertEqual(len(skill_actions), 1)
-            self.assertEqual(skill_actions[0]["agent"], "copilot")
             self.assertEqual(
-                Path(skill_actions[0]["path"]),
-                root / ".copilot" / "skills" / "draft-writing" / "SKILL.md",
+                sorted(Path(action["path"]) for action in skill_actions),
+                [
+                    root / ".copilot" / "skills" / "draft-writing" / "SKILL.md",
+                    root / ".copilot" / "skills" / "scope-consent" / "SKILL.md",
+                ],
             )
+            self.assertTrue(all(action["agent"] == "copilot" for action in skill_actions))
             self.assertEqual(artifact_actions, [])
 
     def test_copilot_agent_persona_uses_agent_md_surface(self) -> None:

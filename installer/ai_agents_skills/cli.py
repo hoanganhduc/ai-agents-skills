@@ -67,6 +67,8 @@ from .openclaw_target_manifest import (
 )
 from .openclaw_target_paths import OPENCLAW_REAL_WRITE_CONFIRMATION_PHRASE
 from .planner import (
+    CODEWHALE_SCOPE_CONSENT_SKIP_REASON,
+    COPILOT_SCOPE_CONSENT_SKIP_REASON,
     build_plan,
     openclaw_skill_content_block_reason,
     openclaw_skill_support_block_reason,
@@ -75,7 +77,7 @@ from .planner import (
     support_file_platform_exclusion_declared,
 )
 from .post_install_smoke import POST_INSTALL_SMOKE_MODES, run_post_install_smoke, smoke_state
-from .render import MANAGED_MARKER, canonical_skill_dir, canonical_skill_path, render_skill_md
+from .render import MANAGED_MARKER, SCOPE_CONSENT_SKILL, canonical_skill_dir, canonical_skill_path, render_skill_md
 from .runtime import runtime_inventory
 from .runtime_smoke import run_installed_runtime_smoke, run_runtime_smoke
 from .selectors import (
@@ -108,6 +110,8 @@ INSTALL_CONFIRMATION_ENV = "AAS_INSTALL_CONFIRM"
 DECLARED_INSTALL_EXCLUSION_CODES = frozenset(
     {
         "antigravity-managed-skill-alias-collision",
+        "codewhale-instructions-file-not-loaded",
+        "copilot-instructions-file-symlink",
         "platform-inapplicable-support-file",
     }
 )
@@ -1471,6 +1475,14 @@ def declared_install_exclusion(
             "entrypoint-alias"
         ) / f"{name}.md"
         return install_target_paths_match(action_target_path(action), expected_path)
+    if code == "codewhale-instructions-file-not-loaded":
+        return scope_consent_block_exclusion_valid(
+            action, "codewhale", CODEWHALE_SCOPE_CONSENT_SKIP_REASON, root
+        )
+    if code == "copilot-instructions-file-symlink":
+        return scope_consent_block_exclusion_valid(
+            action, "copilot", COPILOT_SCOPE_CONSENT_SKIP_REASON, root
+        )
     if code != "platform-inapplicable-support-file":
         return False
     skill = action.get("skill")
@@ -1517,6 +1529,27 @@ def declared_install_exclusion(
     except ValueError:
         return False
     return install_target_paths_match(action_target_path(action), expected_path)
+
+
+def scope_consent_block_exclusion_valid(
+    action: dict[str, Any],
+    agent: str,
+    reason: str,
+    root: Path | None,
+) -> bool:
+    """Say whether ``action`` is the scope-consent block exclusion planned for ``agent``."""
+    if root is None:
+        return False
+    return (
+        action.get("agent") == agent
+        and action.get("artifact_type") == "instruction-block"
+        and action.get("skill") == SCOPE_CONSENT_SKILL
+        and action.get("reason") == reason
+        and install_target_paths_match(
+            action_target_path(action),
+            target_for(root, agent).instructions_file,
+        )
+    )
 
 
 def action_target_path(action: dict[str, Any]) -> Any:

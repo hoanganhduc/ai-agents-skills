@@ -18,4 +18,6 @@
 
 - `CONFIRMED` — the user gave an explicit yes to the restate
 - `NEEDS-INPUT` — still below confidence; more questions pending
-- `BLOCKED-NON-INTERACTIVE` — no user available; proceeding on stated assumptions
+- `BLOCKED-NON-INTERACTIVE` — the run was started without a user (a headless or
+  scheduled run); proceeding on stated assumptions. Never use it while a user is
+  present.

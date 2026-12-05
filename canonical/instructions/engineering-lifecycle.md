@@ -12,8 +12,11 @@ Use this lightweight lifecycle for nontrivial engineering work:
    say `incomplete analysis` and list what remains unchecked before recommending
    or editing.
 3. Plan: list concrete steps, out-of-scope work, change risk, and verification
-   before editing.
-4. Tasks: keep a short checklist when work spans multiple files or phases.
+   before editing. Show the plan and wait for the user to approve it before
+   implementing.
+4. Tasks: keep a short checklist in the conversation when work spans multiple
+   files or phases. Do not write task or plan files unless the user asks for
+   them.
 5. Implement: make scoped changes that match the existing project.
 6. Verify: run the narrowest meaningful checks and report skipped checks. For a
    non-trivial change, run the delivery-verification-gate — prove the change with a

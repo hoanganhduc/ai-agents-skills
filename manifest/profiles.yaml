@@ -11,7 +11,8 @@
         "source-research",
         "research-report-reviewer",
         "research-verification-gate",
-        "intent-interview"
+        "intent-interview",
+        "scope-consent"
       ]
     },
     "serious-research": {
@@ -44,13 +45,15 @@
         "decision-doubt-loop",
         "source-grounded-decisions",
         "adversarial-boundary-gate",
-        "behavior-preserving-cleanup"
+        "behavior-preserving-cleanup",
+        "scope-consent"
       ]
     },
     "writing-workflow": {
       "description": "Claim-preserving draft writing, rewriting, and revision-audit workflow.",
       "skills": [
-        "draft-writing"
+        "draft-writing",
+        "scope-consent"
       ]
     },
     "library": {
@@ -59,14 +62,16 @@
         "zotero",
         "calibre",
         "getscipapers-requester",
-        "paper-lookup"
+        "paper-lookup",
+        "scope-consent"
       ]
     },
     "document": {
       "description": "Document conversion and structured database lookup.",
       "skills": [
         "docling",
-        "database-lookup"
+        "database-lookup",
+        "scope-consent"
       ]
     },
     "digest": {
@@ -74,7 +79,8 @@
       "skills": [
         "research-digest-wrapper",
         "rss-news-digest",
-        "digest-bridge"
+        "digest-bridge",
+        "scope-consent"
       ]
     },
     "math": {
@@ -82,7 +88,8 @@
       "skills": [
         "sagemath",
         "graph-verifier",
-        "formal-skeleton-helper"
+        "formal-skeleton-helper",
+        "scope-consent"
       ]
     },
     "formal-research": {
@@ -94,7 +101,8 @@
         "zenodo-artifact",
         "lean-explore-mcp",
         "lean-strict-verification-gate",
-        "opengauss"
+        "opengauss",
+        "scope-consent"
       ]
     },
     "formal-research-remote": {
@@ -107,13 +115,15 @@
         "lean-explore-mcp",
         "lean-strict-verification-gate",
         "axiom-axle-mcp",
-        "opengauss"
+        "opengauss",
+        "scope-consent"
       ]
     },
     "figure": {
       "description": "Structural figure generation and checking.",
       "skills": [
-        "tikz-draw"
+        "tikz-draw",
+        "scope-consent"
       ]
     },
     "multi-agent": {
@@ -125,7 +135,8 @@
         "cross-agent-delegation",
         "autonomous-research-loop",
         "autonomous-research-loop-runtime",
-        "decision-doubt-loop"
+        "decision-doubt-loop",
+        "scope-consent"
       ]
     },
     "workflow-tools": {
@@ -136,14 +147,16 @@
         "get-available-resources",
         "model-router",
         "formal-skeleton-helper",
-        "workspace-rearranger"
+        "workspace-rearranger",
+        "scope-consent"
       ]
     },
     "ebook": {
       "description": "Ebook discovery and library handoff.",
       "skills": [
         "calibre",
-        "vnthuquan"
+        "vnthuquan",
+        "scope-consent"
       ]
     },
     "full-research": {
@@ -202,7 +215,8 @@
         "slides-to-video",
         "manim-math-animation",
         "url-to-screenshot",
-        "url-to-screenshot-runtime"
+        "url-to-screenshot-runtime",
+        "scope-consent"
       ]
     },
     "complete-restore": {
@@ -217,7 +231,8 @@
         "slides-to-video",
         "manim-math-animation",
         "url-to-screenshot",
-        "url-to-screenshot-runtime"
+        "url-to-screenshot-runtime",
+        "scope-consent"
       ]
     },
     "course-management": {
@@ -226,7 +241,8 @@
         "classroom50",
         "course-canvas",
         "course-google-classroom",
-        "course-db"
+        "course-db",
+        "scope-consent"
       ]
     }
   },

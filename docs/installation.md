@@ -265,8 +265,11 @@ the exhaustive portable artifact bundle, and `--runtime-profile full` installs
 all declared portable runtime files. Exact target and complete-action
 enforcement prevent a mistyped/missing agent home or unresolved target conflict
 from becoming a false-success partial restore. Explicit platform-inapplicable
-support files and Antigravity aliases that collide with the managed skill
-surface remain visible as declared neutral exclusions:
+support files, Antigravity aliases that collide with the managed skill
+surface, and the `scope-consent` block on CodeWhale when CodeWhale does not load
+`~/.codewhale/AGENTS.md` (missing, empty or a symlink) or on Copilot when
+`~/.copilot/copilot-instructions.md` is a symlink remain visible as declared
+neutral exclusions:
 
 ```bash
 export AAS_RESTORE_AGENTS="codex,claude,deepseek,codewhale,copilot,opencode,antigravity,grok,kimi,chatgpt-local-coder"

@@ -346,6 +346,42 @@
         "agent-visible"
       ]
     },
+    "scope-consent": {
+      "description": "Do what the user asked; ask one short question before any unrequested action with effects, and list what changed or started at the end of every turn.",
+      "profiles": [
+        "research-core",
+        "serious-research",
+        "writing-workflow",
+        "library",
+        "document",
+        "digest",
+        "math",
+        "formal-research",
+        "formal-research-remote",
+        "figure",
+        "multi-agent",
+        "workflow-tools",
+        "ebook",
+        "full-research",
+        "media",
+        "course-management"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "opencode",
+        "antigravity"
+      ],
+      "required_dependencies": [],
+      "optional_dependencies": [],
+      "optional_capabilities": [],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible"
+      ]
+    },
     "research-report-reviewer": {
       "version": "1.1.0",
       "description": "Review draft research reports for unsupported claims, ambiguity, and evidence gaps.",

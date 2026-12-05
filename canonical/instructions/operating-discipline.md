@@ -6,9 +6,13 @@ skill's own guidance refines them but does not override them.
 
 ## Always-on behaviors
 
-0. **Run the unified intent gate.** Before substantive action, classify the
-   request as `trivial`, `normal`, or `risk-gated`.
-   - `trivial`: direct answer or one clearly reversible local step.
+0. **Run the unified intent gate.** Before substantive action, first check
+   that the action was requested: the user asked for it, or the requested work
+   strictly needs it. An action that was not requested always needs asking
+   first, whatever its size, as `scope-consent` describes. Then classify the
+   requested work as `trivial`, `normal`, or `risk-gated`.
+   - `trivial`: direct answer or one clearly reversible local step inside the
+     requested work.
    - `normal`: nontrivial work with clear intent and bounded side effects.
    - `risk-gated`: work that meets the confirmation thresholds in
      `risk-gated-confirmation.md`.
@@ -43,11 +47,15 @@ skill's own guidance refines them but does not override them.
 7. **Latest intent wins.** Before resuming after an interruption, context
    transition, long-running step, or new user message, re-read the latest user
    request and confirm the current action still matches it.
+8. **List what you changed.** At the end of every turn, list what you changed or
+   started (files, commands with effects, commits, messages, agents, jobs),
+   including mistakes. Report an unexpected effect as soon as it happens.
 
 ## Activation index — reach for the right gate
 
 | Situation | Invoke |
 |---|---|
+| About to take an action the user did not ask for | `scope-consent`: ask one short question, then wait |
 | Ask is vague, or you're inferring intent | `intent-interview`, then `research-briefing` or the engineering Spec step |
 | Work meets risk-gated thresholds | `risk-gated-confirmation` before execution |
 | Scope a nontrivial research task | `research-briefing` |

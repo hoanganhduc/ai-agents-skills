@@ -12,6 +12,9 @@ Classify each request before substantive action:
 - `normal`: bounded work with clear intent and low side effects.
 - `risk-gated`: work that meets any threshold below.
 
+Work the user did not request always needs asking first, whatever its size, as
+the `scope-consent` skill describes.
+
 When a task is `risk-gated`, showing a plan is not approval. Pause and wait for
 explicit approval before executing.
 

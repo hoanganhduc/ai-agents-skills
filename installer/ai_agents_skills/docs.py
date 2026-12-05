@@ -368,8 +368,10 @@ the wildcard `complete-restore` profile, the exhaustive `workflow-artifacts`
 profile, the full portable runtime, exact target enforcement, and complete
 action enforcement. The command fails before writing if any requested agent
 home is absent or any requested action has an unresolved conflict. Explicit
-manifest-declared platform-inapplicable support files and Antigravity alias collisions with the
-managed skill surface are recorded as declared neutral exclusions:
+manifest-declared platform-inapplicable support files, Antigravity alias collisions with the
+managed skill surface, and the `scope-consent` block on CodeWhale when CodeWhale does not
+load `~/.codewhale/AGENTS.md` (missing, empty or a symlink) or on Copilot when
+`~/.copilot/copilot-instructions.md` is a symlink are recorded as declared neutral exclusions:
 
 ```bash
 export AAS_RESTORE_AGENTS="codex,claude,deepseek,codewhale,copilot,opencode,antigravity,grok,kimi,chatgpt-local-coder"
@@ -3351,7 +3353,7 @@ Artifact classes:
 |---|---|
 | `skill-file` | Default `auto` mode links Claude skill files to canonical `SKILL.md`. Codex, CodeWhale, OpenCode, Antigravity, Grok, Kimi, and chatgpt-local-coder copy the full canonical skill body and support files by default; Codex uses copied regular files because symlinked discovery is not assumed and its install must remain self-contained. DeepSeek and Copilot resolve to reference adapters. CodeWhale writes directory-layout skills under `~/.codewhale/skills/<skill>/`; Antigravity writes flat global Markdown files under `~/.gemini/antigravity-cli/skills/<skill>.md` or the validated migrated `~/.gemini/config/skills/<skill>.md`; Grok, Kimi, and chatgpt-local-coder write their own directory-layout skill trees. Explicit modes remain target-gated: Copilot blocks symlink mode, and OpenClaw blocks symlink and reference modes. |
 | `skill-support-file` | Symlinks canonical references, scripts, assets, templates, and agent notes when the effective skill install remains symlinked; copied in copy mode; skipped in reference mode. |
-| `instruction-block` | Adds or updates a managed block in `AGENTS.md` or `CLAUDE.md` only when the matching skill artifact is installed, adopted, updated, or migrated. |
+| `instruction-block` | Adds or updates a managed block in `AGENTS.md` or `CLAUDE.md` only when the matching skill artifact is installed, adopted, updated, or migrated. The `scope-consent` block holds the scope-and-consent contract word for word and is placed ahead of the other managed blocks. It is the only per-skill block written to Copilot's `~/.copilot/copilot-instructions.md` and, only when CodeWhale already loads that file, to CodeWhale's `~/.codewhale/AGENTS.md`. |
 | `management-notice` | Optional top-level managed block explaining that this repo is the source and local agent homes are runtime targets. |
 | `agent-persona` | Optional reviewer/persona files. Codex receives TOML custom agents, Claude, OpenCode, and Kimi receive Markdown subagents, Antigravity receives plugin-scoped Markdown agent definitions, Grok receives Claude-style Markdown subagents (name/description overlay; Claude tool-restriction frontmatter is not enforced on Grok), Copilot receives `.agent.md` custom-agent profiles, DeepSeek receives reference prompts, and chatgpt-local-coder receives Markdown files that are inert storage rather than registered subagents. |
 | `template` | Optional research, report, specification, and task templates. |
@@ -3384,7 +3386,10 @@ Copilot is included in default target detection when `~/.copilot` exists.
 Existing repository-level `.github/*` files do not activate the personal
 Copilot target. The installer currently writes personal Copilot skill adapters
 to `~/.copilot/skills/<skill>/SKILL.md` and optional personal custom-agent
-profiles to `~/.copilot/agents/*.agent.md`. Repository Copilot surfaces such as
+profiles to `~/.copilot/agents/*.agent.md`. It also writes one managed block,
+the `scope-consent` contract, to `~/.copilot/copilot-instructions.md`, which
+Copilot CLI loads as personal instructions in every session; no other
+instruction block goes there. Repository Copilot surfaces such as
 `.github/skills`, `.github/agents`,
 `.github/copilot-instructions.md`, and `.github/instructions/**/*.instructions.md`
 are reported in precheck metadata but are not written by the home-root
@@ -3475,9 +3480,10 @@ runtime arbiter (`done`) derives the verdict both enforcement paths consult.
   `docs/multi-agent-examples.md` and the ARL runtime skill.
 
 Per-target enforcement is honest, not uniform: Claude supports both the Stop
-hook and the driver; Codex and OpenCode are driver-only because they use TOML
-configuration rather than a JSON `hooks` map; targets without a headless agent
-run are documented as unsupported for built-in enforcement.
+hook and the driver; Codex and OpenCode are driver-only because the installer
+writes no Stop hook for them, although Codex documents its own hooks (in
+`hooks.json` or inline under `[hooks]` in `config.toml`); targets without a
+headless agent run are documented as unsupported for built-in enforcement.
 
 Safety boundary:
 
@@ -3763,8 +3769,11 @@ the exhaustive portable artifact bundle, and `--runtime-profile full` installs
 all declared portable runtime files. Exact target and complete-action
 enforcement prevent a mistyped/missing agent home or unresolved target conflict
 from becoming a false-success partial restore. Explicit platform-inapplicable
-support files and Antigravity aliases that collide with the managed skill
-surface remain visible as declared neutral exclusions:
+support files, Antigravity aliases that collide with the managed skill
+surface, and the `scope-consent` block on CodeWhale when CodeWhale does not load
+`~/.codewhale/AGENTS.md` (missing, empty or a symlink) or on Copilot when
+`~/.copilot/copilot-instructions.md` is a symlink remain visible as declared
+neutral exclusions:
 
 ```bash
 export AAS_RESTORE_AGENTS="codex,claude,deepseek,codewhale,copilot,opencode,antigravity,grok,kimi,chatgpt-local-coder"
@@ -4141,8 +4150,8 @@ source content stays in this repository under `canonical/` and `manifest/`.
 | Codex | `~/.codex` | `~/.codex/skills/<skill>/` | `~/.codex/AGENTS.md` |
 | Claude | `~/.claude` | `~/.claude/skills/<skill>/` | `~/.claude/CLAUDE.md` |
 | DeepSeek | `~/.deepseek` | `~/.deepseek/skills/<skill>/` | `~/.deepseek/AGENTS.md` |
-| CodeWhale | `~/.codewhale` | `~/.codewhale/skills/<skill>/` | not modified |
-| Copilot | `~/.copilot` | `~/.copilot/skills/<skill>/` | not modified |
+| CodeWhale | `~/.codewhale` | `~/.codewhale/skills/<skill>/` | `~/.codewhale/AGENTS.md` when CodeWhale already loads it; of the per-skill blocks, only `scope-consent` |
+| Copilot | `~/.copilot` | `~/.copilot/skills/<skill>/` | `~/.copilot/copilot-instructions.md`; only the `scope-consent` block |
 | OpenCode | `~/.config/opencode` | `~/.config/opencode/skills/<skill>/` | `~/.config/opencode/AGENTS.md` |
 | Antigravity | `~/.gemini/antigravity-cli` | `~/.gemini/antigravity-cli/skills/<skill>.md`, or `~/.gemini/config/skills/<skill>.md` after vendor migration | `~/.gemini/GEMINI.md` |
 | Grok | `~/.grok` | `~/.grok/skills/<skill>/` | `~/.grok/AGENTS.md` |
@@ -4207,7 +4216,7 @@ Rendered artifact behavior differs by agent:
 | Skill file in auto mode | Copied regular file. | Symlink to canonical skill when supported. | Reference adapter by default. | Copied directory-layout `SKILL.md` plus support files. | Reference adapter in `~/.copilot/skills`. | Copied native `SKILL.md` plus support files. | Copied flat Markdown skill file in `~/.gemini/antigravity-cli/skills`. | Copied directory-layout `SKILL.md` plus support files in `~/.grok/skills`. | Copied directory-layout `SKILL.md` plus support files in `~/.kimi-code/skills`. | Copy-only in fake roots for eligible `SKILL.md` files. | Copied directory-layout `SKILL.md` plus support files in `~/.chatgpt-local-coder/skills`. |
 | Persona | TOML custom-agent file. | Markdown subagent file. | Reference prompt. | Not claimed as a registered surface. | `.agent.md` custom-agent profile. | Markdown subagent file. | Plugin-scoped Markdown agent definition. | Markdown subagent file (name/description overlay). | Markdown subagent file (`name`/`description` frontmatter). | Not supported. | Markdown file in `~/.chatgpt-local-coder/agents`; inert storage, not a registered subagent. |
 | Entrypoint alias | Reference doc under `instructions/entrypoints`. | Command file. | Reference doc under `instructions/entrypoints`. | Not managed. | Not supported by this installer target. | Command file. | Flat Markdown global skill alias. | Command file in `~/.grok/commands`. | Not supported; skills use `/skill:<name>`. | Not supported. | Reference doc under `instructions/entrypoints`. |
-| Management notice | Managed block in `AGENTS.md`. | Managed block in `CLAUDE.md`. | Managed block in `AGENTS.md`. | Not modified. | Not supported; Copilot instruction files are not modified. | Managed block in `AGENTS.md`. | Managed block in `~/.gemini/GEMINI.md`. | Managed block in `~/.grok/AGENTS.md`. | Managed block in `~/.kimi-code/AGENTS.md`. | Not supported; OpenClaw instruction files are not modified. | Managed block in `~/.chatgpt-local-coder/AGENTS.md`. |
+| Management notice | Managed block in `AGENTS.md`. | Managed block in `CLAUDE.md`. | Managed block in `AGENTS.md`. | Not modified. | Not supported; `~/.copilot/copilot-instructions.md` receives only the `scope-consent` block. | Managed block in `AGENTS.md`. | Managed block in `~/.gemini/GEMINI.md`. | Managed block in `~/.grok/AGENTS.md`. | Managed block in `~/.kimi-code/AGENTS.md`. | Not supported; OpenClaw instruction files are not modified. | Managed block in `~/.chatgpt-local-coder/AGENTS.md`. |
 
 Instruction docs target each agent's `instructions` or rules directory.
 When any member of the four-document writing set is planned, the installer
@@ -4233,7 +4242,9 @@ Copilot is included in default target detection when `~/.copilot` exists.
 Existing repository-level Copilot files under `.github/` do not activate the
 personal Copilot target. The installer reports repository Copilot surfaces in
 precheck metadata, but the home-root install path writes only
-`~/.copilot/skills` and optional `~/.copilot/agents` files.
+`~/.copilot/skills`, optional `~/.copilot/agents` files, and the
+`scope-consent` block in `~/.copilot/copilot-instructions.md`, which Copilot
+CLI loads as personal instructions in every session.
 
 OpenCode is included in default target detection when `~/.config/opencode`
 exists. Project `.opencode/` directories are project-local and do not activate
@@ -4282,7 +4293,13 @@ CodeWhale is a first-class target distinct from the legacy DeepSeek target.
 The installer copies directory-layout skills into `~/.codewhale/skills/`, uses
 the shared runtime root, and merges a managed `[skills]` block enabling
 `scan_codewhale_only`. Existing `.deepseek` state remains legacy compatibility
-data and is not reassigned to CodeWhale.
+data and is not reassigned to CodeWhale. CodeWhale loads one global
+`AGENTS.md`, the first of `~/.codewhale/AGENTS.md`, `~/.agents/AGENTS.md` and
+`~/.deepseek/AGENTS.md` that loads, and skips a missing, empty or
+whitespace-only file and a symlink, so making its own file load would hide the
+other two. The installer therefore writes the `scope-consent` block, and no
+other per-skill block, into `~/.codewhale/AGENTS.md` only when CodeWhale already
+loads that file; otherwise the plan skips the block and gives that reason.
 
 chatgpt-local-coder is included in default target detection when its dedicated
 installer home exists in a fake-root fixture, or, on a real-system root, when

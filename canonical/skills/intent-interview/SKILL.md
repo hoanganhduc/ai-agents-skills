@@ -23,7 +23,9 @@ still free.
 
 - the request is already specific, or the user gave a detailed plan that still holds
 - trivial tasks answerable directly
-- non-interactive runs with no user to answer — instead state assumptions and proceed
+- runs started without a user to answer (a headless or scheduled run) — instead
+  state assumptions and proceed. When a user is present, never declare the
+  session non-interactive yourself; ask.
 
 ## Method
 
@@ -62,7 +64,9 @@ step. See `references/intent-interview-template.md` for the exact shapes.
 - one question per turn, and always attach your guess
 - never treat a non-answer as approval
 - stop interviewing once you can predict the answers — do not over-question
-- if no user can answer, state assumptions explicitly and proceed under them
+- only in a run started without a user, state assumptions explicitly and
+  proceed under them; when a user is present, never decide on your own that
+  the session is non-interactive
 
 ## Recommended templates
 

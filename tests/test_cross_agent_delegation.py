@@ -329,6 +329,7 @@ class CrossAgentDelegationManifestTests(unittest.TestCase):
                 "decision-doubt-loop",
                 "model-router",
                 "prose",
+                "scope-consent",
                 SKILL,
             },
         )

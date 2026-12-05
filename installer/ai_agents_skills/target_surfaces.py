@@ -142,7 +142,16 @@ TARGET_SURFACES: tuple[TargetSurface, ...] = (
         "reference-adapter",
         "personal GitHub Copilot skill adapter",
         "policy",
-        "Copilot receives personal skill/persona surfaces only; commands/templates are unsupported.",
+        "Copilot receives personal skill/persona surfaces and, as its only instruction block, the scope-consent block; commands/templates are unsupported.",
+    ),
+    TargetSurface(
+        "copilot",
+        "instruction-block",
+        "supported",
+        "instruction-block",
+        "scope-consent managed block in ~/.copilot/copilot-instructions.md",
+        "official-docs",
+        "Copilot CLI loads ~/.copilot/copilot-instructions.md as personal instructions in every session. The installer writes only the scope-consent block there: no other per-skill block and no management notice.",
     ),
     TargetSurface(
         "opencode",
@@ -560,6 +569,15 @@ TARGET_SURFACES: tuple[TargetSurface, ...] = (
         "managed [skills] isolation block in ~/.codewhale/config.toml",
         "official-source-v0.9.12",
         "The managed setting enables scan_codewhale_only so compatible Claude/OpenCode/legacy DeepSeek roots cannot shadow CodeWhale-owned skills.",
+    ),
+    TargetSurface(
+        "codewhale",
+        "instruction-block",
+        "supported",
+        "instruction-block",
+        "scope-consent managed block in an existing ~/.codewhale/AGENTS.md that CodeWhale loads",
+        "official-source-v0.9.12",
+        "CodeWhale loads one global AGENTS.md, the first of ~/.codewhale/AGENTS.md, ~/.agents/AGENTS.md and ~/.deepseek/AGENTS.md that loads, and skips a missing, empty or whitespace-only file and a symlink. The installer writes only the scope-consent block, and only into a ~/.codewhale/AGENTS.md that CodeWhale already loads; otherwise the plan skips the block with that reason, because making that file load would hide the other two.",
     ),
     TargetSurface(
         "chatgpt-local-coder",

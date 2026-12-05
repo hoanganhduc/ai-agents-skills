@@ -50,7 +50,7 @@ Artifact classes:
 |---|---|
 | `skill-file` | Default `auto` mode links Claude skill files to canonical `SKILL.md`. Codex, CodeWhale, OpenCode, Antigravity, Grok, Kimi, and chatgpt-local-coder copy the full canonical skill body and support files by default; Codex uses copied regular files because symlinked discovery is not assumed and its install must remain self-contained. DeepSeek and Copilot resolve to reference adapters. CodeWhale writes directory-layout skills under `~/.codewhale/skills/<skill>/`; Antigravity writes flat global Markdown files under `~/.gemini/antigravity-cli/skills/<skill>.md` or the validated migrated `~/.gemini/config/skills/<skill>.md`; Grok, Kimi, and chatgpt-local-coder write their own directory-layout skill trees. Explicit modes remain target-gated: Copilot blocks symlink mode, and OpenClaw blocks symlink and reference modes. |
 | `skill-support-file` | Symlinks canonical references, scripts, assets, templates, and agent notes when the effective skill install remains symlinked; copied in copy mode; skipped in reference mode. |
-| `instruction-block` | Adds or updates a managed block in `AGENTS.md` or `CLAUDE.md` only when the matching skill artifact is installed, adopted, updated, or migrated. |
+| `instruction-block` | Adds or updates a managed block in `AGENTS.md` or `CLAUDE.md` only when the matching skill artifact is installed, adopted, updated, or migrated. The `scope-consent` block holds the scope-and-consent contract word for word and is placed ahead of the other managed blocks. It is the only per-skill block written to Copilot's `~/.copilot/copilot-instructions.md` and, only when CodeWhale already loads that file, to CodeWhale's `~/.codewhale/AGENTS.md`. |
 | `management-notice` | Optional top-level managed block explaining that this repo is the source and local agent homes are runtime targets. |
 | `agent-persona` | Optional reviewer/persona files. Codex receives TOML custom agents, Claude, OpenCode, and Kimi receive Markdown subagents, Antigravity receives plugin-scoped Markdown agent definitions, Grok receives Claude-style Markdown subagents (name/description overlay; Claude tool-restriction frontmatter is not enforced on Grok), Copilot receives `.agent.md` custom-agent profiles, DeepSeek receives reference prompts, and chatgpt-local-coder receives Markdown files that are inert storage rather than registered subagents. |
 | `template` | Optional research, report, specification, and task templates. |
@@ -83,7 +83,10 @@ Copilot is included in default target detection when `~/.copilot` exists.
 Existing repository-level `.github/*` files do not activate the personal
 Copilot target. The installer currently writes personal Copilot skill adapters
 to `~/.copilot/skills/<skill>/SKILL.md` and optional personal custom-agent
-profiles to `~/.copilot/agents/*.agent.md`. Repository Copilot surfaces such as
+profiles to `~/.copilot/agents/*.agent.md`. It also writes one managed block,
+the `scope-consent` contract, to `~/.copilot/copilot-instructions.md`, which
+Copilot CLI loads as personal instructions in every session; no other
+instruction block goes there. Repository Copilot surfaces such as
 `.github/skills`, `.github/agents`,
 `.github/copilot-instructions.md`, and `.github/instructions/**/*.instructions.md`
 are reported in precheck metadata but are not written by the home-root
@@ -174,9 +177,10 @@ runtime arbiter (`done`) derives the verdict both enforcement paths consult.
   `docs/multi-agent-examples.md` and the ARL runtime skill.
 
 Per-target enforcement is honest, not uniform: Claude supports both the Stop
-hook and the driver; Codex and OpenCode are driver-only because they use TOML
-configuration rather than a JSON `hooks` map; targets without a headless agent
-run are documented as unsupported for built-in enforcement.
+hook and the driver; Codex and OpenCode are driver-only because the installer
+writes no Stop hook for them, although Codex documents its own hooks (in
+`hooks.json` or inline under `[hooks]` in `config.toml`); targets without a
+headless agent run are documented as unsupported for built-in enforcement.
 
 Safety boundary:
 

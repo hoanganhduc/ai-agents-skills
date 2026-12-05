@@ -76,6 +76,18 @@ shape (`{"hooks": {"Stop": [...]}}`, 10-hooks.md). Grok does **not** read
 `~/.grok/settings.json` for hooks, so that file is never written. The hook is
 only installed when the `autonomous-research-loop-runtime` is selected.
 
+Whether a Grok `Stop` hook can block depends on the Grok line. The 1.x user
+guide in the Grok source tree documents that it can: exit code 2, or
+`"decision": "block"`, blocks the stop and sends the reason to the model for
+another round, and after 8 continuations in one turn Grok ends the turn anyway
+(https://raw.githubusercontent.com/xai-org/grok-build/d92c5b0b8582fda358de1f97446aa74af44a464f/crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md,
+version 1.0.5 of 2026-08-19; the 1.0.45 tree of 2026-09-29 still says so). The
+current Terminal UI hooks page (https://docs.grok.com/build/features/hooks.md,
+undated and not tied to a CLI version, read 2026-12-04, when the newest Grok
+Build release was 2.0.9 of 2026-12-03) names only `PreToolUse` and
+`UserPromptSubmit` as events that gate what happens next and documents no way
+for `Stop` to block. Runtime behavior on 2.x is unverified.
+
 ## Subagents
 
 Subagents install as Claude-style `~/.grok/agents/<name>.md` files. They act as
@@ -148,7 +160,7 @@ fallback.
 |---|---|
 | **`drive --provider grok`** | **Only hard force-continue** — external process spawns one headless iteration at a time until `done` |
 | `arm --driver` | Registry ownership; interactive hooks stand down while the driver PID is live |
-| Stop hook (`~/.grok/hooks/ai-agents-skills-autoloop.json`) | **Passive only** — Grok documents `Stop` as non-blocking; exit codes cannot force the agent to keep working |
+| Stop hook (`~/.grok/hooks/ai-agents-skills-autoloop.json`) | **Soft, version-dependent** — Grok 1.x documents that `Stop` can block, up to 8 continuations per turn; the current docs.grok.com hooks page names no blocking `Stop` (see Hooks above) |
 | Skill / AGENTS.md text | Soft instructions only |
 
 Interactive Grok chat is for status and forks. Long unattended runs must use the

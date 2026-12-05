@@ -21,7 +21,7 @@ from .json_merge import (
 from .lifecycle import mark_created_instruction_file_groups
 from .managed_permissions import normalize_managed_parent_chain, restore_managed_modes
 from .openclaw_target_gate import real_openclaw_path_block_reason
-from .render import replace_or_append_block
+from .render import SCOPE_CONSENT_SKILL, replace_or_append_block, replace_or_insert_first_block
 from .runtime import apply_runtime_file_action, preflight_runtime_action
 from .source_integrity import AttestedSource, open_attested_source
 from .state import (
@@ -585,7 +585,10 @@ def apply_block_action(root: Path, run_id: str, action: dict[str, Any]) -> dict[
             result["managed_block"] = action.get("content", "").strip()
         return result
     backup = backup_file(root, run_id, path)
-    after = replace_or_append_block(before, action["skill"], action["content"])
+    if action["skill"] == SCOPE_CONSENT_SKILL:
+        after = replace_or_insert_first_block(before, action["skill"], action["content"])
+    else:
+        after = replace_or_append_block(before, action["skill"], action["content"])
     created_parent_dirs = missing_parent_dirs(root, path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(path, after)

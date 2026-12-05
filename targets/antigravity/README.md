@@ -57,7 +57,15 @@ real Windows loader/runtime verification.
 
 The managed Antigravity `hooks.json` is a no-op plugin-scoped scaffold and is
 not wired for autonomous-loop stop enforcement (it is not the JSON `hooks.Stop`
-map used for Claude). Headless loops can use the shared `autoloop_driver.sh`
-where a headless run is available; otherwise loop stop-conditions remain
-policy-based via the installed `autonomous-loop-enforcement` rule. See the repo
+map used for Claude). Antigravity itself documents hooks, which this installer
+does not write: in `~/.gemini/config/hooks.json`, in a workspace's
+`.agents/hooks.json`, or in a plugin's `hooks.json`. A `Stop` hook can keep the
+agent running with `"decision": "continue"`, and a `PreToolUse` hook can `deny`
+a call or `force_ask` for approval. A plugin command hook that exits non-zero is
+logged and ignored, so it fails open (https://antigravity.google/docs/hooks.md
+and https://antigravity.google/docs/build-plugins.md, pages undated, read
+2026-12-04, when CLI v1.5.16 of 2026-11-24 was the latest release). Headless
+loops can use the shared `autoloop_driver.sh` where a headless run is
+available; otherwise loop stop-conditions remain policy-based via the installed
+`autonomous-loop-enforcement` rule. See the repo
 [Architecture](../../docs/architecture.md) for the full per-target matrix.

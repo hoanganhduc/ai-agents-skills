@@ -142,7 +142,7 @@ def target_for(root: Path, agent: str) -> AgentTarget:
             name="copilot",
             home=root / ".copilot",
             skills_dir=root / ".copilot" / "skills",
-            instructions_file=root / ".copilot" / "AGENTS.md",
+            instructions_file=root / ".copilot" / "copilot-instructions.md",
             optional_skills_dirs=(root / ".agents" / "skills",),
             artifact_dirs={
                 "agent-persona": root / ".copilot" / "agents",

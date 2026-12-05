@@ -343,7 +343,7 @@ If a `codex_spawned` participant does not respond in time:
 4. do not block the whole run on one unresponsive role
 
 Total run timeout: 30 minutes by default for ordinary runs.
-For complex correctness reviews, extend the total run budget as needed and keep writing progress checkpoints.
+For complex correctness reviews, ask the user before extending the total run budget beyond the confirmed plan, and keep writing progress checkpoints.
 If exceeded, write the best available synthesis from completed rounds and mark the run incomplete.
 
 ## Durable state
@@ -354,12 +354,14 @@ Create a run folder under:
 
 Before launching any participant:
 
-1. create the run directory
-2. create a `lock` file with the current timestamp
-3. write `plan.md`
-4. write `state.json`
-5. show the plan to the user
-6. get explicit confirmation before executing
+1. show the plan to the user
+2. get explicit confirmation before executing
+3. create the run directory
+4. create a `lock` file with the current timestamp
+5. write `plan.md`
+6. write `state.json`
+
+Write no run file before the user confirms the plan.
 
 After each round, write:
 
@@ -628,8 +630,8 @@ ledger goes in each role prompt and how a retry is judged.
 Before any template begins:
 
 1. produce the plan output
-2. restate the target claim in exact terms and record it as `fixed_claim` in
-   `state.json`
+2. restate the target claim in exact terms; once the user confirms the plan,
+   record it as `fixed_claim` in `state.json`
 3. list assumptions explicitly
 4. separate what is given, to be proved, and conjectured
 5. identify notation and definitions

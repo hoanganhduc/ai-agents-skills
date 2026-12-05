@@ -25,9 +25,17 @@ shared safety gates.
 
 ## Autonomous loop enforcement
 
-Codex has no interactive Stop-hook merge for autonomous loops: it uses TOML
-configuration rather than a JSON `hooks` map. Headless loops are enforced by the
-shared `autoloop_driver.sh`, which derives "done" from the runtime and stops on
-the stop policy (loops, credit, goal resolved, or user stop) or after repeated
-iteration failures. See the repo [Architecture](../../docs/architecture.md) for
-the full per-target matrix.
+Codex has no interactive Stop-hook merge for autonomous loops: the installer
+writes no Codex hook. Codex itself documents hooks, enabled by default, in
+`~/.codex/hooks.json`, in a trusted project's `.codex/hooks.json`, or inline
+under `[hooks]` in `config.toml` (https://learn.chatgpt.com/docs/hooks, page
+undated, read 2026-12-04; stable since Codex CLI 0.124.0). A `Stop` hook can
+block the end of a turn, and Codex then continues with the hook's reason as the
+next prompt. A `PreToolUse` hook can deny a tool call but cannot ask the user
+(`ask` is not supported yet). Codex skips a non-managed hook until the user
+trusts it, and a failing hook does not block unless it sets `onFailure` to
+`block` (Codex CLI 0.173.0, 2026-12-02, https://learn.chatgpt.com/docs/changelog).
+Headless loops are enforced by the shared `autoloop_driver.sh`, which derives
+"done" from the runtime and stops on the stop policy (loops, credit, goal
+resolved, or user stop) or after repeated iteration failures. See the repo
+[Architecture](../../docs/architecture.md) for the full per-target matrix.

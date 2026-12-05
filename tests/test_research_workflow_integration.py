@@ -359,6 +359,7 @@ class ResearchWorkflowIntegrationDocTests(unittest.TestCase):
             "source-grounded-decisions",
             "adversarial-boundary-gate",
             "behavior-preserving-cleanup",
+            "scope-consent",
         }
         self.assertEqual(skills, expected)
 
