@@ -51,6 +51,30 @@ inspects the installed tree regardless of the developer's ambient env.
 | `commands/` / entrypoint aliases | Kimi invokes skills as `/skill:<name>`; no commands dir loader |
 | Discrete `hooks/*.json` | Hooks live as `[[hooks]]` entries in `config.toml` |
 | Automatic rewrite of `config.toml` | v1 does **not** merge hooks into config (secret residual risk); see Autoloop |
+| Ask rules in `config.toml` | `config.toml` holds secrets; the `scope-consent-runtime` skill prints `[[permission.rules]]` to paste (see below) |
+
+## Scope-consent ask rules (paste-in)
+
+The installer never opens `~/.kimi-code/config.toml`. To make Kimi ask before
+the seven scope-consent action groups, print the rules with the `snippet kimi`
+command of the `scope-consent-runtime` skill and paste them at the end of
+`config.toml`. They need Kimi Code 2.6.0 or later. Check the file afterwards:
+one malformed entry makes Kimi ignore the whole `[permission]` section, your
+own rules included.
+
+Kimi matches `Bash(...)` as one glob over the whole command, so a command that
+starts with something else (`cd x && git push`) or another spelling
+(`/usr/bin/git push`) does not match. The rules for the runtime commands do not
+match the runner path the skills show, under `$HOME/.local/...`, because the
+globs skip folders whose names start with a dot; they match the
+`"$launcher" ...` form. Edit, Write and Read rules cover Kimi's file tools
+only, not a shell command that reads or writes the file. Auto mode and
+`kimi -p` do not ask, and "Approve for this session" silences a rule for the
+rest of the session
+(https://raw.githubusercontent.com/MoonshotAI/kimi-code/main/docs/en/configuration/config-files.md,
+read 2026-12-05, when npm 2.9.0 of 2026-12-03 was the latest release).
+Unverified: the brace patterns were tested with picomatch 4.0.3, not with the
+build Kimi ships, and no Kimi binary ran.
 
 ## Hooks and autoloop
 

@@ -13,7 +13,8 @@ The installer writes Grok-native user-global surfaces under the fixed home
 - `~/.grok/rules/<name>.md` (instruction docs)
 - `~/.grok/templates/`, `~/.grok/tools/` (inert support storage)
 - `~/.grok/hooks/ai-agents-skills-autoloop.json` (optional autoloop tier)
-- `~/.grok/config.toml` (managed `[compat.claude]` block)
+- `~/.grok/config.toml` (managed `[compat.claude]` block, and a managed
+  `[permission]` block when `scope-consent` is installed)
 
 Install the Grok CLI first:
 
@@ -67,6 +68,39 @@ hooks = false
 
 The block is idempotent and is removed on uninstall; user-authored TOML in
 `config.toml` is preserved.
+
+## Scope-consent ask rules
+
+When the `scope-consent` skill is installed, the installer merges a managed
+`[permission]` block with an `ask` array into `~/.grok/config.toml`; the
+`scope-consent-runtime` skill's `rules grok` command prints it. Commands use
+`Bash(<command> *)`, and a command of several words also the plain prefix
+`Bash(<command>)`, which matches the bare command too and also a longer word
+such as `git commit-tree`. `Edit(...)` and `Read(...)` rules use absolute
+paths, because Grok expands no `~`, and cover Grok's file tools only, not a
+shell command that reads or writes the file. For a Windows target the installer
+writes no rule that names a path under the home folder, because how Grok
+matches a Windows path is unverified. When the file already has your own
+`[permission]` table, `[[permission.rules]]` or `permission` keys, the block is
+skipped with that reason, since a second `[permission]` table is a TOML error;
+add the rules to your own table instead. Uninstall removes the block.
+
+Keep rules of your own out of the managed block. A block edited by hand since
+install is left as it is, with that reason, so it no longer follows new rule
+sets, and uninstall removes the whole block, your lines included. To keep your
+own Grok permission rules in `~/.grok/config.toml`, write your own
+`[permission]` table and add the rules `rules grok` prints to it; the installer
+then leaves the file alone. A project's `.grok/config.toml` is another place
+for them.
+
+Any deny beats any ask, and any ask beats any allow, across all files. Grok 1.x
+also reads the Claude-format `permissions.ask` in `~/.claude/settings.json`
+until its Claude-import marker is set, and there the `~/` and `//` path anchors
+are literal text that matches nothing. In 1.x, always-approve modes skip ask
+rules on non-shell tools. Unverified: which Grok line is installed, and how 2.x
+treats ask rules in Auto and always-approve modes (the 1.x user guide in the
+Grok source tree at 1.0.45 of 2026-09-29, and
+https://docs.grok.com/build/features/permissions.md, undated, read 2026-12-05).
 
 ## Hooks
 

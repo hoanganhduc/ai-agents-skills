@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "groups": [
+    {
+      "number": 1,
+      "id": "git-history",
+      "title": "git history",
+      "commands": [
+        ["git", "commit"],
+        ["git", "push"],
+        ["git", "tag"],
+        ["git", "reset", "--hard"],
+        ["git", "rebase"],
+        ["git", "clean"],
+        ["git", "branch", "-d"],
+        ["git", "branch", "-D"],
+        ["git", "branch", "--delete"],
+        ["gh", "pr", "create"],
+        ["gh", "pr", "merge"],
+        ["gh", "release"]
+      ]
+    },
+    {
+      "number": 2,
+      "id": "sending-publishing",
+      "title": "sending and publishing",
+      "commands": [
+        ["npm", "publish"],
+        ["pnpm", "publish"],
+        ["yarn", "publish"],
+        ["twine", "upload"],
+        ["cargo", "publish"],
+        ["scp"],
+        ["rsync"]
+      ],
+      "scripts": [
+        {"script": "run_send_email.sh", "runner_command": "skills/send-email/run_send_email.sh", "args": ["send"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["add"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["add-file"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["add-pdf"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["update"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["create-collection"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["trash"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["remove-from-collection"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["empty-trash"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "add"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "add-file"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "add-pdf"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "update"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "create-collection"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "trash"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "remove-from-collection"]},
+        {"script": "run_zot.sh", "runner_command": "skills/zotero/run_zot.sh", "args": ["--json", "empty-trash"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["add"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["update"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["add-tag"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["remove-tag"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["remove"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["sync"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["clean"]},
+        {"script": "run_cal.sh", "runner_command": "skills/calibre/run_cal.sh", "args": ["convert"]}
+      ],
+      "script_options": [
+        {"script": "run_zot.sh", "option": "--send"},
+        {"script": "run_cal.sh", "option": "--send"}
+      ],
+      "claude_tools": [
+        "Artifact",
+        "mcp__claude-artifacts__publish_version",
+        "mcp__claude-artifacts__publish_files",
+        "mcp__claude-artifacts__edit_version"
+      ]
+    },
+    {
+      "number": 3,
+      "id": "software-install",
+      "title": "installing or removing software",
+      "commands": [
+        ["pip", "install"],
+        ["pip", "uninstall"],
+        ["pip3", "install"],
+        ["pip3", "uninstall"],
+        ["python", "-m", "pip", "install"],
+        ["python", "-m", "pip", "uninstall"],
+        ["python3", "-m", "pip", "install"],
+        ["python3", "-m", "pip", "uninstall"],
+        ["sudo", "pip", "install"],
+        ["sudo", "pip", "uninstall"],
+        ["sudo", "pip3", "install"],
+        ["sudo", "pip3", "uninstall"],
+        ["uv", "pip", "install"],
+        ["uv", "pip", "uninstall"],
+        ["uv", "tool", "install"],
+        ["uv", "tool", "uninstall"],
+        ["pipx", "install"],
+        ["pipx", "uninstall"],
+        ["npm", "install", "-g"],
+        ["npm", "install", "--global"],
+        ["npm", "i", "-g"],
+        ["npm", "uninstall", "-g"],
+        ["npm", "uninstall", "--global"],
+        ["sudo", "npm", "install", "-g"],
+        ["sudo", "npm", "install", "--global"],
+        ["sudo", "npm", "i", "-g"],
+        ["sudo", "npm", "uninstall", "-g"],
+        ["sudo", "npm", "uninstall", "--global"],
+        ["apt", "install"],
+        ["apt", "remove"],
+        ["apt", "purge"],
+        ["apt-get", "install"],
+        ["apt-get", "remove"],
+        ["apt-get", "purge"],
+        ["sudo", "apt", "install"],
+        ["sudo", "apt", "remove"],
+        ["sudo", "apt", "purge"],
+        ["sudo", "apt-get", "install"],
+        ["sudo", "apt-get", "remove"],
+        ["sudo", "apt-get", "purge"],
+        ["brew", "install"],
+        ["brew", "uninstall"],
+        ["cargo", "install"],
+        ["cargo", "uninstall"]
+      ]
+    },
+    {
+      "number": 4,
+      "id": "background-schedules",
+      "title": "background processes and schedules",
+      "commands": [
+        ["nohup"],
+        ["setsid"],
+        ["disown"],
+        ["systemctl"],
+        ["launchctl"],
+        ["crontab"],
+        ["at"]
+      ]
+    },
+    {
+      "number": 5,
+      "id": "agent-configuration",
+      "title": "agent configuration",
+      "commands": [
+        ["make", "install"],
+        ["make", "uninstall"],
+        ["make", "rollback"],
+        ["make", "provision-external"],
+        ["make", "provision-skill-python"],
+        ["make", "openclaw-apply-manifest"],
+        ["make", "openclaw-uninstall-manifest"],
+        ["make", "openclaw-target-apply-manifest"],
+        ["make", "openclaw-target-uninstall-manifest"],
+        ["python3", "-m", "installer.ai_agents_skills"],
+        ["python", "-m", "installer.ai_agents_skills"]
+      ],
+      "scripts": [
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["install"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["uninstall"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["rollback"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["provision-external"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["provision-skill-python"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["antigravity-fixup"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["openclaw-apply-manifest"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["openclaw-uninstall-manifest"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["openclaw-target-apply-manifest"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["openclaw-target-uninstall-manifest"]},
+        {"script": "bootstrap.sh", "relative_paths": ["./installer/bootstrap.sh", "installer/bootstrap.sh"], "args": ["openclaw-runtime-apply-manifest"]}
+      ],
+      "home_files": [
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".claude/CLAUDE.md",
+        ".codex/config.toml",
+        ".codex/AGENTS.md",
+        ".codex/hooks.json",
+        ".gemini/antigravity-cli/settings.json",
+        ".gemini/GEMINI.md",
+        ".gemini/config/hooks.json",
+        ".grok/config.toml",
+        ".grok/AGENTS.md",
+        ".kimi-code/config.toml",
+        ".kimi-code/AGENTS.md",
+        ".config/opencode/opencode.json",
+        ".config/opencode/opencode.jsonc",
+        ".config/opencode/AGENTS.md",
+        ".codewhale/config.toml",
+        ".codewhale/permissions.toml",
+        ".codewhale/AGENTS.md",
+        ".deepseek/config.toml",
+        ".deepseek/permissions.toml",
+        ".deepseek/AGENTS.md",
+        ".agents/AGENTS.md",
+        ".copilot/copilot-instructions.md",
+        ".copilot/settings.json",
+        ".chatgpt-local-coder/AGENTS.md"
+      ],
+      "home_folders": [
+        ".claude/hooks",
+        ".claude/rules",
+        ".codex/rules",
+        ".grok/hooks",
+        ".grok/rules",
+        ".copilot/hooks",
+        ".gemini/antigravity-cli/plugins",
+        ".gemini/config/plugins",
+        ".config/opencode/plugins"
+      ],
+      "project_files": [
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".github/copilot/settings.json",
+        ".grok/config.toml",
+        ".kimi-code/local.toml"
+      ],
+      "project_folders": [
+        ".codex"
+      ]
+    },
+    {
+      "number": 6,
+      "id": "task-plan-files",
+      "title": "task and plan files",
+      "file_names": [
+        "TASKS.md",
+        "TODO.md",
+        "todo.md",
+        "PLAN.md",
+        "plan.md"
+      ],
+      "folder_names": [
+        "tasks"
+      ]
+    },
+    {
+      "number": 7,
+      "id": "private-folders",
+      "title": "private folders"
+    }
+  ]
+}

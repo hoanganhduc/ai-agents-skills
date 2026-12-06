@@ -169,6 +169,34 @@ other two. The installer therefore writes the `scope-consent` block, and no
 other per-skill block, into `~/.codewhale/AGENTS.md` only when CodeWhale already
 loads that file; otherwise the plan skips the block and gives that reason.
 
+Scope-consent ask rules: when the `scope-consent` skill is installed for a
+target, the installer also writes host ask rules for the skill's seven action
+groups, as the runtime of the `scope-consent-runtime` skill renders them. The
+installer reads that runtime from this repository, so the rules depend only on
+`scope-consent` being installed. Claude and Antigravity get
+owned `permissions.ask` strings in `~/.claude/settings.json` and
+`~/.gemini/antigravity-cli/settings.json`, Codex a fully owned
+`~/.codex/rules/ai-agents-skills.rules`, Grok a managed `[permission]` block in
+`~/.grok/config.toml`, and CodeWhale a managed `[[rules]]` block in
+`~/.codewhale/permissions.toml`. Kimi's `config.toml` and OpenCode's
+`opencode.json` can hold secrets and are not written; the runtime's `snippet`
+command prints a snippet to paste instead. Copilot gets no rules in this
+version. The rule strings are chosen by ai-agents-skills. No rule covers the
+`remote-bridge` send command, so the `agent-group-discuss` and loop
+notifications continue unchanged, and a chat message the agent decides to send
+on its own is covered by the contract text only, with no host prompt. Each
+host's documentation says the host asks before a matching action; that was not
+tested on installed versions. A host matches a command as it is written, and
+path rules cover only the host's own file tools, so the rules are not a
+security boundary. Private folders and switched-off groups come only from the
+user's local list,
+`~/.local/share/ai-agents-skills/scope-consent/local.json` (under
+`XDG_DATA_HOME`, or `%LOCALAPPDATA%` on Windows, when that is set to a folder
+inside the home folder), which nothing in this repository fills in.
+`canonical/skills/scope-consent/SKILL.md` says what each host enforces and what
+is unverified, and `canonical/skills/scope-consent-runtime/SKILL.md` shows the
+runtime commands.
+
 chatgpt-local-coder is included in default target detection when its dedicated
 installer home exists in a fake-root fixture, or, on a real-system root, when
 the config directory for the current platform exists (`%APPDATA%` on Windows,

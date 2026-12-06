@@ -382,6 +382,45 @@
         "agent-visible"
       ]
     },
+    "scope-consent-runtime": {
+      "description": "Runtime helper for scope-consent: prints the host ask rules the installer writes for the seven action groups and the OpenCode and Kimi snippets to paste, and reports read-only what each target has configured.",
+      "profiles": [
+        "research-core",
+        "serious-research",
+        "writing-workflow",
+        "library",
+        "document",
+        "digest",
+        "math",
+        "formal-research",
+        "formal-research-remote",
+        "figure",
+        "multi-agent",
+        "workflow-tools",
+        "ebook",
+        "full-research",
+        "media",
+        "course-management"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "opencode",
+        "antigravity"
+      ],
+      "required_dependencies": [
+        "python-runtime"
+      ],
+      "optional_dependencies": [],
+      "optional_capabilities": [],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible",
+        "offline-smoke"
+      ]
+    },
     "research-report-reviewer": {
       "version": "1.1.0",
       "description": "Review draft research reports for unsupported claims, ambiguity, and evidence gaps.",

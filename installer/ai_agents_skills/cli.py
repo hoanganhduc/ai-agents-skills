@@ -69,10 +69,14 @@ from .openclaw_target_paths import OPENCLAW_REAL_WRITE_CONFIRMATION_PHRASE
 from .planner import (
     CODEWHALE_SCOPE_CONSENT_SKIP_REASON,
     COPILOT_SCOPE_CONSENT_SKIP_REASON,
+    SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION,
+    SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION,
+    SCOPE_CONSENT_SYMLINK_REASONS,
     build_plan,
     openclaw_skill_content_block_reason,
     openclaw_skill_support_block_reason,
     plannable_agents,
+    scope_consent_runtime,
     support_file_platform_block_reason,
     support_file_platform_exclusion_declared,
 )
@@ -113,8 +117,15 @@ DECLARED_INSTALL_EXCLUSION_CODES = frozenset(
         "codewhale-instructions-file-not-loaded",
         "copilot-instructions-file-symlink",
         "platform-inapplicable-support-file",
+        SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION,
+        SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION,
     }
 )
+# The rule artifact each scope-consent rule kind is recorded as.
+SCOPE_CONSENT_RULE_ARTIFACTS = {
+    "json-ask": ("settings-list-merge", "settings-list:{name}"),
+    "toml-block": ("settings-compat-merge", "settings-compat:{name}"),
+}
 
 
 def verify_install_confirmation(operation: str) -> None:
@@ -1483,6 +1494,8 @@ def declared_install_exclusion(
         return scope_consent_block_exclusion_valid(
             action, "copilot", COPILOT_SCOPE_CONSENT_SKIP_REASON, root
         )
+    if code in {SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION, SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION}:
+        return scope_consent_rule_exclusion_valid(action, code, root)
     if code != "platform-inapplicable-support-file":
         return False
     skill = action.get("skill")
@@ -1549,6 +1562,43 @@ def scope_consent_block_exclusion_valid(
             action_target_path(action),
             target_for(root, agent).instructions_file,
         )
+    )
+
+
+def scope_consent_rule_exclusion_valid(
+    action: dict[str, Any],
+    code: str,
+    root: Path | None,
+) -> bool:
+    """Say whether ``action`` is a scope-consent rule action skipped as ``code`` plans it.
+
+    The agent must be one the installer writes rules for; the skill, artifact
+    type, artifact id and path must be that agent's rule target; and the reason
+    must be the symlink reason of that kind of target, or, for a user table,
+    one of the runtime's reasons for that agent.
+    """
+    if root is None:
+        return False
+    runtime = scope_consent_runtime()
+    agent = action.get("agent")
+    if agent not in runtime.RULE_AGENTS:
+        return False
+    target = runtime.rule_target(agent, root)
+    expected = SCOPE_CONSENT_RULE_ARTIFACTS.get(target["kind"])
+    if expected is None:
+        return False
+    artifact_type, artifact_id = expected
+    name = ".".join(target["json_path"]) if target["kind"] == "json-ask" else target["managed_id"]
+    if code == SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION:
+        reasons = runtime.USER_TABLE_REASONS.get(agent, frozenset())
+    else:
+        reasons = frozenset({SCOPE_CONSENT_SYMLINK_REASONS[target["kind"]]})
+    return (
+        action.get("skill") == SCOPE_CONSENT_SKILL
+        and action.get("artifact_type") == artifact_type
+        and action.get("artifact_id") == artifact_id.format(name=name)
+        and action.get("reason") in reasons
+        and install_target_paths_match(action_target_path(action), Path(target["path"]))
     )
 
 

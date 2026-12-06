@@ -17,8 +17,11 @@ from .json_merge import (
     load_json_object,
     merge_hook_entry,
     merge_json_value,
+    merge_owned_strings,
+    owned_string_entries,
+    user_removed_notice,
 )
-from .lifecycle import mark_created_instruction_file_groups
+from .lifecycle import mark_created_instruction_file_groups, mark_created_settings_file_groups
 from .managed_permissions import normalize_managed_parent_chain, restore_managed_modes
 from .openclaw_target_gate import real_openclaw_path_block_reason
 from .render import SCOPE_CONSENT_SKILL, replace_or_append_block, replace_or_insert_first_block
@@ -81,6 +84,11 @@ def apply_plan(root: Path, plan: dict[str, Any], dry_run: bool = True) -> dict[s
                 state,
                 previous_state_artifact,
             )
+        if action_to_apply.get("kind") == "json-list-merge" and action_to_apply.get("operation") != "skip":
+            action_to_apply = {
+                **action_to_apply,
+                "previous_owned_strings": inherited_owned_strings(action_to_apply, previous_state_artifact),
+            }
         result = apply_action(root, run_id, action_to_apply)
         recorded_result = dict(result)
         if previous_state_artifact is not None:
@@ -118,7 +126,9 @@ def apply_plan(root: Path, plan: dict[str, Any], dry_run: bool = True) -> dict[s
     # fact is gone from the state: the file survives every skill it ever held,
     # empty and owned by nobody.  Recording the fact on each of the file's
     # blocks keeps it available to whichever removal turns out to be the last.
+    # Merges that share one settings file are held to the same rule.
     mark_created_instruction_file_groups(state.get("artifacts", []))
+    mark_created_settings_file_groups(state.get("artifacts", []))
     upsert_run(state, run_id, len(applied))
     save_state(root, state)
     write_run_record(root, run_id, applied)
@@ -203,6 +213,25 @@ def find_state_artifact(state: dict[str, Any], action: dict[str, Any]) -> dict[s
     return None
 
 
+def inherited_owned_strings(
+    action: dict[str, Any],
+    previous_state_artifact: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Return the per-string ownership a list merge carries over from its last record.
+
+    Which strings the installer added, which were the user's already and which
+    the user has removed since is written down only in the record the last merge
+    left, so the merge is handed that record's entries. Without them every owned
+    string still in the array would count as the user's and never leave on
+    uninstall, and every one the user removed would be added back.
+    """
+    if previous_state_artifact is None:
+        return []
+    if previous_state_artifact.get("setting_path") != action.get("setting_path"):
+        raise ValueError(f"owned strings recorded for another JSON path of this file: {action['path']}")
+    return owned_string_entries(previous_state_artifact)
+
+
 def apply_action(root: Path, run_id: str, action: dict[str, Any]) -> dict[str, Any]:
     expected_repairs = action.get("planned_parent_mode_changes")
     repairs = normalize_managed_parent_chain(
@@ -232,6 +261,8 @@ def apply_action(root: Path, run_id: str, action: dict[str, Any]) -> dict[str, A
             result = apply_json_merge_action(root, run_id, action)
         elif action["kind"] == "json-setting-merge":
             result = apply_json_setting_action(root, run_id, action)
+        elif action["kind"] == "json-list-merge":
+            result = apply_json_list_action(root, run_id, action)
         elif action["kind"] == "toml-merge":
             result = apply_toml_merge_action(root, run_id, action)
         else:
@@ -308,7 +339,16 @@ def preflight_action(root: Path, action: dict[str, Any]) -> None:
             raise ValueError(f"refusing to write managed file over directory: {path}")
     if action["kind"] in {"json-merge", "json-setting-merge"} and path.is_symlink():
         raise ValueError(f"refusing to merge into symlinked settings file: {path}")
-    if action["kind"] == "toml-merge" and path.is_symlink():
+    # A skipped list merge never opens its file, so it must not abort the plan:
+    # the planner reports a symlinked or unreadable settings file as a skip with
+    # its reason, and every other list merge is held to the same refusals.
+    if action["kind"] == "json-list-merge" and action.get("operation") != "skip":
+        if path.is_symlink():
+            raise ValueError(f"refusing to merge into symlinked settings file: {path}")
+        if path.is_dir():
+            raise ValueError(f"refusing to write managed file over directory: {path}")
+    # Same as the list merge: a skipped TOML merge never opens its file.
+    if action["kind"] == "toml-merge" and action.get("operation") != "skip" and path.is_symlink():
         raise ValueError(f"refusing to merge into symlinked config file: {path}")
     if action["kind"] == "managed-block" and path.is_symlink():
         raise ValueError(f"refusing to read or replace symlinked instruction file: {path}")
@@ -502,6 +542,61 @@ def apply_json_setting_action(root: Path, run_id: str, action: dict[str, Any]) -
     return result
 
 
+def apply_json_list_action(root: Path, run_id: str, action: dict[str, Any]) -> dict[str, Any]:
+    path = Path(action["path"])
+    result = base_result(run_id, action)
+    result["created_file"] = not path.exists()
+    result["previous_signature"] = artifact_signature(path)
+    if action.get("operation") == "skip":
+        result["managed"] = False
+        result["applied"] = False
+        result["installed_signature"] = artifact_signature(path)
+        return result
+    setting_path = list(action["setting_path"])
+    before, _existed = load_json_object(path)
+    outcome = merge_owned_strings(
+        before,
+        setting_path,
+        action["strings"],
+        action.get("previous_owned_strings") or [],
+    )
+    if outcome.changed and action.get("operation") == "noop":
+        raise ValueError("owned strings changed after the no-op plan")
+    # The installer owns some strings of one array, never the file, and a string
+    # carries no mark of its owner. The record therefore keeps, for each string,
+    # where it is and whether it was the user's first; verify, uninstall and
+    # rollback read that rather than a whole-file hash.
+    result["managed"] = True
+    result["setting_path"] = setting_path
+    result["owned_strings"] = [
+        {"file": action["path"], "json_path": setting_path, **entry} for entry in outcome.entries
+    ]
+    result["added_strings"] = outcome.added
+    result["removed_strings"] = outcome.removed
+    result["user_removed"] = outcome.user_removed
+    result["created_containers"] = outcome.created_containers
+    if action.get("inherited_created_file"):
+        # The file is one an earlier scaffold created; the merge takes over that
+        # fact for uninstall (see json_list_uninstall_origin).
+        result["inherited_created_file"] = True
+    if outcome.user_removed:
+        result["reason"] = user_removed_notice(outcome.user_removed)
+    if not outcome.changed:
+        result["applied"] = False
+        result["installed_signature"] = artifact_signature(path)
+        return result
+    backup = backup_file(root, run_id, path)
+    created_parent_dirs = missing_parent_dirs(root, path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(path, json.dumps(outcome.settings, indent=2, sort_keys=True) + "\n")
+    result["applied"] = True
+    result["backup"] = str(backup) if backup else None
+    result["installed_signature"] = artifact_signature(path)
+    if created_parent_dirs:
+        result["created_parent_dirs"] = [item.as_posix() for item in created_parent_dirs]
+    return result
+
+
 def apply_toml_merge_action(root: Path, run_id: str, action: dict[str, Any]) -> dict[str, Any]:
     from .toml_merge import load_toml_text, merge_managed_block
 
@@ -647,6 +742,11 @@ def apply_managed_file_remove_action(root: Path, run_id: str, action: dict[str, 
     result["previous_signature"] = artifact_signature(path)
     result["new_hash"] = None
     result["state_operation"] = "remove"
+    if action["operation"] == "retire-record":
+        # Only the state record goes; the file is left exactly as it is.
+        result["applied"] = False
+        result["installed_signature"] = artifact_signature(path)
+        return result
     if action["operation"] != "remove-obsolete":
         result["applied"] = False
         result["managed"] = False
@@ -1016,6 +1116,7 @@ def base_result(run_id: str, action: dict[str, Any]) -> dict[str, Any]:
         "compat_expected",
         "setting_path",
         "setting_value",
+        "strings",
         "retired_artifact",
         "blocked_consumers",
         "router_phase",
@@ -1038,6 +1139,13 @@ def uninstall_origin(
     previous_state_artifact: dict[str, Any] | None,
 ) -> dict[str, Any]:
     previous_origin = previous_state_artifact.get("uninstall") if previous_state_artifact else None
+    if result.get("artifact_type") == "settings-list-merge":
+        return json_list_uninstall_origin(result, previous_origin)
+    if result.get("operation") == "retire-record":
+        # A retired record leaves the file untouched, so undoing the retirement
+        # only puts the record back: rollback restores the previous record of an
+        # unmanage-only target without editing the file.
+        return {"action": "unmanage-only"}
     if previous_origin and not (
         previous_origin.get("action") == "unmanage-only"
         and result.get("applied")
@@ -1096,6 +1204,40 @@ def uninstall_origin(
         }
     if result.get("created_file"):
         return {"action": "delete-created"}
+    return {"action": "unmanage-only"}
+
+
+def json_list_uninstall_origin(
+    result: dict[str, Any],
+    previous_origin: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return how an uninstall reverses a list merge.
+
+    Which strings to take out is read from the record's own entries on every
+    run, so the origin keeps only what the first write found missing: the file
+    and the containers. That first origin is carried forward. A run that writes
+    after earlier ones changed nothing replaces their ``unmanage-only`` origin,
+    backup or not: what a list merge leaves is undone by removing its strings,
+    so a missing backup is no reason to leave them behind.
+
+    A merge that took over a settings file an earlier scaffold created adds
+    ``inherited_created_file``.  Only uninstall reads it: a rollback of that run
+    puts the scaffold record back and must leave the file in place.
+    """
+    inherited = {"inherited_created_file": True} if result.get("inherited_created_file") else {}
+    if previous_origin and previous_origin.get("action") == "json-list-remove":
+        return {**previous_origin, **inherited}
+    if result.get("applied"):
+        return {
+            "action": "json-list-remove",
+            "setting_path": result.get("setting_path"),
+            "created_containers": result.get("created_containers"),
+            "created_file": result.get("created_file"),
+            "backup": result.get("backup"),
+            **inherited,
+        }
+    if previous_origin:
+        return previous_origin
     return {"action": "unmanage-only"}
 
 

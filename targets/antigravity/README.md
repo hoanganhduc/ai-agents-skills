@@ -53,6 +53,42 @@ and app-data directories and checks:
 Native Windows execution still requires a host-side smoke pass before claiming
 real Windows loader/runtime verification.
 
+## Scope-consent ask rules
+
+When the `scope-consent` skill is installed, the installer adds the skill's ask
+rules to `permissions.ask` in `~/.gemini/antigravity-cli/settings.json`:
+`command(<words>)` for commands, and `write_file(<path>)` and
+`read_file(<path>)` with absolute paths for agent-home configuration and
+private folders and with workspace-relative paths for task files and project
+settings. The `scope-consent-runtime` skill's `rules antigravity` command
+prints them. The installer owns only those strings: the state records each
+one, a later install does not add back one you removed and reports it, and
+uninstall removes only the ones it added. The empty `settings.json` scaffold is
+not written then. When an earlier install recorded that scaffold as a
+whole-file artifact, the run that first merges the strings retires the record
+and leaves the file as it is; a rollback of that run brings the record back,
+and the uninstall that empties a file the scaffold created deletes it.
+
+Deny beats ask, and ask beats allow, across the Global, Project and Shared
+scopes. A `command` rule matches whole words from the start of the command, so
+`git -C repo push` or `sh -c ...` does not match, and a nested task file such
+as `sub/TASKS.md` cannot be matched, because path targets take no globs. Path
+rules cover Antigravity's file tools only, so a shell command that reads or
+writes such a file is not asked for. The e-mail, Zotero and Calibre runtime
+commands and the artifact tools have no Antigravity rule. The vendor
+says path rules must be absolute when the terminal sandbox is on, the default
+in auto mode, so the workspace-relative rules may not apply there. For a Windows
+target the installer writes no rule that names a path under the home folder,
+because how Antigravity matches a Windows path is unverified. Headless `-p`
+runs deny an action that would ask and go on. Unverified: whether ask rules
+still prompt under `--dangerously-skip-permissions`, where the settings and
+headless pages disagree; whether ask rules are checked per command of a chain;
+whether `command(nohup)` matches, since the CLI treats `nohup` as a transparent
+wrapper; and whether `~` is expanded in path targets
+(https://antigravity.google/docs/permissions.md and
+https://antigravity.google/docs/settings.md, read 2026-12-05, when CLI v1.5.16
+of 2026-11-24 was the latest release).
+
 ## Autonomous loop enforcement
 
 The managed Antigravity `hooks.json` is a no-op plugin-scoped scaffold and is

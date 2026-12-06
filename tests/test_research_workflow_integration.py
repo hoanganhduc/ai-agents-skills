@@ -360,6 +360,7 @@ class ResearchWorkflowIntegrationDocTests(unittest.TestCase):
             "adversarial-boundary-gate",
             "behavior-preserving-cleanup",
             "scope-consent",
+            "scope-consent-runtime",
         }
         self.assertEqual(skills, expected)
 

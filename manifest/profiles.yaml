@@ -12,7 +12,8 @@
         "research-report-reviewer",
         "research-verification-gate",
         "intent-interview",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "serious-research": {
@@ -46,14 +47,16 @@
         "source-grounded-decisions",
         "adversarial-boundary-gate",
         "behavior-preserving-cleanup",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "writing-workflow": {
       "description": "Claim-preserving draft writing, rewriting, and revision-audit workflow.",
       "skills": [
         "draft-writing",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "library": {
@@ -63,7 +66,8 @@
         "calibre",
         "getscipapers-requester",
         "paper-lookup",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "document": {
@@ -71,7 +75,8 @@
       "skills": [
         "docling",
         "database-lookup",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "digest": {
@@ -80,7 +85,8 @@
         "research-digest-wrapper",
         "rss-news-digest",
         "digest-bridge",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "math": {
@@ -89,7 +95,8 @@
         "sagemath",
         "graph-verifier",
         "formal-skeleton-helper",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "formal-research": {
@@ -102,7 +109,8 @@
         "lean-explore-mcp",
         "lean-strict-verification-gate",
         "opengauss",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "formal-research-remote": {
@@ -116,14 +124,16 @@
         "lean-strict-verification-gate",
         "axiom-axle-mcp",
         "opengauss",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "figure": {
       "description": "Structural figure generation and checking.",
       "skills": [
         "tikz-draw",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "multi-agent": {
@@ -136,7 +146,8 @@
         "autonomous-research-loop",
         "autonomous-research-loop-runtime",
         "decision-doubt-loop",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "workflow-tools": {
@@ -148,7 +159,8 @@
         "model-router",
         "formal-skeleton-helper",
         "workspace-rearranger",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "ebook": {
@@ -156,7 +168,8 @@
       "skills": [
         "calibre",
         "vnthuquan",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "full-research": {
@@ -216,7 +229,8 @@
         "manim-math-animation",
         "url-to-screenshot",
         "url-to-screenshot-runtime",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "complete-restore": {
@@ -232,7 +246,8 @@
         "manim-math-animation",
         "url-to-screenshot",
         "url-to-screenshot-runtime",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     },
     "course-management": {
@@ -242,7 +257,8 @@
         "course-canvas",
         "course-google-classroom",
         "course-db",
-        "scope-consent"
+        "scope-consent",
+        "scope-consent-runtime"
       ]
     }
   },

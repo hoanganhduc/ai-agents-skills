@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -86,7 +87,62 @@ DEFAULT_SCENARIOS: tuple[LifecycleScenario, ...] = (
         artifact="entrypoint-alias:deep-research",
         with_deps=True,
     ),
+    LifecycleScenario(
+        name="scope-consent-rules",
+        description="merge the scope-consent ask rules into settings the user already has and take them out again",
+        skills="scope-consent",
+        seed="scope-consent-user-config",
+        runtime_profile="none",
+    ),
 )
+
+# Configuration the user already has when the scope-consent ask rules arrive,
+# per target, as a file under the target's home.  The JSON is laid out as the
+# merges write it, so uninstall can give back the same bytes; each settings
+# file holds one ask rule identical to a rule the installer would own, which
+# must survive uninstall.  The Grok and CodeWhale files hold tables of the
+# user's own, Codex a rules file of the user's beside the installer's, and the
+# Kimi and OpenCode configs are files the installer must never write.
+SCOPE_CONSENT_USER_CONFIG: dict[str, tuple[tuple[str, ...], str]] = {
+    "claude": (
+        ("settings.json",),
+        json.dumps(
+            {
+                "hooks": {"Stop": [{"hooks": [{"command": "user-stop", "type": "command"}]}]},
+                "model": "opus",
+                "permissions": {
+                    "allow": ["Bash(git status)"],
+                    "ask": ["Bash(rm *)", "Bash(git push *)"],
+                    "deny": ["WebFetch"],
+                },
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+    ),
+    "antigravity": (
+        ("settings.json",),
+        json.dumps(
+            {
+                "permissions": {
+                    "allow": ["command(git status)"],
+                    "ask": ["command(rm)", "command(git push)"],
+                    "deny": ["read_url(*)"],
+                },
+                "theme": "dark",
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+    ),
+    "codex": (("rules", "default.rules"), 'prefix_rule(pattern = ["ls"], decision = "allow")\n'),
+    "grok": (("config.toml",), 'model = "grok-build"\n\n[ui]\ntheme = "dark"\n'),
+    "codewhale": (("permissions.toml",), '[[rules]]\ntool = "exec_shell"\ncommand = "rm"\naction = "deny"\n'),
+    "kimi": (("config.toml",), 'default_model = "kimi"\n'),
+    "opencode": (("opencode.json",), '{"model": "local"}\n'),
+}
 
 FULL_EXTRA_SCENARIOS: tuple[LifecycleScenario, ...] = (
     LifecycleScenario(
@@ -417,6 +473,17 @@ def seed_fixture(
     manifests: dict[str, Any],
 ) -> None:
     if scenario.seed == "clean":
+        return
+    if scenario.seed == "scope-consent-user-config":
+        for agent in agents:
+            seeded = SCOPE_CONSENT_USER_CONFIG.get(agent.name)
+            if seeded is None:
+                continue
+            parts, content = seeded
+            target = target_for(root, agent.name).home.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Bytes, not text: the merges write "\n" line ends on every platform.
+            target.write_bytes(content.encode("utf-8"))
         return
     if not selected:
         return

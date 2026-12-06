@@ -15,6 +15,10 @@ newest release). Copilot reads the file from `$COPILOT_HOME` instead when that
 variable is set, and a session started with `--no-custom-instructions` loads no
 custom instructions.
 
+Copilot gets no host ask rules for the scope-consent action groups in this
+version: the installer writes no Copilot settings or hooks, so only the
+contract block reaches it.
+
 Copilot skills should stay thin and reference the canonical skill sources.
 Runtime-backed behavior must go through the shared runtime files selected by
 the installer, and evidence-bearing delegated work must be parent-owned and

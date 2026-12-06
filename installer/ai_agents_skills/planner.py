@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import functools
+import importlib.util
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .agents import (
     AgentTarget,
@@ -32,7 +34,7 @@ from .render import (
     render_skill_md,
     render_support_file,
 )
-from .runtime import build_runtime_actions
+from .runtime import RUNTIME_SOURCE_ROOT, build_runtime_actions
 from .state import artifact_signature, load_state, sha256_file, sha256_text, signatures_match
 
 
@@ -99,6 +101,35 @@ CODEWHALE_SCOPE_CONSENT_SKIP_REASON = (
 # alone; on CodeWhale the reason above already covers a symlink.
 COPILOT_SCOPE_CONSENT_SKIP_REASON = (
     "~/.copilot/copilot-instructions.md is a symlink, which the installer does not read or replace"
+)
+# The runtime of the scope-consent-runtime skill renders the host ask rules for
+# the seven action groups; the planner writes exactly what it renders.  It is
+# read from the source tree, so the rules depend only on the scope-consent skill
+# being selected, not on the runtime skill.  The Codex rules file is owned
+# whole, like the Grok hook file; the data-folder variables are the ones the
+# runtime's own commands use to find the user's local list.
+SCOPE_CONSENT_RUNTIME_SOURCE = (
+    RUNTIME_SOURCE_ROOT / "skills" / "scope-consent-runtime" / "scope_consent_runtime.py"
+)
+SCOPE_CONSENT_RULES_FILE_TYPE = "native-rules-file"
+SCOPE_CONSENT_DATA_HOME_VARIABLES = ("XDG_DATA_HOME", "LOCALAPPDATA")
+# Expected skips of a rule action, accepted by the complete-install check like
+# the scope-consent block exclusions above: a settings or config file the user
+# keeps as a symlink, and a TOML file whose own permission table the managed
+# block would collide with.  The user-table reasons are the runtime's.
+SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION = "scope-consent-rules-symlink"
+SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION = "scope-consent-rules-user-table"
+SCOPE_CONSENT_SYMLINK_REASONS = {
+    "json-ask": "settings file is a symlink",
+    "toml-block": "config file is a symlink",
+}
+SCOPE_CONSENT_SCAFFOLD_RETIRE_REASON = (
+    "the scope-consent permissions.ask strings own this settings file now; the whole-file "
+    "scaffold record is retired and the file is left as it is"
+)
+SCOPE_CONSENT_BLOCK_EDITED_REASON = (
+    "the managed scope-consent rules block was edited since install, so it is left as it is; "
+    "restore the block or delete it, and the next install writes it again"
 )
 
 
@@ -301,8 +332,13 @@ def build_plan(
     writing_only_upgrade = bool(artifacts) and not requested_skills and set(artifacts or []).issubset(
         writing_document_ids()
     )
+    # Before the Antigravity scaffold, which yields settings.json to the
+    # permissions.ask merge planned here.
+    actions.extend(
+        scope_consent_rule_actions(root, agents, skill_actions, state, platform, adopt, backup_replace)
+    )
     if not writing_only_upgrade:
-        actions.extend(antigravity_native_scaffold_actions(agents, actions, adopt, backup_replace))
+        actions.extend(antigravity_native_scaffold_actions(agents, actions, adopt, backup_replace, state))
     if migrate:
         actions.extend(antigravity_legacy_plugin_actions(root, agents, actions, state))
     actions.extend(
@@ -448,6 +484,7 @@ def antigravity_native_scaffold_actions(
     actions: list[dict[str, Any]],
     adopt: bool,
     backup_replace: bool,
+    state: dict[str, Any],
 ) -> list[dict[str, Any]]:
     antigravity_agents = [agent for agent in agents if agent.name == "antigravity"]
     if not antigravity_agents:
@@ -499,6 +536,16 @@ def antigravity_native_scaffold_actions(
     scaffold_actions = []
     for path, artifact_type, artifact_id, artifact_name, data in scaffold_specs:
         if artifact_type == "settings-file":
+            if settings_list_merge_owns(actions, state, agent.name, path):
+                # The scope-consent merge owns its permissions.ask strings in
+                # this file. A whole-file scaffold record beside it would fail
+                # verify after every merge, and the empty scaffold the plan
+                # would create first is the file the merge writes anyway.  A
+                # scaffold record an earlier run left is retired.
+                retirement = antigravity_settings_scaffold_retirement(actions, state, agent, path, artifact_id)
+                if retirement is not None:
+                    scaffold_actions.append(retirement)
+                continue
             action = antigravity_settings_file_action(agent, path, artifact_id, artifact_name, data)
             scaffold_actions.append(action)
             continue
@@ -515,6 +562,64 @@ def antigravity_native_scaffold_actions(
         action["artifact_name"] = artifact_name
         scaffold_actions.append(action)
     return scaffold_actions
+
+
+def antigravity_settings_scaffold_retirement(
+    actions: list[dict[str, Any]],
+    state: dict[str, Any],
+    agent: AgentTarget,
+    path: Path,
+    artifact_id: str,
+) -> dict[str, Any] | None:
+    """Plan dropping the whole-file scaffold record of a settings file the merge owns.
+
+    An install made before the scope-consent merge, or before scope-consent
+    joined the selection, recorded ``settings.json`` as a whole-file scaffold.
+    Once the merge writes ``permissions.ask`` that record no longer matches the
+    file, so verify would fail and uninstall would leave it behind.  Only the
+    record goes, the file stays as it is, and a rollback of the run brings the
+    record back.  It is kept while no merge records ownership of the file: when
+    this plan skips the merge and no earlier merge record exists.
+    """
+    previous = managed_state_artifact_for(
+        state,
+        agent=agent.name,
+        path=path,
+        artifact_type="settings-file",
+        artifact_id=artifact_id,
+    )
+    if previous is None:
+        return None
+    target = os.path.normcase(os.path.abspath(path))
+    merging = any(
+        action.get("kind") == "json-list-merge"
+        and action.get("agent") == agent.name
+        and action.get("operation") != "skip"
+        and isinstance(action.get("path"), str)
+        and os.path.normcase(os.path.abspath(action["path"])) == target
+        for action in actions
+    )
+    recorded = managed_state_artifact_for(
+        state,
+        agent=agent.name,
+        path=path,
+        artifact_type="settings-list-merge",
+    )
+    if not merging and recorded is None:
+        return None
+    return {
+        "kind": "managed-file-remove",
+        "agent": agent.name,
+        "skill": previous.get("skill", "repo-management"),
+        "path": str(path),
+        "classification": "managed",
+        "operation": "retire-record",
+        "artifact_type": "settings-file",
+        "artifact_id": artifact_id,
+        "artifact_name": previous.get("artifact_name"),
+        "current_signature": artifact_signature(path),
+        "reason": SCOPE_CONSENT_SCAFFOLD_RETIRE_REASON,
+    }
 
 
 def antigravity_settings_file_action(
@@ -966,6 +1071,344 @@ def autoloop_stop_hook_actions(
         grok_action["runtime_skill"] = "autonomous-research-loop-runtime"
         actions.append(grok_action)
     return actions
+
+
+@functools.lru_cache(maxsize=1)
+def scope_consent_runtime() -> Any:
+    """Import the runtime of the scope-consent-runtime skill from the source tree, by path.
+
+    The runtime holds the one list of action groups and every host renderer, so
+    the installer writes exactly what its ``rules`` command prints.  The import
+    writes no bytecode: a ``__pycache__`` beside the source would be copied
+    into runtime installs, and the runtime install gate refuses it.
+    """
+    source = SCOPE_CONSENT_RUNTIME_SOURCE
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f"scope-consent runtime source is missing or a symlink: {source}")
+    spec = importlib.util.spec_from_file_location("ai_agents_skills_scope_consent_runtime", source)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"cannot load the scope-consent runtime: {source}")
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+def scope_consent_data_environ() -> dict[str, str]:
+    """Return the data-folder variables the runtime may use to find the local list.
+
+    The runtime's ``rules`` and ``doctor`` commands look for the user's local
+    list under ``XDG_DATA_HOME`` or ``%LOCALAPPDATA%`` when set.  The runtime
+    itself honours a value only when it is absolute and inside the home folder
+    it is given, the plan's root, so a plan for a fake root never reads the list
+    of the real home and the plan and the ``rules`` command read the same list.
+    """
+    environ: dict[str, str] = {}
+    for name in SCOPE_CONSENT_DATA_HOME_VARIABLES:
+        value = os.environ.get(name)
+        if value:
+            environ[name] = value
+    return environ
+
+
+def scope_consent_rule_actions(
+    root: Path,
+    agents: list[AgentTarget],
+    skill_actions: dict[tuple[str, str], dict[str, Any]],
+    state: dict[str, Any],
+    platform: str | None,
+    adopt: bool,
+    backup_replace: bool,
+) -> list[dict[str, Any]]:
+    """Plan the host ask rules of the targets that install the scope-consent skill.
+
+    A target gets rules only when this plan installs, adopts or keeps the skill
+    there, and only in the form its host enforces: owned ``permissions.ask``
+    strings in Claude's and Antigravity's ``settings.json``, a rules file owned
+    whole for Codex, and a managed TOML block in Grok's ``config.toml`` and in
+    CodeWhale's ``permissions.toml``.  Kimi and OpenCode get a snippet to paste
+    instead, from the runtime's ``snippet`` command, and the other targets get
+    nothing.  The user's local list adds private folders or switches groups
+    off; when it is invalid, every rule action is skipped with the reason, so
+    no folder the user listed is dropped without notice.
+    """
+    selected = [
+        agent
+        for agent in agents
+        if skill_action_is_active(skill_actions.get((agent.name, SCOPE_CONSENT_SKILL), {}))
+    ]
+    if not selected:
+        return []
+    runtime = scope_consent_runtime()
+    selected = [agent for agent in selected if agent.name in runtime.RULE_AGENTS]
+    if not selected:
+        return []
+    config_path = runtime.local_config_path(
+        root,
+        scope_consent_data_environ(),
+        current_platform(platform),
+    )
+    config_error = None
+    try:
+        local_config = runtime.load_local_config(config_path)
+    except runtime.ScopeConsentError as exc:
+        local_config = None
+        config_error = f"the scope-consent local list is invalid, so no ask rule was changed: {exc}"
+    actions: list[dict[str, Any]] = []
+    for agent in selected:
+        rendered = runtime.render_host_rules(agent.name, root, local_config, platform=current_platform(platform))
+        if rendered["kind"] == "json-ask":
+            action = scope_consent_ask_list_action(agent, rendered, state)
+        elif rendered["kind"] == "rules-file":
+            action = scope_consent_rules_file_action(
+                agent,
+                rendered,
+                runtime.MANAGED_ID,
+                state,
+                adopt,
+                backup_replace,
+            )
+        else:
+            action = scope_consent_toml_block_action(agent, rendered, runtime.block_conflict_reason, state)
+        if config_error is not None:
+            # An invalid list is the user's to fix, so it is never a declared
+            # exclusion, whatever else the action found.
+            action.pop("declared_exclusion", None)
+            action.pop("exclusion_code", None)
+            action.update(operation="skip", classification="conflict", reason=config_error)
+        actions.append(action)
+    return actions
+
+
+def scope_consent_ask_list_action(
+    agent: AgentTarget,
+    rendered: dict[str, Any],
+    state: dict[str, Any],
+) -> dict[str, Any]:
+    """Plan the owned strings of one JSON ``permissions.ask`` array.
+
+    The merge adds only the strings it owns, never one the user already has,
+    and does not add back an owned string the user removed; which strings are
+    owned is kept in the state record of the last merge.  A symlinked settings
+    file is left alone as a declared exclusion.  When the merge takes over an
+    Antigravity ``settings.json`` that an earlier scaffold created, it carries
+    that fact, so the uninstall that empties the file still deletes it.
+    """
+    from .json_merge import load_json_object, merge_owned_strings, owned_string_entries, user_removed_notice
+
+    path = Path(rendered["path"])
+    setting_path = list(rendered["json_path"])
+    name = ".".join(setting_path)
+    action: dict[str, Any] = {
+        "kind": "json-list-merge",
+        "agent": agent.name,
+        "skill": SCOPE_CONSENT_SKILL,
+        "path": str(path),
+        "artifact_type": "settings-list-merge",
+        "artifact_id": f"settings-list:{name}",
+        "artifact_name": name,
+        "setting_path": setting_path,
+        "strings": list(rendered["rules"]),
+        "classification": "managed",
+        "current_signature": artifact_signature(path),
+    }
+    if path.is_symlink():
+        declare_scope_consent_rule_exclusion(
+            action,
+            SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION,
+            SCOPE_CONSENT_SYMLINK_REASONS["json-ask"],
+        )
+        return action
+    if path.exists() and not path.is_file():
+        action.update(operation="skip", classification="conflict", reason="settings path is not a regular file")
+        return action
+    previous = managed_state_artifact_for(
+        state,
+        agent=agent.name,
+        path=path,
+        artifact_type="settings-list-merge",
+        artifact_id=action["artifact_id"],
+    )
+    try:
+        current, _existed = load_json_object(path)
+        entries = owned_string_entries(previous) if previous is not None else []
+        outcome = merge_owned_strings(current, setting_path, action["strings"], entries)
+    except ValueError as exc:
+        action.update(operation="skip", classification="conflict", reason=str(exc))
+        return action
+    action["operation"] = "merge" if outcome.changed else "noop"
+    if outcome.user_removed:
+        action["user_removed"] = outcome.user_removed
+        action["reason"] = user_removed_notice(outcome.user_removed)
+    scaffold = managed_state_artifact_for(state, agent=agent.name, path=path, artifact_type="settings-file")
+    if scaffold is not None and (scaffold.get("uninstall") or {}).get("action") == "delete-created":
+        action["inherited_created_file"] = True
+    return action
+
+
+def declare_scope_consent_rule_exclusion(action: dict[str, Any], code: str, reason: str) -> None:
+    """Turn a rule action into a declared exclusion: skipped, and expected.
+
+    ``cli.declared_install_exclusion`` accepts it only with the agent, skill,
+    artifact, path and reason planned here, so a complete install is not
+    failed by a file the user chose to keep their own way.
+    """
+    action.update(
+        operation="skip",
+        classification="blocked",
+        reason=reason,
+        declared_exclusion=True,
+        exclusion_code=code,
+    )
+
+
+def scope_consent_rules_file_action(
+    agent: AgentTarget,
+    rendered: dict[str, Any],
+    managed_id: str,
+    state: dict[str, Any],
+    adopt: bool,
+    backup_replace: bool,
+) -> dict[str, Any]:
+    """Plan Codex's rules file, owned whole like the Grok autoloop hook file.
+
+    The previous record is passed on, so a later version of the rules replaces
+    the file this installer wrote instead of treating it as the user's.
+    """
+    path = Path(rendered["path"])
+    artifact_id = f"{SCOPE_CONSENT_RULES_FILE_TYPE}:{managed_id}"
+    action = classify_file_action(
+        agent=agent.name,
+        skill=SCOPE_CONSENT_SKILL,
+        path=path,
+        content=rendered["text"],
+        artifact_type=SCOPE_CONSENT_RULES_FILE_TYPE,
+        adopt=adopt,
+        backup_replace=backup_replace,
+        previous_state_artifact=managed_state_artifact_for(
+            state,
+            agent=agent.name,
+            path=path,
+            artifact_type=SCOPE_CONSENT_RULES_FILE_TYPE,
+            artifact_id=artifact_id,
+        ),
+    )
+    action["artifact_id"] = artifact_id
+    action["artifact_name"] = managed_id
+    return action
+
+
+def scope_consent_toml_block_action(
+    agent: AgentTarget,
+    rendered: dict[str, Any],
+    conflict_reason: Callable[[str, str, str], str | None],
+    state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Plan the managed ask-rule block of Grok's or CodeWhale's TOML file.
+
+    The block is the runtime's text between the toml_merge markers.  A file
+    whose own tables the block would collide with is left alone, with the
+    reason ``conflict_reason`` gives: a second ``[permission]`` table is a TOML
+    error, and a ``rules`` value that is not an array of tables cannot take
+    more ``[[rules]]`` entries.  That skip, and a symlinked file, are declared
+    exclusions.  A block edited since the last install, that is, one that
+    matches neither the body the state recorded nor the new body, is left as
+    it is with a reason rather than replaced, so lines the user added inside
+    it are not dropped without notice.
+    """
+    from .toml_merge import (
+        load_toml_text,
+        managed_block_issue,
+        managed_block_span,
+        merge_managed_block,
+        render_managed_block,
+    )
+
+    path = Path(rendered["path"])
+    managed_id = rendered["managed_id"]
+    body = rendered["text"]
+    action: dict[str, Any] = {
+        "kind": "toml-merge",
+        "agent": agent.name,
+        "skill": SCOPE_CONSENT_SKILL,
+        "path": str(path),
+        "artifact_type": "settings-compat-merge",
+        "artifact_id": f"settings-compat:{managed_id}",
+        "artifact_name": managed_id,
+        "managed_id": managed_id,
+        "body": body,
+        "classification": "managed",
+        "current_signature": artifact_signature(path),
+    }
+    if path.is_symlink():
+        declare_scope_consent_rule_exclusion(
+            action,
+            SCOPE_CONSENT_RULES_SYMLINK_EXCLUSION,
+            SCOPE_CONSENT_SYMLINK_REASONS["toml-block"],
+        )
+        return action
+    if path.exists() and not path.is_file():
+        action.update(operation="skip", classification="conflict", reason="config path is not a regular file")
+        return action
+    try:
+        existing, _existed = load_toml_text(path)
+    except (OSError, UnicodeError) as exc:
+        action.update(operation="skip", classification="conflict", reason=f"cannot read the config file: {exc}")
+        return action
+    if managed_block_issue(existing, managed_id) == "malformed-or-duplicated":
+        action.update(
+            operation="skip",
+            classification="conflict",
+            reason="existing managed scope-consent rules block is malformed or duplicated",
+        )
+        return action
+    reason = conflict_reason(agent.name, existing, managed_id)
+    if reason is not None:
+        declare_scope_consent_rule_exclusion(action, SCOPE_CONSENT_RULES_USER_TABLE_EXCLUSION, reason)
+        return action
+    previous = managed_state_artifact_for(
+        state or {},
+        agent=agent.name,
+        path=path,
+        artifact_type="settings-compat-merge",
+        artifact_id=action["artifact_id"],
+    )
+    recorded = previous.get("managed_body") if previous is not None else None
+    span = managed_block_span(existing, managed_id)
+    if span is not None and isinstance(recorded, str):
+        block = existing[span[0]:span[1]]
+        if block not in {render_managed_block(managed_id, recorded), render_managed_block(managed_id, body)}:
+            action.update(operation="skip", classification="conflict", reason=SCOPE_CONSENT_BLOCK_EDITED_REASON)
+            return action
+    _merged, changed = merge_managed_block(existing, managed_id, body)
+    action["operation"] = "merge" if changed else "noop"
+    if not changed:
+        # The record of a no-op keeps the block it found, for verify.
+        action["managed_body"] = body
+    return action
+
+
+def settings_list_merge_owns(
+    actions: list[dict[str, Any]],
+    state: dict[str, Any],
+    agent: str,
+    path: Path,
+) -> bool:
+    """Say whether owned strings of ``agent`` live in ``path``, now or from an earlier run."""
+    target = os.path.normcase(os.path.abspath(path))
+    if any(
+        action.get("kind") == "json-list-merge"
+        and action.get("agent") == agent
+        and isinstance(action.get("path"), str)
+        and os.path.normcase(os.path.abspath(action["path"])) == target
+        for action in actions
+    ):
+        return True
+    return managed_state_artifact_for(state, agent=agent, path=path, artifact_type="settings-list-merge") is not None
 
 
 def target_skill_block_reason(

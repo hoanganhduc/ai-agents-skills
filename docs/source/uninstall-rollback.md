@@ -14,7 +14,13 @@ changed, unmanages adopted files, and removes managed instruction blocks while
 preserving surrounding user text. Rollback can target one run, one skill,
 multiple skills, all managed artifacts, one artifact, multiple artifacts, or
 one agent. If a managed instruction file was created by the installer and
-becomes empty after block removal, it is removed.
+becomes empty after block removal, it is removed. Settings files are treated
+the same way: uninstall and rollback take out only the hook entry, managed TOML
+block or `permissions.ask` strings the installer added, and a settings file the
+installer created is removed once nothing else is left in it, also when several
+of those shared the file. Rolling back an older run of a `permissions.ask`
+merge is refused while a later run owns strings the older one did not; roll the
+later run back first.
 
 Applied uninstall and rollback are interactive and require the same confirmation
 phrase as install. Real home-directory writes additionally require

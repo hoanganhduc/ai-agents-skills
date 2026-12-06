@@ -439,7 +439,10 @@ plugin/config scaffolds. Vendor-migrated homes use `~/.gemini/config/skills`
 and `~/.gemini/config/plugins`; settings remain in the legacy CLI home. Explicit `symlink`, `reference`, and `copy`
 modes select a strategy only for supported targets: Copilot blocks symlink
 mode, and OpenClaw blocks symlink and reference modes. Use `--skill` or `--skills` for
-narrow installs.
+narrow installs. Installing `scope-consent` also writes host ask rules for its
+seven action groups on Claude, Antigravity, Codex, Grok and CodeWhale; Kimi and
+OpenCode get a snippet to paste instead, which the `scope-consent-runtime` skill
+prints.
 
 ```bash
 make plan ARGS="--skill zotero"

@@ -59,10 +59,12 @@ Artifact classes:
 | `plugin` | Antigravity receives a managed `ai-agents-skills` plugin marker and payload directory when Antigravity artifacts are installed. |
 | `mcp-config` | Antigravity receives a no-op plugin-scoped `mcp_config.json` scaffold with an empty `mcpServers` map. |
 | `hook-config` | Antigravity receives a no-op plugin-scoped `hooks.json` scaffold. |
-| `settings-file` | Antigravity receives a sparse no-op `settings.json` scaffold in its global CLI home. |
+| `settings-file` | Antigravity receives a sparse no-op `settings.json` scaffold in its global CLI home, except where the `scope-consent` ask strings own that file; a scaffold record an earlier install left there is then retired from the state, and the file is left as it is. |
 | `settings-hook-merge` | When the autonomous-research-loop runtime is installed for Claude, one managed `hooks.Stop` entry (tagged `_managedBy`/`_id`) is idempotently merged into `~/.claude/settings.json` and removed on uninstall; user-authored hooks are preserved. |
+| `settings-list-merge` | When `scope-consent` is installed for Claude or Antigravity, the ask rules that the `scope-consent-runtime` runtime renders are added as owned strings to `permissions.ask` in `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, after the user's own. The state records each string with its file, its JSON path and whether it was there before install. Re-apply does not add back an owned string the user removed and reports it; uninstall and rollback remove only strings the installer added and only containers the merge created. |
 | `native-hook-file` | When the autonomous-research-loop runtime is installed for Grok, the autoloop `Stop` hook installs as a discrete fully-owned `~/.grok/hooks/ai-agents-skills-autoloop.json`; `~/.grok/settings.json` is never written because Grok does not read it for hooks. |
-| `settings-compat-merge` | When a Grok surface is installed, a managed `[compat.claude]` block (skills/agents/rules/hooks = false) is idempotently merged into `~/.grok/config.toml` so the native install presents a single self-contained view; the block is removed on uninstall and user-authored TOML is preserved. |
+| `native-rules-file` | When `scope-consent` is installed for Codex, its ask rules install as a discrete fully-owned `~/.codex/rules/ai-agents-skills.rules` of `prefix_rule(..., decision = "prompt")` lines for shell commands, which uninstall removes. |
+| `settings-compat-merge` | When a Grok surface is installed, a managed `[compat.claude]` block (skills/agents/rules/hooks = false) is idempotently merged into `~/.grok/config.toml` so the native install presents a single self-contained view; the block is removed on uninstall and user-authored TOML is preserved. When `scope-consent` is installed, the same mechanism merges a managed `[permission]` ask block into `~/.grok/config.toml`, skipped with the reason when the user already has a `[permission]` table, and a managed `[[rules]]` block into `~/.codewhale/permissions.toml`; a scope-consent block edited by hand since install is left as it is, with the reason. |
 | `settings-value-merge` | Manages one dotted JSON setting while preserving unrelated user configuration. The ChatGPT Local Coder target uses it for `skills.scanHostOnly=true`; uninstall restores the original scalar or removes only containers created by the installer. |
 | `runtime-file` | Root-scoped copied runtime runners and skill helper files. Runtime files are never installed as per-agent skills and are verified by transformed source hash, newline policy, mode, and secret scan. |
 | `command` | Reserved optional target class for direct command wrappers. |
@@ -135,6 +137,34 @@ before installing. See `targets/kimi/README.md`.
 Codex user-level skills target `~/.codex/skills` in this setup. The optional
 `.agents/skills` layout is treated as a compatibility or workspace target when
 detected, not as the default global Codex target.
+
+Scope-consent ask rules: when the `scope-consent` skill is installed for a
+target, the installer also writes host ask rules for the skill's seven action
+groups, as the runtime of the `scope-consent-runtime` skill renders them. The
+installer reads that runtime from this repository, so the rules depend only on
+`scope-consent` being installed. Claude and Antigravity get
+owned `permissions.ask` strings in `~/.claude/settings.json` and
+`~/.gemini/antigravity-cli/settings.json`, Codex a fully owned
+`~/.codex/rules/ai-agents-skills.rules`, Grok a managed `[permission]` block in
+`~/.grok/config.toml`, and CodeWhale a managed `[[rules]]` block in
+`~/.codewhale/permissions.toml`. Kimi's `config.toml` and OpenCode's
+`opencode.json` can hold secrets and are not written; the runtime's `snippet`
+command prints a snippet to paste instead. Copilot gets no rules in this
+version. The rule strings are chosen by ai-agents-skills. No rule covers the
+`remote-bridge` send command, so the `agent-group-discuss` and loop
+notifications continue unchanged, and a chat message the agent decides to send
+on its own is covered by the contract text only, with no host prompt. Each
+host's documentation says the host asks before a matching action; that was not
+tested on installed versions. A host matches a command as it is written, and
+path rules cover only the host's own file tools, so the rules are not a
+security boundary. Private folders and switched-off groups come only from the
+user's local list,
+`~/.local/share/ai-agents-skills/scope-consent/local.json` (under
+`XDG_DATA_HOME`, or `%LOCALAPPDATA%` on Windows, when that is set to a folder
+inside the home folder), which nothing in this repository fills in.
+`canonical/skills/scope-consent/SKILL.md` says what each host enforces and what
+is unverified, and `canonical/skills/scope-consent-runtime/SKILL.md` shows the
+runtime commands.
 
 Portable runtime runners accept workspace-relative skill commands only. They
 set runtime-specific environment variables such as `AAS_RUNTIME_ROOT`,

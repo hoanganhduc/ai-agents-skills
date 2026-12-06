@@ -188,6 +188,11 @@ def state_for_root(data: dict[str, Any], root: Path) -> dict[str, Any]:
         normalized_file = record.get("normalized_file_mode")
         if isinstance(normalized_file, dict) and isinstance(normalized_file.get("path"), str):
             normalized_file["path"] = translate_path_for_root(root, normalized_file["path"])
+        owned_strings = record.get("owned_strings")
+        if isinstance(owned_strings, list):
+            for entry in owned_strings:
+                if isinstance(entry, dict) and isinstance(entry.get("file"), str):
+                    entry["file"] = translate_path_for_root(root, entry["file"])
         created_parents = record.get("created_parent_dirs")
         if isinstance(created_parents, list):
             record["created_parent_dirs"] = [

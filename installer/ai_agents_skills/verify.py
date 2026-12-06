@@ -99,6 +99,7 @@ PARTIALLY_OWNED_ARTIFACT_TYPES = frozenset({
     "settings-hook-merge",
     "settings-compat-merge",
     "settings-value-merge",
+    "settings-list-merge",
 })
 
 
@@ -225,6 +226,8 @@ def _verify_artifact(artifact: dict[str, Any], root: Path | None = None) -> dict
         verify_compat_merge_artifact(path, artifact, checks)
     if artifact.get("artifact_type") == "settings-value-merge" and path.is_file():
         verify_json_setting_artifact(path, artifact, checks)
+    if artifact.get("artifact_type") == "settings-list-merge" and path.is_file():
+        verify_json_list_artifact(path, artifact, checks)
     if artifact.get("artifact_type") in {"template", "instruction-doc", "entrypoint-alias"} and path.exists():
         text = path.read_text(encoding="utf-8", errors="replace")
         # Only comment-bearing formats carry an inline managed-marker (see
@@ -388,6 +391,38 @@ def verify_json_setting_artifact(path: Path, artifact: dict[str, Any], checks: l
     exists, value = json_path_value(settings, list(artifact.get("setting_path") or []))
     checks.append({"name": "managed-setting-present", "ok": exists})
     checks.append({"name": "managed-setting-match", "ok": exists and value == artifact.get("setting_value")})
+
+
+def verify_json_list_artifact(path: Path, artifact: dict[str, Any], checks: list[dict[str, Any]]) -> None:
+    """Check the strings this installer added to one array, not the user's file.
+
+    A string that was there before install is the user's and is not checked, nor
+    is one the user had removed by the last apply, which the installer recorded
+    and did not put back. No secret scan, as with the hook entry above: an owned
+    string can name the user's own paths.
+    """
+    from .json_merge import load_json_object, owned_string_entries, user_removed_strings
+
+    try:
+        settings, _ = load_json_object(path)
+    except ValueError as exc:
+        checks.append({"name": "settings-parseable", "ok": False, "detail": str(exc)})
+        return
+    checks.append({"name": "settings-parseable", "ok": True})
+    try:
+        added = [
+            entry
+            for entry in owned_string_entries(artifact)
+            if not entry["existed_before"] and not entry["user_removed"]
+        ]
+        missing = user_removed_strings(settings, list(artifact.get("setting_path") or []), added)
+    except ValueError as exc:
+        checks.append({"name": "managed-strings-present", "ok": False, "detail": str(exc)})
+        return
+    check: dict[str, Any] = {"name": "managed-strings-present", "ok": not missing}
+    if missing:
+        check["detail"] = f"owned strings no longer in the array: {json.dumps(missing)}"
+    checks.append(check)
 
 
 def artifact_path_checks(

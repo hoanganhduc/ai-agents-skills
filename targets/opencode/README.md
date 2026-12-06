@@ -25,6 +25,20 @@ credentials, or other auth-bearing settings. Existing `opencode.json` and
 `opencode.jsonc` files are user-owned unless a future manifest declares a
 specific reversible managed config artifact.
 
+The scope-consent ask rules are therefore a paste-in snippet, not a managed
+artifact. The `scope-consent-runtime` skill's `snippet opencode` command prints
+them in both forms: the V2 top-level `permissions` array and the V1 top-level
+`permission` object. Paste the form your OpenCode line reads at the end of
+your global config: the last matching rule wins, so a later allow overrides an
+ask. `--auto`, `opencode run --auto` and autoaccept approve every ask that is
+not denied, and "Allow always" saves allow rules that silence later asks. Edit
+and read rules cover OpenCode's file tools only, not a shell command that
+reads or writes the file. Unverified: which line is installed, and whether the
+asks reach custom subagents, which use their own permissions
+(https://opencode.ai/docs/permissions.md and
+https://opencode.ai/v1/docs/permissions.md, read 2026-12-05, when V2 2.4.4 of
+2026-12-03 and V1 1.19.6 of 2026-11-17 were the latest releases).
+
 OpenCode project-local `.opencode/` directories are not used as the personal
 global target and do not activate default detection.
 

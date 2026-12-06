@@ -10,16 +10,21 @@ from typing import Any
 from .capabilities import normalized_path_within, resolved_path_within
 from .json_merge import (
     extract_hook_entry,
+    json_array_at,
     json_path_value,
     load_json_object,
     merge_hook_entry,
     merge_json_value,
+    merge_owned_strings,
+    owned_string_entries,
+    owned_strings_to_remove,
     remove_hook_entry,
+    remove_owned_strings,
     restore_json_value,
 )
 from .managed_permissions import restore_managed_modes
 from .openclaw_target_gate import real_openclaw_path_block_reason
-from .render import replace_or_append_block
+from .render import SCOPE_CONSENT_SKILL, replace_or_append_block
 from .state import (
     artifact_signature,
     load_state,
@@ -59,6 +64,7 @@ def uninstall(
     targets = filter_artifacts(lifecycle_records(state), skills, agents, artifacts)
     actions = [plan_uninstall_action(item, root) for item in targets]
     mark_created_instruction_file_groups(actions)
+    mark_created_settings_file_groups(actions)
     if dry_run:
         return {"dry_run": True, "actions": actions}
     preflight_uninstall_actions(root, actions)
@@ -113,6 +119,7 @@ def rollback(
     ]
     targets = reverse_writing_router_pairs_for_rollback(targets)
     mark_created_instruction_file_groups(targets)
+    mark_created_settings_file_groups(targets)
     if dry_run:
         return {"dry_run": True, "actions": [{"operation": "rollback", **item} for item in targets]}
     preflight_rollback_targets(root, state, targets)
@@ -466,12 +473,98 @@ def plan_uninstall_action(item: dict[str, Any], root: Path | None = None) -> dic
                 action["reason"] = "managed setting changed since install"
             else:
                 action["operation"] = "json-setting-restore"
+    elif origin_action == "json-list-remove":
+        operation, reason = json_list_uninstall_operation(item, path)
+        action["operation"] = operation
+        if reason is not None:
+            action["reason"] = reason
     elif origin_action == "forget-missing":
         action["operation"] = "forget-missing"
     else:
         action["operation"] = "skip-conflict"
         action["reason"] = "missing uninstall origin metadata"
     return action
+
+
+def json_list_uninstall_operation(item: dict[str, Any], path: Path) -> tuple[str, str | None]:
+    """Return how to uninstall a list merge, and why when it cannot be done.
+
+    Only strings the record shows this installer added, and that are still in
+    the array, are taken out. A symlinked or unreadable file is left alone, as
+    the merge refused to write through one.
+    """
+    if path.is_symlink():
+        return "skip-conflict", "settings file is a symlink"
+    if not path.exists():
+        return "forget-missing", None
+    if not path.is_file():
+        return "skip-conflict", "settings path is not a regular file"
+    try:
+        current, _ = load_json_object(path)
+    except ValueError:
+        return "skip-conflict", "settings file is not valid JSON"
+    try:
+        removable = owned_strings_to_remove(
+            current,
+            list(item.get("setting_path") or []),
+            owned_string_entries(item),
+        )
+    except ValueError as exc:
+        return "skip-conflict", str(exc)
+    if not removable:
+        return "forget-missing", None
+    return "json-list-remove", None
+
+
+def json_list_rollback_issue(item: dict[str, Any], state: dict[str, Any] | None = None) -> str | None:
+    """Return why a list merge cannot be rolled back, or ``None`` when it can.
+
+    With ``state``, rolling back an older run is refused while the record of a
+    later run owns strings that run did not: the rollback would take out only
+    the older run's strings and drop the record, leaving the later ones in the
+    array with no owner.  Rolling back the later run first avoids that.
+    """
+    path = Path(item["artifact"])
+    if path.is_symlink():
+        return "settings file is a symlink"
+    if not path.is_file():
+        return "settings file is missing"
+    for field in ("added_strings", "removed_strings"):
+        strings = item.get(field)
+        if not isinstance(strings, list) or not all(isinstance(value, str) for value in strings):
+            return f"installer state record field `{field}` is not a list of strings"
+    try:
+        current, _ = load_json_object(path)
+        entries = owned_string_entries(item)
+        array = json_array_at(current, list(item.get("setting_path") or []))
+    except ValueError as exc:
+        return str(exc)
+    if array is None:
+        return "managed settings array is missing"
+    latest = next(
+        (
+            record
+            for record in (state or {}).get("artifacts", [])
+            if isinstance(record, dict) and record.get("key") == item.get("key")
+        ),
+        None,
+    )
+    if latest is not None and latest.get("run_id") != item.get("run_id"):
+        owned_here = {entry["value"] for entry in entries if not entry["existed_before"]}
+        try:
+            later = [
+                entry["value"]
+                for entry in owned_string_entries(latest)
+                if not entry["existed_before"] and not entry["user_removed"] and entry["value"] not in owned_here
+            ]
+        except ValueError as exc:
+            return str(exc)
+        if later:
+            return (
+                f"a later run added owned strings {json.dumps(later)} to this array; "
+                "roll that run back first"
+            )
+    return None
 
 
 def plan_block_uninstall(item: dict[str, Any]) -> str:
@@ -566,6 +659,10 @@ def apply_uninstall_action(action: dict[str, Any], root: Path | None = None) -> 
         _apply_json_setting_restore(action)
         result["completed"] = True
         return result
+    if operation == "json-list-remove":
+        _apply_json_list_remove(action)
+        result["completed"] = True
+        return result
     raise ValueError(f"unknown uninstall operation: {operation}")
 
 
@@ -599,6 +696,7 @@ def remove_artifact(item: dict[str, Any], root: Path | None = None) -> None:
         "hook-config",
         "settings-file",
         "native-hook-file",
+        "native-rules-file",
         "legacy-skill-file",
     }:
         remove_file(path)
@@ -622,7 +720,7 @@ def _apply_merge_remove(action: dict[str, Any]) -> None:
     )
     if not changed:
         return
-    if merged == {} and origin.get("created_file"):
+    if merged == {} and (origin.get("created_file") or action.get("delete_settings_file_if_empty")):
         remove_file(path)
         return
     write_text_atomic(path, json.dumps(merged, indent=2, sort_keys=True) + "\n")
@@ -639,7 +737,7 @@ def _apply_toml_block_remove(action: dict[str, Any]) -> None:
     merged, changed = remove_managed_block(current, origin.get("managed_id"))
     if not changed:
         return
-    if not merged.strip() and origin.get("created_file"):
+    if not merged.strip() and (origin.get("created_file") or action.get("delete_settings_file_if_empty")):
         remove_file(path)
         return
     write_text_atomic(path, merged)
@@ -665,6 +763,65 @@ def _apply_json_setting_restore(action: dict[str, Any]) -> None:
         path.unlink()
         return
     write_text_atomic(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+
+
+def _apply_json_list_remove(action: dict[str, Any]) -> None:
+    path = Path(action["artifact"])
+    origin = action.get("uninstall", {})
+    if path.is_symlink():
+        raise ValueError(f"refusing to edit symlinked settings file: {path}")
+    if not path.exists():
+        return
+    current, _ = load_json_object(path)
+    setting_path = list(action.get("setting_path") or [])
+    removable = owned_strings_to_remove(current, setting_path, owned_string_entries(action))
+    merged, changed = remove_owned_strings(
+        current,
+        setting_path,
+        removable,
+        list(origin.get("created_containers") or []),
+    )
+    if not changed:
+        return
+    created = (
+        origin.get("created_file")
+        or origin.get("inherited_created_file")
+        or action.get("delete_settings_file_if_empty")
+    )
+    if merged == {} and created:
+        remove_file(path)
+        return
+    write_text_atomic(path, json.dumps(merged, indent=2, sort_keys=True) + "\n")
+
+
+def _apply_json_list_rollback(item: dict[str, Any]) -> None:
+    """Undo what one run did to its owned strings, and nothing else.
+
+    The run's own record says which strings it added and which it took out
+    because they had left the owned set. Those added are removed again and those
+    taken out go back, so the array holds the previous owned set; a string the
+    user removed or wrote after the run stays as the user left it.
+    """
+    path = Path(item["artifact"])
+    if path.is_symlink():
+        raise ValueError(f"refusing to edit symlinked settings file: {path}")
+    if not path.exists():
+        return
+    current, _ = load_json_object(path)
+    setting_path = list(item.get("setting_path") or [])
+    merged, removed = remove_owned_strings(
+        current,
+        setting_path,
+        list(item.get("added_strings") or []),
+        list(item.get("created_containers") or []),
+    )
+    restored = merge_owned_strings(merged, setting_path, list(item.get("removed_strings") or []))
+    if not removed and not restored.changed:
+        return
+    if restored.settings == {} and (item.get("created_file") or item.get("delete_settings_file_if_empty")):
+        remove_file(path)
+        return
+    write_text_atomic(path, json.dumps(restored.settings, indent=2, sort_keys=True) + "\n")
 
 
 def remove_managed_block(path: Path, skill: str, delete_if_empty: bool = False) -> None:
@@ -790,6 +947,9 @@ def rollback_artifact(item: dict[str, Any], root: Path | None = None) -> None:
     if item.get("artifact_type") == "settings-value-merge":
         _apply_json_setting_restore(item)
         _restore_previous_partial_setting(item)
+        return
+    if item.get("artifact_type") == "settings-list-merge":
+        _apply_json_list_rollback(item)
         return
     backup = item.get("backup")
     installed_signature = item.get("installed_signature")
@@ -1008,6 +1168,51 @@ def mark_created_instruction_file_groups(actions: list[dict[str, Any]]) -> None:
                 item["delete_instruction_file_if_empty"] = True
 
 
+# Merges that can share one settings file: Claude's settings.json takes the
+# autoloop Stop hook and the scope-consent ask strings, and Grok's config.toml
+# takes the [compat.claude] block and the scope-consent block.
+SHARED_SETTINGS_MERGE_TYPES = frozenset({
+    "settings-hook-merge",
+    "settings-list-merge",
+    "settings-compat-merge",
+})
+
+
+def mark_created_settings_file_groups(records: list[dict[str, Any]]) -> None:
+    """Share one settings file's created-by-installer fact across every merge into it.
+
+    Each merge records only whether its own first write created the file, and
+    the merges are removed one at a time.  When the one that created the file
+    is removed first, the last removal finds the file empty without knowing the
+    installer made it, and leaves the empty file behind.  Marking the whole
+    group lets whichever removal empties the file delete it.  Only a file that
+    holds a scope-consent merge is marked: that merge is what makes a settings
+    file shared, and the records of a file without one are left as they were.
+    """
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        if (
+            isinstance(record, dict)
+            and record.get("artifact_type") in SHARED_SETTINGS_MERGE_TYPES
+            and isinstance(record.get("artifact"), str)
+        ):
+            key = os.path.normcase(os.path.abspath(record["artifact"]))
+            grouped.setdefault(key, []).append(record)
+    for group in grouped.values():
+        if not any(item.get("skill") == SCOPE_CONSENT_SKILL for item in group):
+            continue
+        if any(settings_file_was_created_by_installer(item) for item in group):
+            for item in group:
+                item["delete_settings_file_if_empty"] = True
+
+
+def settings_file_was_created_by_installer(record: dict[str, Any]) -> bool:
+    origin = record.get("uninstall")
+    return record.get("delete_settings_file_if_empty") is True or (
+        isinstance(origin, dict) and origin.get("created_file") is True
+    )
+
+
 def preflight_rollback_targets(root: Path, state: dict[str, Any], targets: list[dict[str, Any]]) -> None:
     block_groups: dict[str, list[dict[str, Any]]] = {}
     for item in targets:
@@ -1021,6 +1226,11 @@ def preflight_rollback_targets(root: Path, state: dict[str, Any], targets: list[
         if openclaw_block is not None:
             raise ValueError(openclaw_block)
         if item.get("uninstall", {}).get("action") == "unmanage-only":
+            continue
+        if item.get("artifact_type") == "settings-list-merge":
+            issue = json_list_rollback_issue(item, state)
+            if issue is not None:
+                raise ValueError(f"refusing rollback because {issue}: {path}")
             continue
         if item.get("artifact_type") in {
             "settings-hook-merge",

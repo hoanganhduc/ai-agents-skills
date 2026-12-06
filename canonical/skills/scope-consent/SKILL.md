@@ -110,6 +110,25 @@ start without being asked, plus subagents and workflows that nobody called for:
 Starting a subagent or a workflow that neither the request nor the user's
 instructions call for also needs asking first.
 
+The user chose these seven groups on 2026-12-04. The sources behind each group:
+
+- group 1, git history: the incident of 2026-11-06 and Anthropic's "Balancing
+  autonomy and safety";
+- group 2, sending and publishing: Anthropic's "Balancing autonomy and
+  safety", the OpenAI Model Spec's guidance on side effects, and the thresholds
+  already in `risk-gated-confirmation.md`;
+- group 3, installing or removing software: the thresholds in
+  `risk-gated-confirmation.md`;
+- group 4, background processes and schedules: the opencode-server incident of
+  2026-11-06 and the thresholds in `risk-gated-confirmation.md`;
+- group 5, agent configuration: no single outside source;
+- groups 6 and 7, task and plan files and private folders: the incident of
+  2026-11-08.
+
+The host rule strings that express each group were chosen by ai-agents-skills
+within these groups: no host ships them. They come from the group list of the
+`scope-consent-runtime` skill, whose `rules` and `snippet` commands print them.
+
 Not in these groups, and they continue as before, with no question and no new
 limit:
 
@@ -119,7 +138,8 @@ limit:
 - the automatic progress notifications that `autonomous-research-loop` and
   `agent-group-discuss` send through `remote-bridge` when the user has
   configured it. The loop's notifications are sent by its runtime, not by a
-  command the agent runs.
+  command the agent runs, and no host rule asks before the `remote-bridge`
+  send command that carries the `agent-group-discuss` ones.
 
 Also not in these groups:
 
@@ -174,15 +194,149 @@ Multi-agent panels (`agent-group-discuss`) and delegated tasks
 
 ## Current state
 
-In this version the contract is instruction text only, and nothing in the host
-enforces it yet:
+The installer writes host ask rules for the seven groups on the targets where
+the scope-consent skill is installed and the host has a rule format the
+installer can write. Each host's documentation says the host then asks before a
+matching action, also when the agent did not stop to ask. That has not been
+tested on the installed versions of these hosts. Starting subagents or
+workflows has no host rule.
 
-- this installer sets up no host permission prompt for the seven groups; a
-  host may still ask under its own settings;
+| Host | Where the installer puts the rules | What a rule can ask about |
+|---|---|---|
+| Claude Code | owned strings in `permissions.ask` of `~/.claude/settings.json` | shell commands, edits and reads through Claude's file tools, the artifact publishing tools |
+| Antigravity CLI | owned strings in `permissions.ask` of `~/.gemini/antigravity-cli/settings.json` | shell commands; writes and reads through its file tools, by absolute path in agent homes and private folders and by workspace-relative path for task files and project settings |
+| Codex CLI | `~/.codex/rules/ai-agents-skills.rules`, a file it owns whole | shell commands only |
+| Grok | a managed `[permission]` block in `~/.grok/config.toml` | shell commands, edits and reads through Grok's file tools |
+| CodeWhale | a managed `[[rules]]` block in `~/.codewhale/permissions.toml` | shell commands, and exact files through its `write_file` and `edit_file` tools |
+| OpenCode | nothing; `snippet opencode` prints rules to paste | shell commands, edits and reads through its file tools |
+| Kimi Code | nothing; `snippet kimi` prints rules to paste (Kimi 2.6.0 or later) | shell commands, edits and reads through its file tools |
+| Copilot, DeepSeek, ChatGPT Local Coder, OpenClaw | no rules in this version | nothing |
+
+The installer owns only its own strings and blocks. In a JSON `permissions.ask`
+list it adds its strings after the user's, never removes a string the user
+already had, and does not add back a string the user removed; uninstall removes
+only the strings it added. It leaves Grok's `config.toml` alone when the user
+already has a `[permission]` table there, and CodeWhale's `permissions.toml`
+when its `rules` is not an array of tables, and says why. A managed Grok or
+CodeWhale block edited by hand since install is left as it is, with the reason;
+uninstall removes the whole block, lines added inside it included.
+
+When the plan skips a host's rule action, that host gets no new rules and the
+plan says why: the local list is invalid, the settings or config file is a
+symlink or holds invalid JSON, the user's own Grok `[permission]` table or
+CodeWhale `rules` value is in the way, or the managed block was edited by hand.
+
+Claude Code caveats: its changelog records ask rules that some versions did not
+apply (2.1.257 fixed a rule that auto mode skipped for a command inside a
+compound command or subshell), and a `PermissionRequest` hook or a mod can
+approve a matching action without asking.
+
+What the rules do not do:
+
+- A rule matches a command as the agent writes it, so another spelling slips
+  past: `git -C . push`, `/usr/bin/git push`, `sh -c ...`, or a runner such as
+  `npx`. The rules back up this contract; they are not a security boundary.
+- Path rules cover each host's own file tools only. Reading or writing a task
+  or plan file, an agent configuration file or a private folder through a shell
+  command or a script, such as `cat ~/Private/notes.txt`, `rg term ~/Private`,
+  `echo x >> TASKS.md` or `sed -i ... PLAN.md`, is not asked for on any host.
+  Claude documents that Bash redirects, `tee` and the file commands it
+  recognizes are checked against Edit and Read allow and deny rules, and does
+  not say the same for ask rules.
+- Some modes never show the question. Claude's `dontAsk` mode and `claude -p`
+  without a permission prompt deny instead. Antigravity's headless `-p` denies.
+  Codex rejects under `approval_policy = never` and `--yolo`, `codex exec`
+  declines, `--ignore-rules` skips the file, and an `auto_review` reviewer can
+  answer. Grok 1.x always-approve modes skip asks on non-shell tools.
+  CodeWhale's Full Access ignores asks. OpenCode's `--auto` and autoaccept
+  approve them, and Kimi's auto mode and `-p` do not ask.
+- No host rule covers the `remote-bridge` send command. It also carries the
+  `agent-group-discuss` notifications, which continue unchanged, so a chat
+  message the agent decides to send on its own is covered by this contract
+  alone, with no host prompt.
+- Some parts of the groups have no rule on some hosts:
+  - Codex rules cover shell commands only, so agent configuration files, task
+    and plan files, private folders and MCP publishing tools are not covered
+    there. Codex also checks a script with a variable or an assignment as one
+    `bash -lc` call, so the e-mail, Zotero and Calibre commands, written
+    as their skills show them (`launcher=...` then `"$launcher" ...`, or
+    `"${AAS_RUNTIME_ROOT:-...}/run_skill.sh" ...`), are not matched; its
+    `run_skill.sh` rules match only a runner called by its absolute path.
+  - Antigravity has no rule for those runtime commands or for the artifact
+    tools, and cannot match a nested `sub/TASKS.md`. Its task-file and
+    project-settings rules are workspace-relative, and the vendor says path
+    rules must be absolute when the terminal sandbox is on, the default in auto
+    mode, so those rules may not apply there.
+  - CodeWhale path rules name exact files, so `tasks/`, agent-home folders,
+    private folders and the runtime commands are not covered, and its rules for
+    task files name `write_file` and `edit_file` only, not `apply_patch`.
+  - Kimi's runtime command rules do not match the runner path the skills show,
+    under `$HOME/.local/...`, because Kimi's globs skip folders whose names
+    start with a dot; they match the `"$launcher" ...` form.
+  - The `--send` option of the Zotero and Calibre `get` commands, which sends a
+    file by Telegram or Zulip, has a rule on Claude, Grok, OpenCode and Kimi
+    only.
+  - For a Windows target, a native Windows install or a WSL install with
+    `--platform windows`, Antigravity, Grok and CodeWhale get no rule that names
+    a path under the home folder, because how they match a Windows path is
+    unverified. On native Windows, Claude needs `PowerShell(...)` rules, which
+    are not written.
+- Some rules ask more than the group needs: `git tag` listings, `gh release
+  list` and `view`, `git clean -n`, the read-only forms of `crontab` and
+  `systemctl`, `rsync` copies between local folders, `--dry-run` of the e-mail
+  command, every `python3 -m installer.ai_agents_skills` call (plans and checks
+  included), the installer's `make` and `bootstrap.sh` targets run as a dry
+  run, and, on Grok, a longer word after a command prefix (`git commit-tree`,
+  `make installcheck`). The `plan.md` rule also matches the `plan.md` that
+  `agent-group-discuss` writes into its run folder after the user confirmed the
+  panel plan: on Claude and Grok when that folder is under the working folder,
+  and on OpenCode V2 anywhere.
+- Unverified:
+  - whether a `nohup` rule can match on Claude and Antigravity, which strip
+    `nohup` before matching;
+  - the `claude-artifacts` MCP server and tool names on other setups, where a
+    wrong name matches nothing;
+  - whether Claude matches Bash rules case-sensitively, and how ask rules
+    behave in Claude's VS Code extension and desktop app;
+  - whether the e-mail rule matches the two-line form in the `send-email`
+    skill, with a line break between `run_send_email.sh` and `send`, on Claude,
+    Grok and OpenCode;
+  - whether Antigravity asks under `--dangerously-skip-permissions`, and
+    whether it checks ask rules per command of a chain;
+  - whether Codex splits `make install ARGS="... --apply"`, and how it treats a
+    command that starts with `~`;
+  - which Grok line (1.x or 2.x) and which OpenCode line (V1 or V2) is
+    installed, and whether OpenCode asks reach custom subagents;
+  - whether an invalid CodeWhale `permissions.toml` stops CodeWhale;
+  - Kimi's brace patterns were tested with picomatch 4.0.3, not with the build
+    Kimi ships, and no Kimi binary ran; one invalid entry makes Kimi ignore the
+    whole `[permission]` section, the user's own rules included.
+
+Private folders, and any groups the user switches off, come only from the
+user's local list, `~/.local/share/ai-agents-skills/scope-consent/local.json`
+(under `XDG_DATA_HOME`, or `%LOCALAPPDATA%` on Windows, when that is set to a
+folder inside the home folder; the installer and the `rules` command ignore it
+otherwise). Nothing in this repository ships an entry. The list is a JSON
+object such as:
+
+```json
+{"private_folders": ["~/Private"], "disabled_groups": []}
+```
+
+The installer reads the list when it plans; when the list is invalid, it
+changes no rule and says why. Group ids are `git-history`,
+`sending-publishing`, `software-install`, `background-schedules`,
+`agent-configuration`, `task-plan-files` and `private-folders`.
+
+Still not enforced:
+
 - no host prints the end-of-turn list; the agent's own list is the only one;
 - no loop gate stops an `autonomous-research-loop` run on an out-of-plan
   action; the agent stops it by following this skill.
 
-Host prompts for the seven groups, a host-printed end-of-turn list on some
-targets, and a loop gate are planned. Do not tell the user that any of them
-exists before it does.
+A host-printed end-of-turn list on some targets and a loop gate are planned.
+Do not tell the user that either exists before it does.
+
+## Runtime commands
+
+The `rules`, `snippet` and `doctor` commands are in the `scope-consent-runtime` skill.

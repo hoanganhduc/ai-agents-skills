@@ -1011,7 +1011,7 @@ class ManifestTests(unittest.TestCase):
         args = Args()
         args.profile = "writing-workflow"
         selected = resolve_skills(args, manifests)
-        self.assertEqual(selected, ["draft-writing", "scope-consent"])
+        self.assertEqual(selected, ["draft-writing", "scope-consent", "scope-consent-runtime"])
 
     def test_review_skills_disclose_when_optional_review_overlay_is_not_installed(self) -> None:
         manifests = load_manifests()
@@ -3454,12 +3454,19 @@ class PlanInstallVerifyTests(unittest.TestCase):
 
             self.assertEqual(
                 sorted(action["skill"] for action in file_actions),
-                ["draft-writing", "scope-consent"],
+                ["draft-writing", "scope-consent", "scope-consent-runtime"],
             )
+            by_skill = {action["skill"]: action for action in file_actions}
             for action in file_actions:
                 self.assertEqual(action["agent"], "openclaw")
-                self.assertEqual(action["operation"], "create")
                 self.assertEqual(action["install_mode"], "copy")
+            self.assertEqual(by_skill["draft-writing"]["operation"], "create")
+            self.assertEqual(by_skill["scope-consent"]["operation"], "create")
+            # scope-consent-runtime is runtime-backed, and OpenClaw blocks
+            # runtime-backed skills until neutral runtime evidence exists.
+            runtime_skill = by_skill["scope-consent-runtime"]
+            self.assertEqual((runtime_skill["operation"], runtime_skill["classification"]), ("skip", "blocked"))
+            self.assertEqual(runtime_skill["reason"], "OpenClaw runtime-backed skills require neutral runtime evidence")
             self.assertFalse(block_actions)
 
             apply_plan(root, plan, dry_run=False)
@@ -8631,13 +8638,19 @@ class CopilotTargetTests(unittest.TestCase):
                 action for action in plan["actions"]
                 if action["kind"] == "file" and action["artifact_type"] == "skill-file"
             ]
-            artifact_actions = [action for action in plan["actions"] if action.get("artifact_id")]
+            # The shared runtime files of the runtime-backed scope-consent-runtime
+            # skill carry artifact ids too, but they are not Copilot artifacts.
+            artifact_actions = [
+                action for action in plan["actions"]
+                if action.get("artifact_id") and action["kind"] != "runtime-file"
+            ]
 
             self.assertEqual(
                 sorted(Path(action["path"]) for action in skill_actions),
                 [
                     root / ".copilot" / "skills" / "draft-writing" / "SKILL.md",
                     root / ".copilot" / "skills" / "scope-consent" / "SKILL.md",
+                    root / ".copilot" / "skills" / "scope-consent-runtime" / "SKILL.md",
                 ],
             )
             self.assertTrue(all(action["agent"] == "copilot" for action in skill_actions))

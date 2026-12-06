@@ -60,6 +60,38 @@ installer skips the block there and reports why. The block in
 `~/.codewhale/AGENTS.md` nor `~/.agents/AGENTS.md` loads; this installer does
 not manage `~/.agents/AGENTS.md`.
 
+## Scope-consent ask rules (CodeWhale)
+
+When the `scope-consent` skill is installed for the `codewhale` target, the
+installer merges a managed block of `[[rules]]` tables into
+`~/.codewhale/permissions.toml`, the sibling of CodeWhale's `config.toml` and
+its only rule source; the `scope-consent-runtime` skill's `rules codewhale`
+command prints the block. Each table holds only `tool`, `command` or `path`,
+and `action = "ask"`, because CodeWhale refuses unknown keys. A file whose
+`rules` is a plain table or an inline array is left alone with that reason.
+Uninstall removes the block.
+
+A `command` rule matches whole words from the start of the command, ignoring
+case. Path rules name exact files only, so `tasks/`, folders in agent homes and
+private folders cannot be covered, and neither can the runtime script commands.
+Path rules cover CodeWhale's file tools only, not a shell command that reads or
+writes the file, and the rules for task files name `write_file` and
+`edit_file`, so an edit through `apply_patch` is not covered. For a Windows
+target the installer writes no rule that names a path under the home folder,
+because how CodeWhale compares a Windows path is unverified. A symlinked
+`permissions.toml` is left alone, and a managed block edited by hand since
+install is left as it is, with the reason.
+Full Access (`--full-access`, `codewhale exec --auto`) ignores ask rules,
+`approval_policy = never` turns them into rejections, and Auto-Review lets a
+model reviewer decide. The legacy `deepseek` target gets no rules; CodeWhale is
+inferred, not verified, to read `~/.deepseek/permissions.toml` instead only when
+`~/.deepseek/config.toml` is its active config. Unverified: whether an invalid
+`permissions.toml` stops CodeWhale, and whether ask rules match chained
+commands outside Auto-Review
+(https://raw.githubusercontent.com/codewhale-hq/Codewhale/v0.10.4/docs/CONFIGURATION.md
+and CodeWhale's execpolicy crate at the same tag, read 2026-12-05; npm
+`codewhale` 0.10.4 of 2026-11-23).
+
 Zotero and Calibre adapters should remain thin. They must not hardcode local
 database or library paths, and they should route through the shared
 profile-aware runtime commands used by the other agents.

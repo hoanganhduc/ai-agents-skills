@@ -330,6 +330,7 @@ class CrossAgentDelegationManifestTests(unittest.TestCase):
                 "model-router",
                 "prose",
                 "scope-consent",
+                "scope-consent-runtime",
                 SKILL,
             },
         )
