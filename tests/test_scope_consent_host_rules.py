@@ -315,6 +315,11 @@ class PlanTests(unittest.TestCase):
                     self.assertIn("local list is invalid", action["reason"])
             apply_plan(root, planned, dry_run=True)
 
+    @unittest.skipIf(
+        os.name == "nt",
+        "the plan is Linux-shaped, so XDG_DATA_HOME must be a POSIX path; the Windows "
+        "LOCALAPPDATA lookup is covered in test_scope_consent_runtime",
+    )
     def test_a_data_folder_inside_the_root_moves_the_local_list(self) -> None:
         agents = ("claude",)
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as elsewhere:
