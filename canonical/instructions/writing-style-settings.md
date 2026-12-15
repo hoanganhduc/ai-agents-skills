@@ -122,6 +122,12 @@ prose and prose preserved inside LaTeX comments. This is a source-code rule
 only: it does not control line wrapping, sentence layout, or pagination in the
 generated PDF.
 
+Wrapping prose at a fixed width is not a readability reason, so do not
+hard-wrap a sentence at a fixed column. Break a sentence across source lines
+only at a meaningful boundary, such as between "If ..." and "then ..." in a
+statement, or before a display. Such breaks keep the source easy to diff and
+search; arbitrary breaks scatter one sentence over several diff hunks.
+
 When revising an existing `.tex` file, do not delete source merely because it
 is no longer needed. Comment out the superseded or unused lines and add the
 replacement separately, so the previous source remains visible and can be

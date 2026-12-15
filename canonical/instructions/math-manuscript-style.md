@@ -239,6 +239,23 @@ Do not put the role of a result only in a parenthetical theorem title. Add one
 to three short sentences before important statements explaining what the result
 says and why it is needed.
 
+Make that lead-in name the statement it introduces ("The next lemma shows that
+...", "The following theorem ...") and say what the statement means or what it
+is for. A reader then knows which statement the sentence is about and what to
+take from it before reading the formal version.
+
+- Keep the lead-in about meaning, not method. How the result is proved belongs
+  in the proof opening, not before the statement.
+- Do not repeat the statement word for word; a restatement directly above the
+  statement tells the reader nothing new.
+- Keep the statement's hypotheses. The lead-in must claim neither more nor less
+  than the statement, so a condition such as "for connected graphs" stays when
+  it restricts the claim.
+
+- Weaker: `Contracting an edge lowers the order by one.` / Lemma. ...
+- Better: `The next lemma shows that every graph in the class has a vertex of
+  degree at most two, which drives the induction below.` / Lemma. ...
+
 The sentence immediately before a statement must be a complete sentence, or end
 with a colon.
 
@@ -302,6 +319,22 @@ Start long, technical, or important proofs with a short proof-opening paragraph
 that explains the main induction, reduction, counting argument, case split, or
 invariant before details begin. If a result has numbered or lettered parts, the
 proof should follow the same structure.
+
+Frame that opening: begin with a sentence that says what the proof is about to
+do, such as "To prove ..., we ...", "The idea is ...", "In order to show that
+..., we ...", or "For the converse, we ...", and give the idea after it. A
+proof that starts with an unannounced description of a mechanism leaves the
+reader guessing what the sentence is for. Each claim in the opening must be one
+the proof actually carries out.
+
+- Weaker: `\begin{proof} Contracting an edge lowers the order by one. ...`
+- Better: `\begin{proof} To prove the bound, we contract an edge and apply the
+  induction hypothesis to the smaller graph. ...`
+
+When the idea is borrowed from earlier work, give the credit with a precise
+locator, such as "[proof of Theorem 4.1]", in a footnote attached to the
+sentence that states the idea. The credit stays exact, and the opening still
+reads as one uninterrupted plan.
 
 Proofs are discovered backwards and must be written forwards. Establish the
 lemmas, then combine them, then conclude. A proof that withholds its structure
