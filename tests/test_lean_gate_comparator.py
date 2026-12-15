@@ -989,6 +989,25 @@ class ComparatorClosureTests(unittest.TestCase):
     def _closure(self, root: Path, modules: list[str]) -> dict[str, bytes]:
         return gate.solution_closure(root, modules, list(CORE_ROOTS))
 
+    def test_solution_file_limit(self) -> None:
+        files = {f"Sol/M{i}.lean": "-- leaf\n" for i in range(480)}
+        root = self._input(files)
+        main = root / "Sol" / "Main.lean"
+        for count in (241, 480, 481):
+            with self.subTest(count=count):
+                imports = "".join(f"import Sol.M{i}\n" for i in range(count - 1))
+                main.write_text(imports, encoding="utf-8")
+                if count <= 480:
+                    self.assertEqual(len(self._closure(root, ["Sol.Main"])), count)
+                else:
+                    _assert_refused(
+                        self,
+                        lambda: self._closure(root, ["Sol.Main"]),
+                        "not_run",
+                        "solution_too_large",
+                        "more than 480 files",
+                    )
+
     def test_walk_and_snapshot(self) -> None:
         files = {
             "Sol/Extra.lean": "theorem extra : True := trivial\n",
@@ -1991,7 +2010,7 @@ class ComparatorPayloadTests(unittest.TestCase):
                 gate.COMPARATOR_SOLUTION_MAX_TOTAL_BYTES,
                 gate.COMPARATOR_SOLUTION_MAX_FILE_BYTES,
             ),
-            (240, 15 * 1024 * 1024, 16 * 1024 * 1024),
+            (480, 30 * 1024 * 1024, 16 * 1024 * 1024),
         )
         # The run tests patch these, so their own values are pinned here too.
         self.assertEqual(

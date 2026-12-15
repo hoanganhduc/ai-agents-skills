@@ -575,8 +575,8 @@ the run with its status and finding, and nothing after it runs.
    sandbox cannot build it into the read-only store. Every
    file is a regular file with one link, under directories that are not
    symlinks, in UTF-8 that the scanner's lexer reads to its end
-   (`solution_file_unsafe`). The walk refuses a solution of more than 240
-   files, 15 MiB in total or 16 MiB in one file, and never truncates
+   (`solution_file_unsafe`). The walk refuses a solution of more than 480
+   files, 30 MiB in total or 16 MiB in one file, and never truncates
    (`solution_too_large`). Only these files reach the run: the gate never
    reads the project's `lakefile*`, `lake-manifest.json`, `lean-toolchain`
    or `.lake`.
@@ -1011,9 +1011,9 @@ where noted. To use other values, change the constants in
 - Waits inside the gate: up to 5 seconds to reap a killed process and 1
   second for its output readers, and a 0.5-second poll while another run
   holds the lock.
-- Older than this work: the judge's output cap of 16 MiB
-  (`COMMAND_OUTPUT_MAX_BYTES`), and the solution caps of 240 files, 15 MiB in
-  all and 16 MiB a file, which mirror the remote formal lane.
+- The judge's output cap is 16 MiB (`COMMAND_OUTPUT_MAX_BYTES`).
+- The comparator accepts up to 480 solution files, 30 MiB in total and
+  16 MiB per file. Remote uploads have separate limits.
 
 ## Blocking Policy
 

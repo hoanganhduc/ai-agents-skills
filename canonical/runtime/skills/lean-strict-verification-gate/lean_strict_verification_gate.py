@@ -229,9 +229,9 @@ COMPARATOR_SOLUTION_MODULE = "AASSolution"
 # because a copied lakefile.lean would win over the generated lakefile.toml.
 # A solution module may not be one, nor lie below the first two.
 COMPARATOR_RESERVED_MODULES = (CHALLENGE_MODULE, COMPARATOR_SOLUTION_MODULE, "lakefile")
-# The solution files one run copies, within the remote formal lane's budget.
-COMPARATOR_SOLUTION_MAX_FILES = 240
-COMPARATOR_SOLUTION_MAX_TOTAL_BYTES = 15 * 1024 * 1024
+# Maximum number of distinct solution files copied into the comparator workspace.
+COMPARATOR_SOLUTION_MAX_FILES = 480
+COMPARATOR_SOLUTION_MAX_TOTAL_BYTES = 30 * 1024 * 1024
 COMPARATOR_SOLUTION_MAX_FILE_BYTES = 16 * 1024 * 1024
 # The kernels bundled with Lean that `lake comparator --paranoid` runs, in
 # its order, before Lean's own leanchecker.
