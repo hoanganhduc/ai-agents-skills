@@ -39,6 +39,15 @@ prior examples, templates, house style, venue instructions, and supplied
 formatting constraints. If expected context is absent, say so and state the
 assumption instead of inventing a house style.
 
+When suggesting a revision, inspect the text around it and the rest of the
+document for the same idea or term, and report the consequences of the change
+together with the suggestion: passages it would repeat or contradict, terms it
+would use before their definition or definitions it would make redundant,
+transitions or cross-references it would break, and agreed structure it would
+disturb. Give the follow-up edits for each consequence, so the whole change
+can be approved at once. If a change has no such consequences, say so and say
+what was checked.
+
 ## Claim And Evidence Discipline
 
 Keep claims separate from evidence, assumptions, caveats, and open gaps. Do not
