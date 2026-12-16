@@ -422,7 +422,11 @@ def _claude(kind: str, item: Any, _home: Path) -> list[Any]:
     if kind == "commands":
         return [f"Bash({_words(item)} *)"]
     if kind == "scripts":
-        return [f"Bash(*{item['script']} {_words(item['args'])} *)"]
+        # A trailing " *" matches the bare command only when it is the rule's
+        # only wildcard, and this rule also starts with "*", so the script run
+        # with nothing after its arguments needs a rule of its own.
+        command = f"*{item['script']} {_words(item['args'])}"
+        return [f"Bash({command})", f"Bash({command} *)"]
     if kind == "script_options":
         return [f"Bash({_option_glob(item)})"]
     if kind == "claude_tools":
@@ -483,7 +487,11 @@ def _grok(kind: str, item: Any, home: Path) -> list[Any]:
         glob = f"Bash({_words(item)} *)"
         return [f"Bash({_words(item)})", glob] if len(item) > 1 else [glob]
     if kind == "scripts":
-        return [f"Bash(*{item['script']} {_words(item['args'])} *)"]
+        # A pattern with "*" matches the whole command as a glob, so the " *"
+        # form needs a space and more text after the arguments; the script run
+        # with nothing after its arguments needs a rule of its own.
+        command = f"*{item['script']} {_words(item['args'])}"
+        return [f"Bash({command})", f"Bash({command} *)"]
     if kind == "script_options":
         return [f"Bash({_option_glob(item)})"]
     if kind == "home_files":
