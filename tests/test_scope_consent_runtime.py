@@ -108,12 +108,14 @@ EXAMPLE_CONFIG = {"private_folders": ["~/Private", "/srv/vault"], "disabled_grou
 EXPECTED_CLAUDE = [
     "Bash(git push *)",
     "Bash(scp *)",
+    "Bash(*run_send_email.sh send)",
     "Bash(*run_send_email.sh send *)",
     "Bash(*run_zot.sh * --send*)",
     "mcp__claude-artifacts__publish_version",
     "Bash(pip install *)",
     "Bash(nohup *)",
     "Bash(make install *)",
+    "Bash(*bootstrap.sh install)",
     "Bash(*bootstrap.sh install *)",
     "Edit(~/.claude/settings.json)",
     "Edit(~/.claude/hooks/**)",
@@ -166,6 +168,7 @@ ask = [
   "Bash(git push)",
   "Bash(git push *)",
   "Bash(scp *)",
+  "Bash(*run_send_email.sh send)",
   "Bash(*run_send_email.sh send *)",
   "Bash(*run_zot.sh * --send*)",
   "Bash(pip install)",
@@ -173,6 +176,7 @@ ask = [
   "Bash(nohup *)",
   "Bash(make install)",
   "Bash(make install *)",
+  "Bash(*bootstrap.sh install)",
   "Bash(*bootstrap.sh install *)",
   "Edit(/srv/aas-home/.claude/settings.json)",
   "Edit(/srv/aas-home/.claude/hooks/**)",
@@ -484,6 +488,30 @@ class PackagedGroupTests(unittest.TestCase):
                 (7, "private-folders"),
             ],
         )
+
+    def test_claude_script_rules_also_match_the_bare_command(self) -> None:
+        # Claude lets a trailing " *" match the bare command only when it is
+        # the rule's only wildcard; script rules also start with "*", so a
+        # script run with nothing after its arguments needs a rule of its own.
+        rules = SC.rules_for("claude", HOME)
+        scripts = [item for group in self.groups for item in group.get("scripts", [])]
+        self.assertTrue(scripts)
+        for item in scripts:
+            command = f"*{item['script']} {' '.join(item['args'])}"
+            self.assertIn(f"Bash({command})", rules)
+            self.assertIn(f"Bash({command} *)", rules)
+
+    def test_grok_script_rules_also_match_the_bare_command(self) -> None:
+        # In Grok a pattern with "*" matches the whole command as a glob, so
+        # "<script> <args> *" needs a space and more text after the arguments;
+        # a script run with nothing after its arguments needs a rule of its own.
+        rules = SC.render_host_rules("grok", HOME, platform="linux")["rules"]
+        scripts = [item for group in self.groups for item in group.get("scripts", [])]
+        self.assertTrue(scripts)
+        for item in scripts:
+            command = f"*{item['script']} {' '.join(item['args'])}"
+            self.assertIn(f"Bash({command})", rules)
+            self.assertIn(f"Bash({command} *)", rules)
 
     def test_each_group_reaches_claude(self) -> None:
         rules = SC.rules_for("claude", HOME)
