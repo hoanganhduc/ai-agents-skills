@@ -87,6 +87,19 @@ Use short, precise sentences. Prefer common terminology over private names. When
 a non-common concept is necessary, define it before first use and explain its
 role briefly.
 
+## Reuse Before Inventing
+
+Do not reinvent what already exists. Before naming a concept, choosing
+notation, or writing out an argument, search the sources closest to the topic,
+such as the works the text builds on and the most closely related prior work.
+When a concept already has a name there, use that name and the wording those
+sources usually use, and do not define a new term or a synonym for it. When a
+published result, definition, construction, or method already gives what is
+needed, cite it with its exact locator and use it instead of deriving it
+again. Include a new proof of a published result only for a stated reason,
+such as a known gap in the published argument. Coin a new term only when no
+existing one fits, and then define it once and say why it is needed.
+
 ## Grammar And Scope
 
 An opening participial phrase must modify the grammatical subject of its main
