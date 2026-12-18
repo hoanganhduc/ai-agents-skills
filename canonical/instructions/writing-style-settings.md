@@ -95,10 +95,15 @@ such as the works the text builds on and the most closely related prior work.
 When a concept already has a name there, use that name and the wording those
 sources usually use, and do not define a new term or a synonym for it. When a
 published result, definition, construction, or method already gives what is
-needed, cite it with its exact locator and use it instead of deriving it
-again. Include a new proof of a published result only for a stated reason,
-such as a known gap in the published argument. Coin a new term only when no
-existing one fits, and then define it once and say why it is needed.
+needed, cite it and use it instead of deriving it again. Include a new proof
+of a published result only for a stated reason, such as a known gap in the
+published argument. Coin a new term only when no existing one fits, and then
+define it once and say why it is needed.
+
+Cite the work itself, as in [3]. Add a locator, as in [3, Theorem 2.1], only
+when the reader needs it to check a step: when an argument relies on a
+specific statement that the text does not restate. History, motivation,
+credit for an idea, definitions and terminology take a plain citation.
 
 ## Grammar And Scope
 
@@ -157,6 +162,11 @@ restored later if needed. Delete content from a `.tex` file only when deletion
 is genuinely necessary for the requested result. This content-preservation
 rule does not prohibit deleting a whole unnecessary file; file deletion remains
 subject to the ordinary scope and safety rules for filesystem changes.
+
+Comment preservation applies to working drafts. A camera-ready or submission
+source carries no LaTeX comments, not even preserved superseded text: before
+delivering such a source, remove the comments, and rely on version control to
+keep the earlier text.
 
 Removal, rather than comment preservation, is mandatory when confidentiality,
 privacy, security, licensing, anonymization or redaction, or unsafe executable

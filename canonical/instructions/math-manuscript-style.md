@@ -66,6 +66,10 @@ emphasis is what lets a reader scanning backwards find the definition, and
 seeing the same term unemphasised later confirms they are not at a second
 definition.
 
+When an overview or introduction already states a term's defining condition,
+that statement is the term's first introduction. Emphasize the term there, and
+do not emphasize it again at the later formal restatement.
+
 - Wrong: `A graph is bipartite if its vertex set admits ...`
 - Right: `A graph is \emph{bipartite} if its vertex set admits ...`
 
@@ -268,8 +272,24 @@ Capitalize numbered names: Theorem 1, Lemma 2, Algorithm 3.
 ## Sections And Preliminaries
 
 Each section except an introduction or concluding remarks should begin with a
-short outline paragraph. Preliminaries should be selective: keep terminology or
-notation only when it prevents ambiguity or reduces real repetition later.
+short outline paragraph that starts with "In this section, ..." and says what
+the section contains, in order, and why the reader needs it. Begin each
+subsection the same way, with "In this subsection, ...". Preliminaries should
+be selective: keep terminology or notation only when it prevents ambiguity or
+reduces real repetition later.
+
+Separate parts of the text with section and subsection headings only. Do not
+use `\paragraph` headings or bold run-in labels to divide prose or a proof into
+steps; open each paragraph with a sentence that says what it does and how it
+follows from the previous one.
+
+When the main result is an algorithm, organize the body in the usual order of
+an algorithmic paper: describe the whole algorithm, prove that it is correct,
+and then analyze its running time, each in its own section. A long structural
+argument that the correctness proof uses as a black box is stated where it is
+used and proved in a later section, so that the reader meets the complete
+algorithm and its analysis first. Keep the number of top-level sections small
+enough that the table of contents shows this structure.
 
 Write in modules of one to three pages, each with a stated purpose. Section and
 subsection titles are signposts, and a reader who has lost the thread recovers
@@ -315,25 +335,29 @@ end is read as though it had no point until then.
 
 ## Proofs
 
-Start long, technical, or important proofs with a short proof-opening paragraph
-that explains the main induction, reduction, counting argument, case split, or
-invariant before details begin. If a result has numbered or lettered parts, the
-proof should follow the same structure.
+Begin every proof with a sentence that names what is proved and the method,
+such as "To show ..., we ...", "We prove ... by ...", "The idea to prove ...
+is ...", or "For the converse, we ...". A proof that starts with an
+unannounced description of a mechanism leaves the reader guessing what the
+sentence is for. For a long, technical, or important proof, follow that
+sentence with a short paragraph that explains the idea of the proof, such as
+the main induction, reduction, counting argument, case split, or invariant,
+before the details begin. Each claim in the opening must be one the proof
+actually carries out. If a result has numbered or lettered parts, the proof
+should follow the same structure.
 
-Frame that opening: begin with a sentence that says what the proof is about to
-do, such as "To prove ..., we ...", "The idea is ...", "In order to show that
-..., we ...", or "For the converse, we ...", and give the idea after it. A
-proof that starts with an unannounced description of a mechanism leaves the
-reader guessing what the sentence is for. Each claim in the opening must be one
-the proof actually carries out.
+When a proof appears far from its statement, for example in a later section,
+restate the statement with its number immediately before the proof, so that
+the reader can check the proof without turning back.
 
 - Weaker: `\begin{proof} Contracting an edge lowers the order by one. ...`
 - Better: `\begin{proof} To prove the bound, we contract an edge and apply the
   induction hypothesis to the smaller graph. ...`
 
-When the idea is borrowed from earlier work, give the credit with a precise
-locator, such as "[proof of Theorem 4.1]", in a footnote attached to the
-sentence that states the idea. The credit stays exact, and the opening still
+When the idea is borrowed from earlier work, give the credit with a citation in
+a footnote attached to the sentence that states the idea, and add a locator,
+such as "[proof of Theorem 4.1]", only when the reader needs it to check the
+adapted argument. The credit stays exact, and the opening still
 reads as one uninterrupted plan.
 
 Proofs are discovered backwards and must be written forwards. Establish the
@@ -394,9 +418,10 @@ claim is being restricted.
 
 ## Equations And Numbers
 
-Prefer inline equations for routine notation. Use display equations only when
-the equation is important, too long for inline reading, or needs alignment for
-clarity.
+Write formulas inline by default, in definitions and proofs as well as in
+running prose. Display a formula only when it is long, needs alignment, or is
+central to the argument, such as a definition used throughout or a formula
+referred to by number.
 
 Display an important formula on a line of its own, and number the ones that are
 referred to from elsewhere.
@@ -471,6 +496,10 @@ a 1920-character limit and no macro expansion, so a `\fullcite` does not reach
 it — write that reference out there, using the `arXiv:YYMM.NNNNN` form when
 citing a preprint.
 
+Use no self-defined macros in the abstract. Write problem names with standard
+commands such as `\textsc{...}`, and keep to `\emph{...}` and mathematics
+otherwise, so that the abstract can be copied unchanged into a metadata field.
+
 ## Introductions
 
 The introduction is where the paper is read or put down. Say what the results
@@ -490,6 +519,17 @@ is still interesting, and give the general form later.
 
 Give counterexamples that show the result cannot be improved in the obvious
 directions. Without them a reader assumes the obvious improvement was missed.
+
+In a long paper, give an overview of the argument in the introduction, and
+title it by what it explains: an overview of an algorithm and its analysis is
+not a "proof overview". Open with the general idea, that is, how the main
+result is obtained from the input. Then follow the route step by step. Each
+step says what it contributes to the main result and how it brings the
+argument closer to it, and consecutive steps are joined by saying what has
+been achieved so far and what comes next, so that the overview reads as one
+complete chain of reasoning. When a question splits into smaller questions,
+say so and answer them in turn, so that the reader sees the tree of the
+argument. Close with how the steps combine and where each one is carried out.
 
 Title section headings by what they contain.
 
@@ -516,6 +556,21 @@ does not hunt for a justification that is not there.
 When a famous conjecture is used as motivation, say candidly how far the work
 actually goes towards it. Naming a conjecture the paper does not approach reads
 as advertising.
+
+Keep the name and the type of the main problem consistent in the title,
+abstract, problem definition, main theorem and conclusion. Define a search or
+optimization problem by its input and output, and do not switch to a decision
+version in some places.
+
+State running times as functions of the size parameters of the input, such as
+the number of vertices and, if needed, the number of edges of an input graph,
+and say which operations take unit time. Describe the algorithm and its proofs
+in the language of the field, for example in graph terms, rather than in terms
+of an encoding of the input.
+
+When a polynomial bound has a large degree, give the degree, say which part of
+the argument causes it, and say plainly that the bound is of theoretical
+interest when that is the case.
 
 ## Detail
 
@@ -669,6 +724,9 @@ a lemma becomes a proposition.
 - Wrong: `by Lemma~\ref{lem:main}`
 - Right: `by \cref{lem:main}`
 
+Refer to numbered steps, cases or parts with `\cref` as well. Give them a
+counter and a cleveref name instead of typing their numbers by hand.
+
 Manage the bibliography with `biblatex` and `biber`. Entries stay in the `.bib`
 file in one format, styles are selected by option rather than by a `.bst`, and
 the same source compiles for a venue that wants a different citation style.
@@ -682,6 +740,18 @@ When preparing a camera-ready version, follow the journal's or conference's
 instructions exactly, even where they contradict this policy. Their class file,
 citation style, figure format, page limit and metadata requirements take
 precedence; record any rule of this policy that was overridden and why.
+
+Unless the venue asks otherwise, a camera-ready source is a single `main.tex`
+with the preamble, all sections and the figures inlined, together with the
+`.bib` file and the compiled PDF. Such a source carries no comments, as the
+source-preservation rule in `writing-style-settings.md` requires. Add sections
+such as Acknowledgments or a declaration of AI use only when the author asks
+for them, and take their wording from the author.
+
+Set problem names in small caps through a macro built on
+`\textnormal{\textsc{...}}`, so that a name stays upright inside an italic
+theorem statement. In a bold title, keep the name in bold upright type, since
+the default Latin Modern fonts have no bold small caps.
 
 Draw figures with TikZ whenever the figure can be expressed as one, and produce
 them through the `tikz-draw` skill rather than by hand. A TikZ figure carries
