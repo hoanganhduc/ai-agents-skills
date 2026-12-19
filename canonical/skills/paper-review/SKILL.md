@@ -92,6 +92,8 @@ review-only request unless the user also asked to formalize or prove.
 - Focus on correctness, argument quality, clarity, missing assumptions, and important edge cases.
 - When useful, use the imported `references/common_issues.md` and `references/reporting_standards.md` as internal checklists.
 - Summarize the main issues clearly, with evidence from the provided or retrieved document.
+- For a paper, unless the user limits the scope or a global error makes the line-by-line pass unnecessary, cover every section, including appendices and deferred proofs, to the same standard as the main text. Report every issue found, highest severity first; if the user asks for a shorter list, say how many issues were left out.
+- For a full pre-submission check, record in the Summary what was inspected: the TeX root and the files it includes, the `.bib` file, the compiled PDF, and the figure files themselves, not only their rendering in the PDF. Name anything missing or possibly out of date.
 - If the document cannot be found in Zotero or Calibre, report that before attempting online retrieval.
 - If you need a narrow internal checklist for proof auditing or single-reviewer critique, adapt `source-research/references/specialist-subagents.md` without turning the task into a multi-agent run unless the user asked for one.
 - For review-only requests, stop after the review. Do not annotate, store notes,
@@ -151,6 +153,20 @@ where something proved for one value is amplified to hold for many, or where an
 argument is transferred between dimensions or scales. That is where the idea
 powering the proof sits, and where a flaw is most likely to be.
 
+## Comparison With Exemplars
+
+Only when the user asks for it, compare the draft's presentation with the
+papers of the same kind that the user chooses. Retrieve each exemplar the same
+way as the reviewed document. Compare the title, abstract, introduction,
+organization of the statements, proof overviews, notation, examples and
+figures, and point to concrete passages on both sides. Compare how each part
+is organized and what it tells the reader, not its wording, and do not copy
+wording from an exemplar. Keep the comparison about presentation: it does not
+judge correctness, novelty or venue fit, and it gives no numeric score or
+target. When the user asks for another comparison after a revision, do not
+reuse the earlier comparison's verdicts, and ask before starting a new agent
+for it.
+
 ## Recommended output format
 
 ### Summary
@@ -168,7 +184,7 @@ For each issue:
 - **Scope**: global (the claim or the whole approach fails) / local (this step fails)
 - **Type**: logic / math / consistency / notation / presentation / missing / unsupported
 - **Location**: page, section, line, or paragraph reference
-- **Quote**: short supporting quote when helpful
+- **Quote**: a verbatim quote of 10 to 200 characters that the author can find by searching the source or PDF; for a global objection, quote the statement it refutes. Quote the words around a formula rather than the formula itself. The location supplements the quote and does not replace it.
 - **Description**: what fails and why
 
 ### Strengths

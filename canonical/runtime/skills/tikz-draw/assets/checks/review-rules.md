@@ -65,4 +65,4 @@ Each review should be concise and concrete:
 
 ## Width-fit caveat
 
-`adjustbox` scales text as well as geometry. This is expected behavior in phase 1 and should not be flagged as a defect unless the brief explicitly asks to keep text size fixed.
+`adjustbox` scales text as well as geometry. This is expected behavior in phase 1 and should not be flagged as a defect unless the brief explicitly asks to keep text size fixed. For a manuscript-facing figure, the scaling itself is still not a defect, but judge its labels at the scale at which it is placed in the compiled manuscript.

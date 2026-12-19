@@ -61,7 +61,7 @@ each iteration and record findings in the ledger.
 | Bad layout | misalignment, uneven spacing, unnecessary edge crossings, poor aspect ratio, off-canvas/clipped content | `tikz-draw verify-design` -> `design_status` + fresh-agent visual check |
 | Label/edge collision | labels colliding with edges or nodes; ambiguous anchor placement | `verify-semantic` + visual check |
 | Arrow ambiguity | unclear direction, wrong arrowhead, ambiguous source/target | fresh-agent meaning check |
-| Legibility | font too small for target context, low contrast, adjustbox width not fitting | fresh-agent visual check |
+| Legibility | font too small for target context (for a manuscript figure, at the scale at which it is placed in the compiled manuscript), low contrast, a manuscript figure unreadable in grayscale, adjustbox width not fitting | fresh-agent visual check |
 | Graph realization | wrong vertex/edge set, bad graph layout for the family | `graph-verifier` + Sage-assisted realization (see below) |
 
 ## Per-Loop Phase Plan

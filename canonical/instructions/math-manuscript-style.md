@@ -426,6 +426,14 @@ referred to by number.
 Display an important formula on a line of its own, and number the ones that are
 referred to from elsewhere.
 
+End a displayed formula with the punctuation its sentence needs at that point:
+a period when the sentence ends there, and a comma or nothing when it
+continues, as the grammar of the sentence requires.
+
+- Wrong: `we obtain \[ \sum_{v \in V(G)} \deg_G(v) = 2|E(G)| \]` (the sentence ends there)
+- Right: `we obtain \[ \sum_{v \in V(G)} \deg_G(v) = 2|E(G)|. \]`
+- Right: `\[ \sum_{v \in V(G)} \deg_G(v) = 2|E(G)|, \] because each edge has two ends.`
+
 Avoid inline fractions built with a fraction bar; they shrink the type and
 disturb line spacing. Write $(x + 2)/(x + 3)$ instead.
 
@@ -459,6 +467,14 @@ the general idea easier to recover.
 This semantic decision does not itself trigger figure generation. When a figure
 is requested and can be expressed as TikZ, route its production and verification
 through `tikz-draw` as specified below.
+
+Say in each caption what the figure or table shows and, for a construction or
+key example, what the reader should notice. Refer to every figure and table at
+least once, with `\cref`, in the passage that interprets it.
+
+When panels show successive configurations of one object, such as the steps of
+a reconfiguration sequence, draw every panel with the same layout and vertex
+positions, so that only the change differs.
 
 ## Abstracts
 
@@ -547,6 +563,11 @@ would like, a conclusion weaker than expected — and say what is not known:
 
 Record the interesting questions left open. They are part of the contribution.
 
+Make the concluding section add to the abstract rather than repeat it. Restate
+the main result in one sentence, state each question left open precisely, as a
+concrete problem, and name specific directions. Do not summarize the paper
+section by section, and do not end on vague future work.
+
 Mark any non-trivial assertion made without proof or citation, so the reader
 does not hunt for a justification that is not there.
 
@@ -561,6 +582,11 @@ Keep the name and the type of the main problem consistent in the title,
 abstract, problem definition, main theorem and conclusion. Define a search or
 optimization problem by its input and output, and do not switch to a decision
 version in some places.
+
+Check each claim made in the title, abstract, introduction and conclusion
+against the formal statement it summarizes. Its hypotheses, graph class,
+parameters and quantifiers must match that statement, or the text must say that
+it states a special case or a simplified form.
 
 State running times as functions of the size parameters of the input, such as
 the number of vertices and, if needed, the number of edges of an input graph,
@@ -670,17 +696,46 @@ Check the citations against the primary sources, not against another paper's
 reference list. Confirm that no important reference is mentioned only in
 passing, cited inaccurately, or missing.
 
+Check each entry of the bibliography as well, against a record rather than
+memory: the author's library first, then a bibliographic database such as
+those `paper-lookup` searches. Confirm that the work exists, that its authors,
+title, year and venue match the record, that it is the work meant and not one
+with a similar title, and that it appears only once. When a cited preprint has
+since been published, tell the author, with the published record; the author
+decides which version to cite. In the report, not in the `.bib` file, note the
+record each entry was checked against, and mark an entry that cannot be
+verified as unchecked. If the author asks for corrections, make them only in
+the manuscript's `.bib` file, following the `.bib` rule under LaTeX
+Manuscripts, and leave the library unchanged.
+
 Careless English suggests a careless paper, and a referee who has been given
 that impression reads the mathematics differently.
 
 Send colleagues a proofread draft, not an early one. Their time is the scarce
 resource.
 
+When possible, suggest that the author also ask a reader outside the subfield
+to read the title, abstract and introduction, and to say what they take the
+main result to be and where they stopped following. The answer shows what the
+opening leaves unexplained, which an expert reader supplies without noticing. A
+reading simulated by an agent is advisory and does not count as a reader's
+feedback.
+
 Run separate passes for mathematical correctness; organization and logic;
-prose and notation; and surface copyediting. After editorial, copyediting, or
-production changes, recheck equations, citations, cross-references, and the
-claim ledger. Polished prose is not evidence that the mathematics survived the
-edit.
+prose and notation; and surface copyediting. In the copyediting pass, also
+search the source for the violations a search can find, such as a bare `\ref`,
+a comment left in a submission source, or a leftover author note. After
+editorial, copyediting, or production changes, recheck equations, citations,
+cross-references, captions, and the claim ledger. Polished prose is not
+evidence that the mathematics survived the edit.
+
+Just before submitting, read the venue's current policy on the use of AI for
+the track concerned, from the venue's own pages, and record the source and the
+date read; do not rely on memory. Tell the author what the policy requires or
+forbids; the author decides on any disclosure and supplies its wording.
+
+After the last edit, prepare the abstract for the arXiv and submission-system
+fields from the final source, and check it against the final PDF.
 
 ## LaTeX Manuscripts
 

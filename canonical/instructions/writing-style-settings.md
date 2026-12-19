@@ -87,6 +87,10 @@ Use short, precise sentences. Prefer common terminology over private names. When
 a non-common concept is necessary, define it before first use and explain its
 role briefly.
 
+Do not end a sentence with a clause that comments on its content instead of
+adding to it, such as ", highlighting the importance of ...". State the
+specific consequence, or drop the clause.
+
 ## Reuse Before Inventing
 
 Do not reinvent what already exists. Before naming a concept, choosing
@@ -167,6 +171,13 @@ Comment preservation applies to working drafts. A camera-ready or submission
 source carries no LaTeX comments, not even preserved superseded text: before
 delivering such a source, remove the comments, and rely on version control to
 keep the earlier text.
+
+Author-note and to-do macros count as comments here. Before delivering such a
+source, remove each note together with its macro call rather than only
+switching the macro off, and check the compiled PDF for leftover notes. A macro
+that marks a change, such as one for added or deleted text, wraps paper text:
+remove the macro, keep the text the author's decision leaves, and ask the
+author about any change not yet decided.
 
 Removal, rather than comment preservation, is mandatory when confidentiality,
 privacy, security, licensing, anonymization or redaction, or unsafe executable

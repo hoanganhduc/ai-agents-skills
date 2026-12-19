@@ -67,6 +67,11 @@ Close every comment. Acceptance is not required, but a partial adoption or
 decline must state its reason and any effect on claims, evidence, caveats, or
 support mappings.
 
+A comment that rests on a misreading usually shows that the passage allowed
+it. Even when the requested change is declined, propose a clarifying revision
+of that passage for the author's decision, record it in that comment's row,
+and, if the author adopts it, point to it in the response to the reviewer.
+
 ## Decision
 
 Status: `ready` | `ready-with-caveats` | `not-ready`

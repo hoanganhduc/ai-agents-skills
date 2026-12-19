@@ -139,7 +139,16 @@ After applying accepted recommendations:
 1. update `draft-revision-map.md` for every claim, caveat, support, citation,
    and reviewer-comment disposition;
 2. remove or obtain explicit acceptance for unsupported additions;
-3. rerun the selected review on every material repair;
+3. rerun the selected review in a fresh context on every material repair:
+   neither the writer nor the earlier reviewer session re-reviews it. Give the
+   new reviewer the inputs a V1 handoff carries (the minimized revised draft,
+   the frozen claim ledger, the revision map, the citation evidence and the
+   style record) but not the earlier transcript; it confirms the disposition of
+   each original finding and reviews the repair for new problems. Resuming the
+   earlier reviewer is continuity, not a new assessment. Ask before starting a
+   new agent for this unless the user already asked for one; if no fresh
+   context is available, say so and ask the user rather than re-reviewing in
+   the same session;
 4. run citation verification when citation-bearing claims changed;
 5. use the artifact's existing final gate.
 

@@ -16,6 +16,8 @@ captured locally, then considered for a general change to this
 
 - a command or operation fails unexpectedly
 - the user corrects you
+- a referee or co-author finding shows that a writing rule or review step is
+  missing or unclear
 - the user asks for a capability that does not exist yet
 - a recurring better approach is discovered
 - a workflow or routing rule should become durable across agents, settings, or
@@ -117,7 +119,9 @@ The reminder loop is manual unless a caller wraps it in their own automation:
 Use this skill especially when any of these happened:
 
 - a command failed in a way you did not predict
-- the user corrected a factual or workflow mistake
+- the user corrected a factual or workflow mistake, or a referee or co-author
+  found a problem that a writing rule or review step should have caught, or
+  showed such a rule or step to be missing or unclear
 - you discovered a non-obvious workaround or gotcha
 - you almost said a capability was unavailable before checking local evidence
 - the same pain point has appeared multiple times and should be made durable
@@ -217,6 +221,10 @@ useful install-shape evidence, not native execution evidence.
 - An approval covers only the action it names.
 - A lesson drawn from one event stays scoped to that event until a later event
   repeats it.
+- For a referee or co-author finding, name the rule or step and propose the
+  smallest fix, scoped to that finding; paraphrase the finding without copying
+  referee text, identities or correspondence. Change a writing rule or review
+  step only after the user adopts the change in their own words.
 - Log only the states the session recorded: an unfinished task stays
   unfinished and an unchecked result stays unchecked.
 - Keep an abandoned approach in the log with the reason it was dropped.

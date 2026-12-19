@@ -62,6 +62,13 @@ Review dimensions:
 - reader recoverability: graph structure, metadata, gadget boundaries, and
   replacement correspondences must be distinguishable from the figure plus
   caption without inspecting the TikZ source
+- placed legibility: for a manuscript-facing figure, judge label legibility at
+  the scale at which the figure is placed in the compiled manuscript (its
+  `adjustbox` scale against the manuscript's `\textwidth`), not at its
+  standalone size. Repair by spacing, layout, or line breaks in long labels;
+  shorten wording only with the user's approval
+- grayscale: in a manuscript-facing figure, structure and text stay readable in
+  grayscale at the placed size
 - declared symmetry-contract satisfaction is required for strict approval
 
 Verdicts:

@@ -2,7 +2,7 @@
   "schema_version": "writing-style.policy-index.v1",
   "policy_version": "2026-09-14",
   "policy_ref": "canonical/instructions/writing-style-settings.md",
-  "content_hash": "sha256:4d65f3bf0a68f7f04fa16f359e7ca40d0b1b3fc81a0121e7bc3a5e7ffcedca08",
+  "content_hash": "sha256:a34d1ef51d5c801b754118d025bca5c715e13086aee00970491dabc270fa38f3",
   "requirements": [
     {
       "id": "WS-GEN-0001",
