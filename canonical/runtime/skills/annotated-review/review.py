@@ -115,7 +115,7 @@ def compile_latex(
     if not latexmk:
         return None, "latexmk not found", []
 
-    from latex_annotator import reported_compile_error
+    from latex_annotator import remove_source_rc_files, reported_compile_error
 
     log_path = os.path.join(annotated_dir, "compile.log")
     pdf_name = root_tex_name.replace(".tex", ".pdf")
@@ -129,6 +129,14 @@ def compile_latex(
             os.remove(pdf_path)
     except OSError as e:
         return None, f"could not remove the copied {pdf_name} before compiling: {e}", []
+    try:
+        ignored_rc = remove_source_rc_files(annotated_dir)
+    except OSError as e:
+        return None, f"could not remove the source tree's latexmk rc file before compiling: {e}", []
+    notes = [
+        f"Ignored {name} from the source tree: latexmk would run it as Perl code"
+        for name in ignored_rc
+    ]
 
     # -g: the copy carries latexmk's record of the source's last build, and
     # after a failed build latexmk would otherwise decline to run again.
@@ -149,7 +157,7 @@ def compile_latex(
 
     if os.path.exists(pdf_path):
         warnings = extract_latex_warnings(log_content)
-        return pdf_path, reported_compile_error(result.returncode, log_content), warnings
+        return pdf_path, reported_compile_error(result.returncode, log_content), notes + warnings
 
     # Fatal error — attempt auto-fix and retry once
     error = extract_compile_error(log_path)
@@ -176,9 +184,9 @@ def compile_latex(
         except Exception:
             pass
         if os.path.exists(pdf_path):
-            return pdf_path, retry_error, [f"Auto-fix applied: {fixed}"]
+            return pdf_path, retry_error, notes + [f"Auto-fix applied: {fixed}"]
 
-    return None, error, []
+    return None, error, notes
 
 
 # ---------------------------------------------------------------------------
@@ -427,9 +435,10 @@ def main() -> None:
                 root_tex_name = os.path.basename(root_tex)
                 _progress(f"Compiling annotated LaTeX ({root_tex_name})...")
                 pdf_path, err, compile_warnings = compile_latex(annotated_dir, root_tex_name)
+                # Kept on failure too: they include any source rc file the compile ignored.
+                warnings.extend(compile_warnings)
                 if pdf_path:
                     outputs["latex_pdf"] = pdf_path
-                    warnings.extend(compile_warnings)
                     _progress(f"Annotated PDF: {pdf_path}")
                     if err:
                         # latexmk -f wrote the pdf past errors; report them.

@@ -752,3 +752,127 @@ class ReviewModeReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
         self.assertTrue(
             any("LaTeX reported errors" in w for w in payload["warnings"]), payload
         )
+
+
+class SourceLatexmkrcIsNotRunTests(unittest.TestCase):
+    """A latexmkrc shipped in the reviewed source tree is not run.
+
+    latexmk reads ``.latexmkrc`` or ``latexmkrc`` from the directory it runs
+    in and executes it as Perl. Both compile paths run latexmk in a copy of the
+    source tree, so reviewing someone else's source package ran that person's
+    code. The copy's rc files are removed before latexmk starts; the author's
+    own files are left alone, and the user's rc files outside the tree apply.
+    """
+
+    TEX = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n"
+    RC = "open(my $fh, '>', 'rc-was-run') or die; close($fh);\n"
+
+    def _fake_run(self, seen):
+        def fake_run(cmd, **kwargs):
+            cwd = Path(kwargs["cwd"])
+            seen.append(sorted(p.name for p in cwd.iterdir() if "latexmkrc" in p.name))
+            (cwd / (Path(cmd[-1]).stem + ".pdf")).write_bytes(b"%PDF-1.5\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        return fake_run
+
+    def _source(self, base):
+        src = base / "paper"
+        src.mkdir()
+        (src / "main.tex").write_text(self.TEX, encoding="utf-8")
+        (src / "latexmkrc").write_text(self.RC, encoding="utf-8")
+        (src / ".latexmkrc").write_text(self.RC, encoding="utf-8")
+        return src
+
+    def test_the_review_compile_runs_without_the_source_rc_files(self) -> None:
+        review = _load("review")
+        seen = []
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "latexmkrc").write_text(self.RC, encoding="utf-8")
+            (tmp / ".latexmkrc").write_text(self.RC, encoding="utf-8")
+            with mock.patch("subprocess.run", self._fake_run(seen)), mock.patch.object(
+                review.shutil, "which", lambda name: f"/usr/bin/{name}"
+            ):
+                pdf, error, warnings = review.compile_latex(str(tmp), "paper.tex")
+
+        self.assertEqual(seen, [[]])
+        self.assertTrue(pdf.endswith("paper.pdf"), pdf)
+        self.assertIsNone(error)
+        self.assertTrue(any("latexmkrc" in w for w in warnings), warnings)
+
+    def test_the_preview_compile_runs_without_the_source_rc_files(self) -> None:
+        annotator = _load("latex_annotator")
+        seen = []
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base, True)
+        src = self._source(base)
+        with mock.patch("subprocess.run", self._fake_run(seen)), mock.patch.object(
+            annotator.shutil, "which", lambda name: f"/usr/bin/{name}"
+        ):
+            pdf, error = annotator.precompile_preview(str(src))
+
+        self.assertEqual(seen, [[]])
+        self.assertTrue(pdf and pdf.endswith("main.pdf"), pdf)
+        self.assertIsNone(error)
+        # The author's own files are left alone; only the working copy changes.
+        self.assertEqual((src / "latexmkrc").read_text(encoding="utf-8"), self.RC)
+        self.assertEqual((src / ".latexmkrc").read_text(encoding="utf-8"), self.RC)
+
+    @unittest.skipUnless(
+        shutil.which("latexmk") and shutil.which("pdflatex"), "needs latexmk and pdflatex"
+    )
+    def test_the_real_latexmk_does_not_run_a_source_rc_file(self) -> None:
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base, True)
+        src = self._source(base)
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        proc = subprocess.run(
+            [sys.executable, str(SKILL_DIR / "review.py"),
+             "--precompile-only", "--source", str(src)],
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "ok", payload)
+        self.assertFalse((base / "paper_lined_preview" / "rc-was-run").exists())
+        self.assertFalse((src / "rc-was-run").exists())
+
+
+class AFailedReviewCompileStillReportsTheIgnoredRcTests(unittest.TestCase):
+    """Review mode reports an ignored source latexmkrc even when the compile fails.
+
+    ``compile_latex`` returns its notes on every path, but review mode added
+    them to the warnings only when a pdf came back. A source that shipped a
+    latexmkrc and then failed to compile left no trace that the rc file was
+    ignored, which is exactly when the user needs to know.
+    """
+
+    REVIEW = ReviewModeReportsErrorsBesideAForcedPdfTests.REVIEW
+
+    def test_the_note_survives_a_failed_compile(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base, True)
+        src = base / "paper"
+        src.mkdir()
+        (src / "main.tex").write_text(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "The bound holds for all graphs.\n\\end{document}\n",
+            encoding="utf-8")
+        (src / "latexmkrc").write_text("$pdf_mode = 1;\n", encoding="utf-8")
+        review_file = base / "review.json"
+        review_file.write_text(json.dumps(self.REVIEW), encoding="utf-8")
+        bin_dir = PrecompileStdoutStaysParseableTests._toolchain(self, base, succeed=False)
+        env = {**os.environ,
+               "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        proc = subprocess.run(
+            [sys.executable, str(SKILL_DIR / "review.py"),
+             "--review-file", str(review_file), "--source", str(src)],
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["compile_error"], payload)
+        self.assertTrue(
+            any("Ignored latexmkrc" in w for w in payload["warnings"]), payload
+        )

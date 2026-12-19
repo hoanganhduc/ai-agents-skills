@@ -134,6 +134,7 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
 ## Output rule
 
 Companion review artifacts are still useful even if LaTeX compilation fails. Report the best available artifact and any compile error explicitly.
+The compile ignores a `.latexmkrc` or `latexmkrc` in the source tree, because latexmk would run it as Perl code; a source that relies on one may compile differently, and review mode says so in its warnings.
 Final review or annotation artifacts should include `style_profile_ref`,
 `policy_hash`, `active_overlays`, `active_requirement_ids`, and
 `style_applied`; a bare

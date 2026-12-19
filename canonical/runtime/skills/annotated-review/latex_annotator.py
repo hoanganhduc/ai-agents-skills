@@ -636,6 +636,29 @@ def reported_compile_error(returncode: int, log_text: str) -> Optional[str]:
     return "\n".join(errors) if errors else f"latexmk exited with status {returncode}"
 
 
+# latexmk reads the first of these from the directory it runs in.
+SOURCE_RC_FILES = (".latexmkrc", "latexmkrc")
+
+
+def remove_source_rc_files(workdir: str) -> List[str]:
+    """Remove the latexmk rc files that came with a copied source tree.
+
+    latexmk executes ``.latexmkrc`` or ``latexmkrc`` from its working directory
+    as Perl code, so compiling someone else's source tree would run their code.
+    The user's own rc files outside the tree still apply. Returns the names
+    removed; an rc file that cannot be removed raises OSError.
+    """
+    removed: List[str] = []
+    for name in SOURCE_RC_FILES:
+        path = os.path.join(workdir, name)
+        if os.path.islink(path) or os.path.isfile(path):
+            if not os.path.islink(path):
+                os.chmod(path, stat.S_IWRITE)  # Windows refuses to remove a read-only file
+            os.remove(path)
+            removed.append(name)
+    return removed
+
+
 def precompile_preview(source_dir: str) -> Tuple[Optional[str], Optional[str]]:
     """Copy source to <source_dir>_lined_preview/, inject lineno only, compile.
 
@@ -695,6 +718,10 @@ def precompile_preview(source_dir: str) -> Tuple[Optional[str], Optional[str]]:
             os.remove(pdf_path)
     except OSError as e:
         return None, f"could not remove the copied {pdf_name} before compiling: {e}"
+    try:
+        remove_source_rc_files(preview_dir)
+    except OSError as e:
+        return None, f"could not remove the source tree's latexmk rc file before compiling: {e}"
 
     # -g: the copy carries latexmk's record of the source's last build, and
     # after a failed build latexmk would otherwise decline to run again.
