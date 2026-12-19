@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 from typing import List, Optional, Tuple
 
@@ -607,6 +608,34 @@ def annotate_tree(source_dir: str, review_data: dict) -> str:
 # Pre-compile (lined preview)
 # ---------------------------------------------------------------------------
 
+def reported_compile_error(returncode: int, log_text: str) -> Optional[str]:
+    """Return the errors of a latexmk run that wrote a pdf, or None if it was clean.
+
+    ``latexmk -f`` writes a pdf past LaTeX errors, so a pdf on disk does not
+    show that the compile succeeded; latexmk's exit status does. The ``!`` lines
+    only describe the failure: an early pass can print one that a later pass
+    resolves, and latexmk then exits 0.
+    """
+    if returncode == 0:
+        return None
+    lines = log_text.splitlines()
+    errors: List[str] = []
+    for index, line in enumerate(lines):
+        if not line.startswith("!"):
+            continue
+        entry = line.rstrip()
+        # TeX names the place on a following "l.<line> ..." line.
+        for follow in lines[index + 1:index + 8]:
+            if follow.startswith("l."):
+                entry = f"{entry} ({follow.strip()})"
+                break
+        if entry not in errors:  # each pass repeats the same error
+            errors.append(entry)
+        if len(errors) >= 5:
+            break
+    return "\n".join(errors) if errors else f"latexmk exited with status {returncode}"
+
+
 def precompile_preview(source_dir: str) -> Tuple[Optional[str], Optional[str]]:
     """Copy source to <source_dir>_lined_preview/, inject lineno only, compile.
 
@@ -655,9 +684,23 @@ def precompile_preview(source_dir: str) -> Tuple[Optional[str], Optional[str]]:
     if not latexmk:
         return None, "latexmk not found"
 
+    pdf_name = root_tex_name.replace(".tex", ".pdf")
+    pdf_path = os.path.join(preview_dir, pdf_name)
+    # preview_dir is this tool's own copy of the source tree, so a pdf already in
+    # it came from the source, such as a template's committed preview, not from
+    # this run. Remove it, so that only a pdf this compile writes is its result.
+    try:
+        if os.path.exists(pdf_path):
+            os.chmod(pdf_path, stat.S_IWRITE)  # Windows refuses to remove a read-only file
+            os.remove(pdf_path)
+    except OSError as e:
+        return None, f"could not remove the copied {pdf_name} before compiling: {e}"
+
+    # -g: the copy carries latexmk's record of the source's last build, and
+    # after a failed build latexmk would otherwise decline to run again.
     try:
         result = subprocess.run(
-            [latexmk, "-pdf", "-interaction=nonstopmode", "-f", root_tex_name],
+            [latexmk, "-pdf", "-g", "-interaction=nonstopmode", "-f", root_tex_name],
             cwd=preview_dir,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
         )
@@ -666,11 +709,8 @@ def precompile_preview(source_dir: str) -> Tuple[Optional[str], Optional[str]]:
     except Exception as e:
         return None, f"pre-compile failed: {e}"
 
-    pdf_name = root_tex_name.replace(".tex", ".pdf")
-    pdf_path = os.path.join(preview_dir, pdf_name)
-
     if os.path.exists(pdf_path):
-        return pdf_path, None
+        return pdf_path, reported_compile_error(result.returncode, result.stdout + result.stderr)
 
     # Extract error summary
     log_output = result.stdout + result.stderr
