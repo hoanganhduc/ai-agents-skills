@@ -18,6 +18,8 @@ escaping defect completely.
 
 from __future__ import annotations
 
+import importlib
+import io
 import json
 import os
 import shutil
@@ -25,6 +27,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -218,78 +221,148 @@ class AnnotationsOnIncludedFilesReachThePdfTests(unittest.TestCase):
                       (Path(out) / "sec1.tex").read_text(encoding="utf-8"))
 
 
+def _stub_pdflatex(base, *, writes_pdf, error=None, returncode=0):
+    """Put a stub pdflatex first on PATH: it answers --version, writes the job's
+    pdf when told to, prints ``error`` and exits with ``returncode``."""
+    bin_dir = base / "bin"
+    bin_dir.mkdir()
+    implementation = base / "pdflatex_stub.py"
+    implementation.write_text(
+        "from pathlib import Path\n"
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('pdfTeX 3.141592653 (stub)')\n"
+        "    sys.exit(0)\n"
+        + ("Path(Path(sys.argv[-1]).stem + '.pdf').write_bytes(b'%PDF-1.4')\n" if writes_pdf else "")
+        + (f"print({error!r})\n" if error else "")
+        + f"sys.exit({returncode})\n",
+        encoding="utf-8",
+    )
+    if os.name == "nt":
+        (bin_dir / "pdflatex.cmd").write_text(
+            "@echo off\r\nchcp 65001 >nul\r\n"
+            f'"{sys.executable}" "{implementation}" %*\r\n'
+            "exit /b %ERRORLEVEL%\r\n",
+            encoding="utf-8",
+        )
+    else:
+        (bin_dir / "pdflatex").write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{implementation}" "$@"\n', encoding="utf-8"
+        )
+        os.chmod(bin_dir / "pdflatex", 0o755)
+    return bin_dir
+
+
+def _run_review(bin_dir, *args):
+    """Run review.py with ``bin_dir`` first on PATH; return the parsed stdout."""
+    env = {**os.environ,
+           "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    proc = subprocess.run(
+        [sys.executable, str(SKILL_DIR / "review.py"), *args],
+        capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+    return json.loads(proc.stdout)
+
+
+def _annotator_for_review():
+    """The latex_annotator module that review.py's lazy imports resolve to.
+
+    review.py puts its own directory first on sys.path and imports
+    latex_annotator by name inside compile_latex, so a fake has to go on that
+    module, not on a copy loaded by path. Load review first.
+    """
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        return importlib.import_module("latex_annotator")
+    finally:
+        sys.dont_write_bytecode = previous
+
+
+def _which(*missing):
+    """A shutil.which that finds every program in /usr/bin except ``missing``."""
+    return lambda name: None if name in missing else f"/usr/bin/{name}"
+
+
+class FakeTex:
+    """A stand-in for latex_annotator._run_tool that records each command.
+
+    Keyword arguments map a program name to a function (argv, cwd) that plays
+    the program and returns a CompletedProcess; any other program succeeds and
+    prints nothing. ``--version`` answers with ``version`` and is not recorded.
+    """
+
+    def __init__(self, version="pdfTeX 3.141592653 (TeX Live 2023)", **programs):
+        self.version = version
+        self.programs = programs
+        self.calls = []
+        self.timeouts = []
+
+    def __call__(self, argv, cwd, timeout):
+        argv = list(argv)
+        if argv[1:] == ["--version"]:
+            return subprocess.CompletedProcess(argv, 0, self.version + "\n", "")
+        self.calls.append(argv)
+        self.timeouts.append(timeout)
+        play = self.programs.get(Path(argv[0]).stem)
+        if play is None:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return play(argv, Path(cwd))
+
+    def runs(self, program):
+        return [argv for argv in self.calls if Path(argv[0]).stem == program]
+
+
+def _latex(writes=None, *, returncode=0, output="", pdf=True):
+    """A pdflatex player: writes the given files and the job's pdf, prints ``output``.
+
+    ``writes`` is a dict of file name to text, or a function returning one, which
+    is called on each run.
+    """
+    def play(argv, cwd):
+        files = writes() if callable(writes) else (writes or {})
+        for name, text in files.items():
+            (cwd / name).write_text(text, encoding="utf-8")
+        if pdf:
+            (cwd / (Path(argv[-1]).stem + ".pdf")).write_bytes(b"%PDF-1.5 this run\n")
+        return subprocess.CompletedProcess(argv, returncode, output, "")
+    return play
+
+
+TEX = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n"
+LATEX_FLAGS = ["-shell-restricted", "-no-parse-first-line", "-interaction=nonstopmode"]
+
+
 class PrecompileStdoutStaysParseableTests(unittest.TestCase):
     """Success was the one precompile outcome a caller could not parse.
 
     The error branch prints the envelope alone, so json.loads() works on it.
     The success branch printed the envelope and then the bare path, so
     json.loads() raised "Extra data: line 2" on exactly the runs that worked.
-    A stubbed toolchain keeps this end-to-end without a LaTeX install.
+    A stub pdflatex keeps this end-to-end without a LaTeX install.
     """
-
-    def _toolchain(self, base, *, succeed):
-        bin_dir = base / "bin"
-        bin_dir.mkdir()
-        if os.name == "nt":
-            for name in ("pdflatex", "lualatex", "xelatex"):
-                (bin_dir / f"{name}.cmd").write_text(
-                    "@echo off\r\nexit /b 0\r\n", encoding="utf-8"
-                )
-            implementation = base / "latexmk_stub.py"
-            implementation.write_text(
-                (
-                    "from pathlib import Path\n"
-                    "import sys\n"
-                    "Path(sys.argv[-1]).with_suffix('.pdf').write_bytes(b'%PDF-1.4')\n"
-                )
-                if succeed
-                else "import sys\nprint('! LaTeX Error: stub failure')\nsys.exit(1)\n",
-                encoding="utf-8",
-            )
-            (bin_dir / "latexmk.cmd").write_text(
-                "@echo off\r\nchcp 65001 >nul\r\n"
-                f'"{sys.executable}" "{implementation}" %*\r\n'
-                "exit /b %ERRORLEVEL%\r\n",
-                encoding="utf-8",
-            )
-            return bin_dir
-        for name in ("pdflatex", "lualatex", "xelatex"):
-            (bin_dir / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        body = ('#!/bin/sh\nfor a in "$@"; do :; done\n'
-                'printf %%PDF-1.4 > "${a%.tex}.pdf"\nexit 0\n' if succeed
-                else '#!/bin/sh\necho "! LaTeX Error: stub failure" \nexit 1\n')
-        (bin_dir / "latexmk").write_text(body, encoding="utf-8")
-        for f in bin_dir.iterdir():
-            os.chmod(f, 0o755)
-        return bin_dir
 
     def _run(self, succeed):
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base, True)
         src = base / "paper"
         src.mkdir()
-        (src / "main.tex").write_text(
-            "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n",
-            encoding="utf-8")
-        bin_dir = self._toolchain(base, succeed=succeed)
-        env = {**os.environ,
-               "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-               "PYTHONDONTWRITEBYTECODE": "1"}
-        return subprocess.run(
-            [sys.executable, str(SKILL_DIR / "review.py"),
-             "--precompile-only", "--source", str(src)],
-            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+        (src / "main.tex").write_text(TEX, encoding="utf-8")
+        bin_dir = _stub_pdflatex(
+            base, writes_pdf=succeed,
+            error=None if succeed else "! LaTeX Error: stub failure",
+            returncode=0 if succeed else 1)
+        return _run_review(bin_dir, "--precompile-only", "--source", str(src))
 
     def test_a_successful_precompile_prints_one_json_object(self):
-        proc = self._run(succeed=True)
-        payload = json.loads(proc.stdout)      # raised "Extra data: line 2"
+        payload = self._run(succeed=True)      # raised "Extra data: line 2"
         self.assertEqual(payload["status"], "ok")
         self.assertTrue(payload["pdf"].endswith(".pdf"), payload)
 
     def test_a_failed_precompile_still_prints_one_json_object(self):
-        proc = self._run(succeed=False)
-        payload = json.loads(proc.stdout)
+        payload = self._run(succeed=False)
         self.assertEqual(payload["status"], "error")
+
 
 class AutoFixRetryPdfSurvivesALogWriteFailureTests(unittest.TestCase):
     """A pdf the auto-fix retry produced is returned even if the log append fails.
@@ -301,9 +374,9 @@ class AutoFixRetryPdfSurvivesALogWriteFailureTests(unittest.TestCase):
     original LaTeX error while the repaired pdf sat next to the .tex file. The
     log records the retry; it does not decide it.
 
-    latexmk is absent on ordinary CI images, so ``shutil.which`` and
-    ``subprocess.run`` are stubbed here; everything else is the real
-    ``compile_latex``, and the stub only makes the retry succeed, which is the
+    pdflatex is absent on ordinary CI images, so ``shutil.which`` and the
+    program runner are faked here; everything else is the real
+    ``compile_latex``, and the fake only makes the retry succeed, which is the
     case the defect threw away.
     """
 
@@ -317,25 +390,24 @@ class AutoFixRetryPdfSurvivesALogWriteFailureTests(unittest.TestCase):
 
     def _compile(self, tmp: Path, *, retry_emits_pdf: bool, opener):
         review = _load("review")
-        calls = {"n": 0}
+        runs = {"n": 0}
 
-        def fake_run(cmd, **kwargs):
-            self.assertEqual(cmd[0], "/usr/bin/latexmk")
-            calls["n"] += 1
-            if calls["n"] == 2 and retry_emits_pdf:
+        def pdflatex(argv, cwd):
+            runs["n"] += 1
+            if runs["n"] == 2 and retry_emits_pdf:
                 (tmp / "paper.pdf").write_bytes(b"%PDF-1.5 fixture\n")
-            return subprocess.CompletedProcess(cmd, 0, "log text\n", "")
+            return subprocess.CompletedProcess(argv, 0, "log text\n", "")
 
-        with mock.patch("subprocess.run", fake_run), mock.patch.object(
-            review.shutil, "which", lambda name: f"/usr/bin/{name}"
-        ), mock.patch.object(
+        with mock.patch.object(
+            _annotator_for_review(), "_run_tool", FakeTex(pdflatex=pdflatex)
+        ), mock.patch.object(review.shutil, "which", _which()), mock.patch.object(
             review, "extract_compile_error", lambda path: "! Undefined control sequence."
         ), mock.patch.object(
             review, "attempt_autofix", lambda *args: "removed a bad macro"
         ), mock.patch.object(
             review, "extract_latex_warnings", lambda text: []
         ), mock.patch.object(review, "open", opener, create=True):
-            return review.compile_latex(str(tmp), "paper.tex"), calls["n"]
+            return review.compile_latex(str(tmp), "paper.tex"), runs["n"]
 
     def _failing_append(self, tmp: Path):
         real_open = open
@@ -399,40 +471,33 @@ class AutoFixRetryPdfSurvivesALogWriteFailureTests(unittest.TestCase):
 class AStalePdfIsNotACompileResultTests(unittest.TestCase):
     """A pdf copied from the source tree passed for this run's compile result.
 
-    Both compile paths copy the whole source tree before running latexmk, so a
-    pdf already in it -- the author's manuscript template ships ``main.pdf`` as
-    its own preview -- sits in the copy when latexmk starts. Both then took
-    "the pdf exists" as success: a compile that failed before writing a page
-    returned the old file with no error, and a pdf that ``-f`` forced past
-    errors came back with no error either. Only a pdf this run wrote counts,
-    and an error is reported even when a pdf exists.
+    Both compile paths copy the whole source tree before compiling, so a pdf
+    already in it -- the author's manuscript template ships ``main.pdf`` as its
+    own preview -- sits in the copy when pdflatex starts. Both then took "the
+    pdf exists" as success: a compile that failed before writing a page
+    returned the old file with no error, and a pdf written past errors came
+    back with no error either. Only a pdf this run wrote counts, and an error is
+    reported even when a pdf exists.
 
-    latexmk is absent on ordinary CI images, so ``shutil.which`` and
-    ``subprocess.run`` are stubbed; the stub writes a pdf only when told to.
+    pdflatex is absent on ordinary CI images, so ``shutil.which`` and the
+    program runner are faked; the fake writes a pdf only when told to.
     """
 
     ERROR = "! Undefined control sequence."
-    TEX = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n"
 
-    def _fake_run(self, pdf_name, *, writes_pdf, returncode, log):
-        def fake_run(cmd, **kwargs):
-            if writes_pdf:
-                (Path(kwargs["cwd"]) / pdf_name).write_bytes(b"%PDF-1.5 this run\n")
-            return subprocess.CompletedProcess(cmd, returncode, log, "")
-
-        return fake_run
-
-    def _compile(self, tmp, **run):
+    def _compile(self, tmp, *, writes_pdf, returncode, log):
         review = _load("review")
-        with mock.patch("subprocess.run", self._fake_run("paper.pdf", **run)), \
-                mock.patch.object(review.shutil, "which", lambda name: f"/usr/bin/{name}"), \
+        fake = FakeTex(pdflatex=_latex(returncode=returncode, output=log, pdf=writes_pdf))
+        with mock.patch.object(_annotator_for_review(), "_run_tool", fake), \
+                mock.patch.object(review.shutil, "which", _which()), \
                 mock.patch.object(review, "attempt_autofix", lambda *args: None):
             return review.compile_latex(str(tmp), "paper.tex")
 
-    def _preview(self, src, **run):
+    def _preview(self, src, *, writes_pdf, returncode, log):
         annotator = _load("latex_annotator")
-        with mock.patch("subprocess.run", self._fake_run("main.pdf", **run)), \
-                mock.patch.object(annotator.shutil, "which", lambda name: f"/usr/bin/{name}"):
+        fake = FakeTex(pdflatex=_latex(returncode=returncode, output=log, pdf=writes_pdf))
+        with mock.patch.object(annotator, "_run_tool", fake), \
+                mock.patch.object(annotator.shutil, "which", _which()):
             return annotator.precompile_preview(str(src))
 
     def _source(self, *, stale_pdf):
@@ -440,7 +505,7 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, base, True)
         src = base / "paper"
         src.mkdir()
-        (src / "main.tex").write_text(self.TEX, encoding="utf-8")
+        (src / "main.tex").write_text(TEX, encoding="utf-8")
         if stale_pdf:
             (src / "main.pdf").write_bytes(b"%PDF-1.4 template preview\n")
         return src
@@ -448,23 +513,23 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
     def test_a_failed_compile_does_not_return_the_copied_pdf(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
             (tmp / "paper.pdf").write_bytes(b"%PDF-1.4 stale copy\n")
 
             pdf, error, _warnings = self._compile(
-                tmp, writes_pdf=False, returncode=12, log=self.ERROR + "\n"
+                tmp, writes_pdf=False, returncode=1, log=self.ERROR + "\n"
             )
 
             self.assertIsNone(pdf)
             self.assertIn("Undefined control sequence", error)
 
-    def test_a_pdf_forced_past_errors_comes_with_the_error(self) -> None:
+    def test_a_pdf_written_past_errors_comes_with_the_error(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
 
             pdf, error, _warnings = self._compile(
-                tmp, writes_pdf=True, returncode=12, log=self.ERROR + "\n"
+                tmp, writes_pdf=True, returncode=1, log=self.ERROR + "\n"
             )
 
             self.assertEqual(pdf, os.path.join(str(tmp), "paper.pdf"))
@@ -474,7 +539,7 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
         # Anchors the two above: a clean run still succeeds, with its own pdf.
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
             (tmp / "paper.pdf").write_bytes(b"%PDF-1.4 stale copy\n")
 
             pdf, error, _warnings = self._compile(
@@ -489,7 +554,7 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
         src = self._source(stale_pdf=True)
 
         pdf, error = self._preview(
-            src, writes_pdf=False, returncode=12, log=self.ERROR + "\n"
+            src, writes_pdf=False, returncode=1, log=self.ERROR + "\n"
         )
 
         self.assertIsNone(pdf)
@@ -497,11 +562,11 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
         # The author's own file is left alone; only the working copy changes.
         self.assertEqual((src / "main.pdf").read_bytes(), b"%PDF-1.4 template preview\n")
 
-    def test_a_preview_forced_past_errors_comes_with_the_error(self) -> None:
+    def test_a_preview_written_past_errors_comes_with_the_error(self) -> None:
         src = self._source(stale_pdf=False)
 
         pdf, error = self._preview(
-            src, writes_pdf=True, returncode=12, log=self.ERROR + "\n"
+            src, writes_pdf=True, returncode=1, log=self.ERROR + "\n"
         )
 
         self.assertTrue(pdf and pdf.endswith("main.pdf"), pdf)
@@ -518,170 +583,117 @@ class AStalePdfIsNotACompileResultTests(unittest.TestCase):
         self.assertIsNone(error)
 
 
-def _forced_failure_toolchain(base):
-    """Stub LaTeX tools whose latexmk writes a pdf, prints an error and fails."""
-    bin_dir = base / "bin"
-    bin_dir.mkdir()
-    if os.name == "nt":
-        for name in ("pdflatex", "lualatex", "xelatex"):
-            (bin_dir / f"{name}.cmd").write_text(
-                "@echo off\r\nexit /b 0\r\n", encoding="utf-8"
-            )
-        implementation = base / "latexmk_stub.py"
-        implementation.write_text(
-            "from pathlib import Path\n"
-            "import sys\n"
-            "Path(sys.argv[-1]).with_suffix('.pdf').write_bytes(b'%PDF-1.4')\n"
-            "print('! LaTeX Error: stub failure')\n"
-            "sys.exit(12)\n",
-            encoding="utf-8",
-        )
-        (bin_dir / "latexmk.cmd").write_text(
-            "@echo off\r\nchcp 65001 >nul\r\n"
-            f'"{sys.executable}" "{implementation}" %*\r\n'
-            "exit /b %ERRORLEVEL%\r\n",
-            encoding="utf-8",
-        )
-        return bin_dir
-    for name in ("pdflatex", "lualatex", "xelatex"):
-        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (bin_dir / "latexmk").write_text(
-        '#!/bin/sh\nfor a in "$@"; do :; done\n'
-        'printf %%PDF-1.4 > "${a%.tex}.pdf"\n'
-        'echo "! LaTeX Error: stub failure"\nexit 12\n',
-        encoding="utf-8",
-    )
-    for f in bin_dir.iterdir():
-        os.chmod(f, 0o755)
-    return bin_dir
+class PrecompileReportsErrorsBesideAPdfTests(unittest.TestCase):
+    """The precompile envelope names the error when pdflatex wrote a pdf past it.
 
-
-class PrecompileReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
-    """The precompile envelope names the error when latexmk forced a pdf out.
-
-    ``-f`` makes latexmk write a pdf past LaTeX errors. The envelope reported
-    such a run as a plain success, so a caller had no sign that the preview
-    might be incomplete. A stubbed toolchain keeps this end-to-end without a
-    LaTeX install: the stub writes the pdf, prints a LaTeX error and fails.
+    pdflatex in nonstop mode writes a pdf past LaTeX errors. The envelope
+    reported such a run as a plain success, so a caller had no sign that the
+    preview might be incomplete. A stub pdflatex keeps this end-to-end without
+    a LaTeX install: the stub writes the pdf, prints a LaTeX error and fails.
     """
 
-    def test_a_forced_preview_pdf_comes_with_its_compile_error(self):
+    def test_a_preview_pdf_written_past_errors_comes_with_its_compile_error(self):
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base, True)
         src = base / "paper"
         src.mkdir()
-        (src / "main.tex").write_text(
-            "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n",
-            encoding="utf-8")
-        bin_dir = _forced_failure_toolchain(base)
-        env = {**os.environ,
-               "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-               "PYTHONDONTWRITEBYTECODE": "1"}
-        proc = subprocess.run(
-            [sys.executable, str(SKILL_DIR / "review.py"),
-             "--precompile-only", "--source", str(src)],
-            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+        (src / "main.tex").write_text(TEX, encoding="utf-8")
+        bin_dir = _stub_pdflatex(
+            base, writes_pdf=True, error="! LaTeX Error: stub failure", returncode=1)
 
-        payload = json.loads(proc.stdout)
+        payload = _run_review(bin_dir, "--precompile-only", "--source", str(src))
+
         self.assertEqual(payload["status"], "ok", payload)
         self.assertTrue(payload["pdf"].endswith(".pdf"), payload)
         self.assertIn("stub failure", payload.get("compile_error", ""), payload)
 
 
 class CompileErrorReportingTests(unittest.TestCase):
-    """How a latexmk run that wrote a pdf is judged and described.
+    """How a pdflatex run that wrote a pdf is judged and described.
 
-    latexmk's exit status decides whether the run failed. It exits 0 when an
-    early pass printed an error that a later pass resolved, and non-zero when
-    an error remains even if ``-file-line-error`` leaves no ``!`` line. The
-    ``!`` lines only describe the failure, once each, with their place.
+    The exit status of the last pdflatex run decides whether the compile
+    failed; it is non-zero when an error remains even if ``-file-line-error``
+    leaves no ``!`` line. The ``!`` lines only describe the failure, once each,
+    with their place.
     """
 
     def setUp(self) -> None:
         self.report = _load("latex_annotator").reported_compile_error
 
-    def test_a_zero_exit_is_clean_even_after_an_early_pass_error(self) -> None:
+    def test_a_zero_exit_is_clean(self) -> None:
         self.assertIsNone(self.report(0, "! Undefined control sequence.\nl.3 \\foo\n"))
 
     def test_a_failed_exit_without_error_lines_still_reports(self) -> None:
         self.assertEqual(
-            self.report(12, "./main.tex:3: Undefined control sequence.\n"),
-            "latexmk exited with status 12",
+            self.report(1, "./main.tex:3: Undefined control sequence.\n"),
+            "pdflatex exited with status 1",
         )
 
-    def test_an_error_each_pass_repeats_is_reported_once_with_its_place(self) -> None:
+    def test_an_error_printed_twice_is_reported_once_with_its_place(self) -> None:
         log = (
             "! Undefined control sequence.\nl.3 \\foo\n\n"
             "! Undefined control sequence.\nl.3 \\foo\n"
         )
-        self.assertEqual(self.report(12, log), "! Undefined control sequence. (l.3 \\foo)")
+        self.assertEqual(self.report(1, log), "! Undefined control sequence. (l.3 \\foo)")
 
 
-class CompilesForceARebuildAndRetriesAreJudgedTests(unittest.TestCase):
-    """Each compile forces a full rebuild, and the auto-fix retry is judged too.
+class BothCompilePathsAndTheRetryAreJudgedTests(unittest.TestCase):
+    """Both compile paths run pdflatex the same way, and the auto-fix retry is judged too.
 
-    The copied tree carries latexmk's record of the source's last build. After
-    a failed build latexmk declines to run on an unchanged root ("Nothing to
-    do"), so without ``-g`` a precompile of such a tree produced no pdf. The
-    retry is judged like the first run: a pdf forced past errors comes with its
-    error, and a retry that did not finish is not reported clean.
+    The retry is judged like the first run: a pdf written past errors comes
+    with its error, and a retry that did not finish is not reported clean.
     """
 
-    TEX = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n"
-
-    def test_both_compile_paths_force_a_full_rebuild(self) -> None:
-        commands = []
-
-        def fake_run(cmd, **kwargs):
-            commands.append(list(cmd))
-            (Path(kwargs["cwd"]) / (Path(cmd[-1]).stem + ".pdf")).write_bytes(b"%PDF-1.5\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-
+    def test_both_compile_paths_run_pdflatex_with_fixed_arguments(self) -> None:
         review = _load("review")
-        annotator = _load("latex_annotator")
+        preview_annotator = _load("latex_annotator")
+        fake = FakeTex(pdflatex=_latex())
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
             src = tmp / "src"
             src.mkdir()
-            (src / "main.tex").write_text(self.TEX, encoding="utf-8")
-            with mock.patch("subprocess.run", fake_run), mock.patch.object(
-                review.shutil, "which", lambda name: f"/usr/bin/{name}"
-            ):
+            (src / "main.tex").write_text(TEX, encoding="utf-8")
+            with mock.patch.object(_annotator_for_review(), "_run_tool", fake), \
+                    mock.patch.object(preview_annotator, "_run_tool", fake), \
+                    mock.patch.object(review.shutil, "which", _which()):
                 review.compile_latex(str(tmp), "paper.tex")
-                annotator.precompile_preview(str(src))
+                preview_annotator.precompile_preview(str(src))
 
-        self.assertEqual(len(commands), 2)
-        for cmd in commands:
-            self.assertIn("-g", cmd)
+        self.assertEqual(fake.calls, [
+            ["/usr/bin/pdflatex", *LATEX_FLAGS, "paper.tex"],
+            ["/usr/bin/pdflatex", *LATEX_FLAGS, "main.tex"],
+        ])
 
     def _retry(self, tmp, second):
         review = _load("review")
-        calls = {"n": 0}
+        runs = {"n": 0}
 
-        def fake_run(cmd, **kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
+        def pdflatex(argv, cwd):
+            runs["n"] += 1
+            if runs["n"] == 1:
                 return subprocess.CompletedProcess(
-                    cmd, 12, "! LaTeX Error: Option clash for package todonotes.\n", ""
+                    argv, 1, "! LaTeX Error: Option clash for package todonotes.\n", ""
                 )
-            return second(cmd, Path(kwargs["cwd"]))
+            return second(argv, cwd)
 
-        with mock.patch("subprocess.run", fake_run), mock.patch.object(
-            review.shutil, "which", lambda name: f"/usr/bin/{name}"
-        ), mock.patch.object(review, "attempt_autofix", lambda *args: "fixed a clash"):
-            return review.compile_latex(str(tmp), "paper.tex"), calls["n"]
+        with mock.patch.object(
+            _annotator_for_review(), "_run_tool", FakeTex(pdflatex=pdflatex)
+        ), mock.patch.object(review.shutil, "which", _which()), mock.patch.object(
+            review, "attempt_autofix", lambda *args: "fixed a clash"
+        ):
+            return review.compile_latex(str(tmp), "paper.tex"), runs["n"]
 
-    def test_a_retry_pdf_forced_past_errors_comes_with_the_error(self) -> None:
-        def second(cmd, cwd):
+    def test_a_retry_pdf_written_past_errors_comes_with_the_error(self) -> None:
+        def second(argv, cwd):
             (cwd / "paper.pdf").write_bytes(b"%PDF-1.5 retry\n")
             return subprocess.CompletedProcess(
-                cmd, 12, "! Undefined control sequence.\nl.2 \\bad\n", ""
+                argv, 1, "! Undefined control sequence.\nl.2 \\bad\n", ""
             )
 
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
             (pdf, error, warnings), runs = self._retry(tmp, second)
 
         self.assertEqual(runs, 2)
@@ -690,13 +702,13 @@ class CompilesForceARebuildAndRetriesAreJudgedTests(unittest.TestCase):
         self.assertEqual(warnings, ["Auto-fix applied: fixed a clash"])
 
     def test_a_retry_that_did_not_finish_is_not_reported_clean(self) -> None:
-        def second(cmd, cwd):
+        def second(argv, cwd):
             (cwd / "paper.pdf").write_bytes(b"%PDF-1.5 partly written\n")
-            raise subprocess.TimeoutExpired(cmd, 120)
+            raise subprocess.TimeoutExpired(argv, 120)
 
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
+            (tmp / "paper.tex").write_text(TEX, encoding="utf-8")
             (pdf, error, _warnings), runs = self._retry(tmp, second)
 
         self.assertEqual(runs, 2)
@@ -704,12 +716,12 @@ class CompilesForceARebuildAndRetriesAreJudgedTests(unittest.TestCase):
         self.assertEqual(error, "auto-fix retry did not finish")
 
 
-class ReviewModeReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
-    """Review mode names the compile error when latexmk forced the pdf out.
+class ReviewModeReportsErrorsBesideAPdfTests(unittest.TestCase):
+    """Review mode names the compile error when pdflatex wrote the pdf past it.
 
-    The annotated pdf is the skill's primary output, so a pdf that ``-f``
-    wrote past errors must arrive with ``compile_error`` set and a warning,
-    not as a clean result. The same stubbed toolchain as the precompile test.
+    The annotated pdf is the skill's primary output, so a pdf written past
+    errors must arrive with ``compile_error`` set and a warning, not as a clean
+    result. The same stub pdflatex as the precompile test.
     """
 
     REVIEW = {
@@ -725,7 +737,7 @@ class ReviewModeReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
         }],
     }
 
-    def test_a_forced_annotated_pdf_comes_with_its_compile_error(self):
+    def test_an_annotated_pdf_written_past_errors_comes_with_its_compile_error(self):
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base, True)
         src = base / "paper"
@@ -736,16 +748,11 @@ class ReviewModeReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
             encoding="utf-8")
         review_file = base / "review.json"
         review_file.write_text(json.dumps(self.REVIEW), encoding="utf-8")
-        bin_dir = _forced_failure_toolchain(base)
-        env = {**os.environ,
-               "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-               "PYTHONDONTWRITEBYTECODE": "1"}
-        proc = subprocess.run(
-            [sys.executable, str(SKILL_DIR / "review.py"),
-             "--review-file", str(review_file), "--source", str(src)],
-            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+        bin_dir = _stub_pdflatex(
+            base, writes_pdf=True, error="! LaTeX Error: stub failure", returncode=1)
 
-        payload = json.loads(proc.stdout)
+        payload = _run_review(bin_dir, "--review-file", str(review_file), "--source", str(src))
+
         self.assertEqual(payload["status"], "ok", payload)
         self.assertTrue(payload["outputs"]["latex_pdf"].endswith(".pdf"), payload)
         self.assertIn("stub failure", payload["compile_error"] or "", payload)
@@ -754,125 +761,414 @@ class ReviewModeReportsErrorsBesideAForcedPdfTests(unittest.TestCase):
         )
 
 
-class SourceLatexmkrcIsNotRunTests(unittest.TestCase):
-    """A latexmkrc shipped in the reviewed source tree is not run.
+class CompileWithoutLatexmkTests(unittest.TestCase):
+    """compile_tree runs each program itself, with fixed arguments and no shell.
 
-    latexmk reads ``.latexmkrc`` or ``latexmkrc`` from the directory it runs
-    in and executes it as Perl. Both compile paths run latexmk in a copy of the
-    source tree, so reviewing someone else's source package ran that person's
-    code. The copy's rc files are removed before latexmk starts; the author's
-    own files are left alone, and the user's rc files outside the tree apply.
+    latexmk ran every program it called through a shell, and file names in
+    those command lines came from the document: the root file name, an index
+    file the log named, a shipped .fdb_latexmk. A crafted source tree could so
+    run commands. These tests play the TeX programs with a fake runner, so they
+    need no LaTeX install.
     """
 
-    TEX = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n"
-    RC = "open(my $fh, '>', 'rc-was-run') or die; close($fh);\n"
+    def setUp(self) -> None:
+        self.annotator = _load("latex_annotator")
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base, True)
+        self.work = base
+        (base / "main.tex").write_text(TEX, encoding="utf-8")
 
-    def _fake_run(self, seen):
-        def fake_run(cmd, **kwargs):
-            cwd = Path(kwargs["cwd"])
-            seen.append(sorted(p.name for p in cwd.iterdir() if "latexmkrc" in p.name))
-            (cwd / (Path(cmd[-1]).stem + ".pdf")).write_bytes(b"%PDF-1.5\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+    def _compile(self, fake, *, missing=(), root="main.tex"):
+        with mock.patch.object(self.annotator, "_run_tool", fake), \
+                mock.patch.object(self.annotator.shutil, "which", _which(*missing)):
+            return self.annotator.compile_tree(str(self.work), root)
 
-        return fake_run
+    def test_pdflatex_runs_with_restricted_shell_escape_and_no_first_line_options(self):
+        fake = FakeTex(pdflatex=_latex())
+        result = self._compile(fake)
+        self.assertEqual(fake.calls, [["/usr/bin/pdflatex", *LATEX_FLAGS, "main.tex"]])
+        self.assertEqual(result.pdf_path, str(self.work / "main.pdf"))
+        self.assertEqual(result.returncode, 0)
 
-    def _source(self, base):
+    def test_miktex_gets_its_own_spelling_of_the_same_options(self):
+        fake = FakeTex(version="MiKTeX-pdfTeX 4.19 (MiKTeX 24.4)", pdflatex=_latex())
+        self._compile(fake)
+        self.assertEqual(fake.calls, [[
+            "/usr/bin/pdflatex", "--restrict-write18", "--dont-parse-first-line",
+            "--interaction=nonstopmode", "main.tex",
+        ]])
+
+    def test_a_root_name_outside_the_safe_set_is_not_compiled(self):
+        for name in ("a`date>M`.tex", "my paper.tex", "-x.tex", "b\u00e0i.tex",
+                     "$(id).tex", "a;b.tex", "main.tex\n"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(self.annotator.unsafe_root_name_error(name))
+                fake = FakeTex(pdflatex=_latex())
+                with self.assertRaises(ValueError):
+                    self._compile(fake, root=name)
+                self.assertEqual(fake.calls, [])
+        for name in ("main.tex", "paper_v2.tex", "a.b-c.tex", "_x.tex"):
+            with self.subTest(name=name):
+                self.assertIsNone(self.annotator.unsafe_root_name_error(name))
+
+    def test_both_callers_refuse_an_unsafe_root_name_without_running_anything(self):
+        review = _load("review")
+        name = "a`b`.tex"  # a valid file name on Windows too
+        fake = FakeTex(pdflatex=_latex())
+        src = self.work / "src"
+        src.mkdir()
+        (src / name).write_text(TEX, encoding="utf-8")
+        with mock.patch.object(_annotator_for_review(), "_run_tool", fake), \
+                mock.patch.object(self.annotator, "_run_tool", fake), \
+                mock.patch.object(review.shutil, "which", _which()):
+            pdf, error, warnings = review.compile_latex(str(self.work), name)
+            preview_pdf, preview_error = self.annotator.precompile_preview(str(src))
+        self.assertIsNone(pdf)
+        self.assertIn("did not compile", error)
+        self.assertIsNone(preview_pdf)
+        self.assertIn("did not compile", preview_error)
+        self.assertEqual(fake.calls, [])
+
+    def test_no_file_name_comes_from_the_log(self):
+        # The document writes an index file whose name holds a command and says
+        # so in the log, which latexmk turned into a makeindex command line.
+        crafted = "x`date`.idx"
+        fake = FakeTex(pdflatex=_latex(
+            {crafted: ""}, output=f"Writing index file {crafted}\n"))
+        self._compile(fake)
+        self.assertEqual(fake.runs("makeindex"), [])
+        for argv in fake.calls:
+            self.assertFalse(any("`" in arg for arg in argv), argv)
+
+    def test_makeindex_runs_on_the_job_index_only(self):
+        def makeindex(argv, cwd):
+            (cwd / "main.ind").write_text("\\begin{theindex}\\end{theindex}\n", encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        fake = FakeTex(
+            pdflatex=_latex({"main.idx": "\\indexentry{word}{1}\n", "other.idx": ""}),
+            makeindex=makeindex,
+        )
+        self._compile(fake)
+        self.assertEqual(fake.runs("makeindex"), [["/usr/bin/makeindex", "main.idx"]])
+
+    def _aux(self, extra=""):
+        return {"main.aux": "\\citation{k}\n\\bibstyle{plain}\n\\bibdata{refs}\n" + extra}
+
+    def test_bibtex_runs_when_every_bib_file_is_found(self):
+        (self.work / "refs.bib").write_text("@misc{k, title={T}}\n", encoding="utf-8")
+        fake = FakeTex(pdflatex=_latex(self._aux()))
+        result = self._compile(fake)
+        self.assertEqual(fake.runs("bibtex"), [["/usr/bin/bibtex", "main"]])
+        self.assertEqual(result.warnings, [])
+
+    def test_a_missing_bib_file_keeps_the_shipped_bbl(self):
+        shipped = "\\begin{thebibliography}{1}\\bibitem{k} T.\\end{thebibliography}\n"
+        (self.work / "main.bbl").write_text(shipped, encoding="utf-8")
+        fake = FakeTex(pdflatex=_latex(self._aux()))
+        result = self._compile(fake, missing=("kpsewhich",))
+        self.assertEqual(fake.runs("bibtex"), [])
+        self.assertEqual((self.work / "main.bbl").read_text(encoding="utf-8"), shipped)
+        self.assertEqual(result.warnings, [
+            "BibTeX was not run because refs.bib could not be found; "
+            "the bibliography comes from the shipped main.bbl"
+        ])
+
+    def test_a_bib_file_that_kpsewhich_finds_counts_as_found(self):
+        fake = FakeTex(
+            pdflatex=_latex(self._aux()),
+            kpsewhich=lambda argv, cwd: subprocess.CompletedProcess(
+                argv, 0, "/usr/local/share/texmf/bibtex/bib/refs.bib\n", ""),
+        )
+        self._compile(fake)
+        self.assertEqual(fake.runs("kpsewhich"), [["/usr/bin/kpsewhich", "refs.bib"]])
+        self.assertEqual(fake.runs("bibtex"), [["/usr/bin/bibtex", "main"]])
+
+    def test_biber_runs_without_a_config_file_when_there_is_a_bcf(self):
+        (self.work / "refs.bib").write_text("@misc{k, title={T}}\n", encoding="utf-8")
+        bcf = ('<bcf:controlfile>\n'
+               '  <bcf:datasource type="file" datatype="bibtex" glob="false">refs.bib</bcf:datasource>\n'
+               '</bcf:controlfile>\n')
+        fake = FakeTex(pdflatex=_latex({"main.bcf": bcf}))
+        self._compile(fake)
+        self.assertEqual(fake.runs("biber"), [["/usr/bin/biber", "--noconf", "main"]])
+        self.assertEqual(fake.runs("bibtex"), [])
+
+    def test_a_remote_bib_source_does_not_count_as_missing(self):
+        # As in latexmk: Biber fetches it, so it is not a file to look for.
+        bcf = ('<bcf:datasource type="file" datatype="bibtex" glob="false">'
+               'https://example.org/refs.bib</bcf:datasource>\n')
+        fake = FakeTex(pdflatex=_latex({"main.bcf": bcf}))
+        self._compile(fake, missing=("kpsewhich",))
+        self.assertEqual(fake.runs("biber"), [["/usr/bin/biber", "--noconf", "main"]])
+
+    def test_latex_runs_again_until_the_files_it_reads_back_stop_changing(self):
+        versions = iter(["first", "second", "second", "second"])
+        fake = FakeTex(pdflatex=_latex(lambda: {"main.aux": next(versions)}))
+        result = self._compile(fake)
+        self.assertEqual(len(fake.runs("pdflatex")), 3)
+        self.assertEqual(result.warnings, [])
+
+    def test_latex_runs_at_most_five_times(self):
+        count = iter(range(100))
+        fake = FakeTex(pdflatex=_latex(lambda: {"main.aux": str(next(count))}))
+        result = self._compile(fake)
+        self.assertEqual(len(fake.runs("pdflatex")), self.annotator.MAX_LATEX_RUNS)
+        self.assertEqual(self.annotator.MAX_LATEX_RUNS, 5)  # latexmk's $max_repeat
+        self.assertEqual(result.warnings, [
+            "LaTeX's output still changed after 5 runs; cross-references may be wrong"
+        ])
+
+    def test_one_deadline_covers_the_whole_compile(self):
+        clock = {"now": 1000.0}
+        count = iter(range(100))
+
+        def pdflatex(argv, cwd):
+            clock["now"] += 70
+            (cwd / "main.aux").write_text(str(next(count)), encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        fake = FakeTex(pdflatex=pdflatex)
+        fake_time = mock.Mock(monotonic=lambda: clock["now"])
+        with mock.patch.object(self.annotator, "time", fake_time):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self._compile(fake)
+        # 120 s for the whole compile: 120 left for the first run, 50 for the
+        # second, and none for a third.
+        self.assertEqual(fake.timeouts, [120.0, 50.0])
+
+    def test_a_tool_that_fails_is_a_warning_beside_the_pdf(self):
+        (self.work / "refs.bib").write_text("@misc{k, title={T}}\n", encoding="utf-8")
+        fake = FakeTex(
+            pdflatex=_latex(self._aux()),
+            bibtex=lambda argv, cwd: subprocess.CompletedProcess(
+                argv, 2, "I couldn't open style file plain.bst\n", ""),
+        )
+        result = self._compile(fake)
+        self.assertEqual(result.pdf_path, str(self.work / "main.pdf"))
+        self.assertIsNone(self.annotator.reported_compile_error(result.returncode, result.latex_output))
+        self.assertEqual(result.warnings, [
+            "BibTeX exited with status 2: I couldn't open style file plain.bst"
+        ])
+
+    def test_the_precompile_envelope_carries_the_compile_warnings(self):
+        review = _load("review")
+        annotator = _annotator_for_review()
+
+        def preview(source_dir, warnings=None):
+            warnings.append("makeindex is not installed, so the index was not built")
+            return os.path.join(source_dir, "main.pdf"), None
+
+        out = io.StringIO()
+        with mock.patch.object(annotator, "precompile_preview", preview), \
+                mock.patch.object(sys, "argv", ["review.py", "--precompile-only", "--source", "src"]), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", io.StringIO()):
+            review.main()
+        self.assertEqual(json.loads(out.getvalue())["warnings"],
+                         ["makeindex is not installed, so the index was not built"])
+
+
+class RunToolTests(unittest.TestCase):
+    """The program runner passes arguments as they are and stops what it started."""
+
+    # Upper bound for a program that should finish at once.
+    GENEROUS = 60
+    # Time the runner gives a program that starts another and then sleeps.
+    STARTUP = 10
+
+    def test_an_argument_with_backquotes_reaches_the_program_unchanged(self):
+        runner = _load("latex_annotator")._run_tool
+        with tempfile.TemporaryDirectory() as raw:
+            argument = "a`date>MARK`b$(date)"
+            result = runner(
+                [sys.executable, "-c", "import sys; print(sys.argv[1])", argument],
+                raw, self.GENEROUS)
+            self.assertEqual(result.stdout.strip(), argument)
+            self.assertEqual(os.listdir(raw), [])
+
+    @unittest.skipUnless(os.name == "posix", "process groups are POSIX")
+    def test_a_timeout_stops_the_program_and_the_programs_it_started(self):
+        runner = _load("latex_annotator")._run_tool
+        with tempfile.TemporaryDirectory() as raw:
+            pid_file = Path(raw) / "grandchild.pid"
+            # The child starts a grandchild, waits until the grandchild has
+            # written its process id, and sleeps; the timeout must stop both.
+            child = (
+                "import os, subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, '-c', "
+                "'import os, sys, time; "
+                "open(sys.argv[1] + \".tmp\", \"w\").write(str(os.getpid())); "
+                "os.replace(sys.argv[1] + \".tmp\", sys.argv[1]); time.sleep(600)', sys.argv[1]])\n"
+                "while not os.path.exists(sys.argv[1]):\n"
+                "    time.sleep(0.05)\n"
+                "time.sleep(600)\n"
+            )
+            try:
+                result = runner([sys.executable, "-c", child, str(pid_file)], raw, self.STARTUP)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                self.fail(f"the child ended before the timeout: {result!r}")
+            if not pid_file.exists():
+                self.skipTest(f"the grandchild did not start within {self.STARTUP} s")
+            pid = int(pid_file.read_text(encoding="utf-8"))
+            deadline = time.monotonic() + self.GENEROUS
+            while _alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(_alive(pid), f"process {pid} survived the timeout")
+
+
+def _alive(pid):
+    """Whether a process runs; a zombie waiting to be reaped counts as stopped."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("pdflatex"), "needs pdflatex on POSIX")
+class CraftedSourcesRunNoCommandTests(unittest.TestCase):
+    """A crafted source tree runs no command when the real pdflatex compiles it.
+
+    Each source would have created the file MARK through latexmk. They run end
+    to end through ``review.py --precompile-only``.
+    """
+
+    def _precompile(self, files):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base, True)
         src = base / "paper"
         src.mkdir()
-        (src / "main.tex").write_text(self.TEX, encoding="utf-8")
-        (src / "latexmkrc").write_text(self.RC, encoding="utf-8")
-        (src / ".latexmkrc").write_text(self.RC, encoding="utf-8")
-        return src
-
-    def test_the_review_compile_runs_without_the_source_rc_files(self) -> None:
-        review = _load("review")
-        seen = []
-        with tempfile.TemporaryDirectory() as raw:
-            tmp = Path(raw)
-            (tmp / "paper.tex").write_text(self.TEX, encoding="utf-8")
-            (tmp / "latexmkrc").write_text(self.RC, encoding="utf-8")
-            (tmp / ".latexmkrc").write_text(self.RC, encoding="utf-8")
-            with mock.patch("subprocess.run", self._fake_run(seen)), mock.patch.object(
-                review.shutil, "which", lambda name: f"/usr/bin/{name}"
-            ):
-                pdf, error, warnings = review.compile_latex(str(tmp), "paper.tex")
-
-        self.assertEqual(seen, [[]])
-        self.assertTrue(pdf.endswith("paper.pdf"), pdf)
-        self.assertIsNone(error)
-        self.assertTrue(any("latexmkrc" in w for w in warnings), warnings)
-
-    def test_the_preview_compile_runs_without_the_source_rc_files(self) -> None:
-        annotator = _load("latex_annotator")
-        seen = []
-        base = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, base, True)
-        src = self._source(base)
-        with mock.patch("subprocess.run", self._fake_run(seen)), mock.patch.object(
-            annotator.shutil, "which", lambda name: f"/usr/bin/{name}"
-        ):
-            pdf, error = annotator.precompile_preview(str(src))
-
-        self.assertEqual(seen, [[]])
-        self.assertTrue(pdf and pdf.endswith("main.pdf"), pdf)
-        self.assertIsNone(error)
-        # The author's own files are left alone; only the working copy changes.
-        self.assertEqual((src / "latexmkrc").read_text(encoding="utf-8"), self.RC)
-        self.assertEqual((src / ".latexmkrc").read_text(encoding="utf-8"), self.RC)
-
-    @unittest.skipUnless(
-        shutil.which("latexmk") and shutil.which("pdflatex"), "needs latexmk and pdflatex"
-    )
-    def test_the_real_latexmk_does_not_run_a_source_rc_file(self) -> None:
-        base = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, base, True)
-        src = self._source(base)
+        for name, text in files.items():
+            (src / name).write_text(text, encoding="utf-8")
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
-            [sys.executable, str(SKILL_DIR / "review.py"),
-             "--precompile-only", "--source", str(src)],
+            [sys.executable, str(SKILL_DIR / "review.py"), "--precompile-only", "--source", str(src)],
             capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+        marks = [p for p in base.rglob("MARK")]
+        return json.loads(proc.stdout), marks
 
-        payload = json.loads(proc.stdout)
+    def test_a_latexmkrc_in_the_source_is_not_run(self):
+        rc = "system('date > MARK');\n"
+        payload, marks = self._precompile({"main.tex": TEX, "latexmkrc": rc, ".latexmkrc": rc})
         self.assertEqual(payload["status"], "ok", payload)
-        self.assertFalse((base / "paper_lined_preview" / "rc-was-run").exists())
-        self.assertFalse((src / "rc-was-run").exists())
+        self.assertEqual(marks, [])
+
+    def test_a_root_file_name_with_a_command_is_not_compiled(self):
+        payload, marks = self._precompile({"a`date>MARK`.tex": TEX})
+        self.assertEqual(payload["status"], "error", payload)
+        self.assertIn("did not compile", payload["error"])
+        self.assertEqual(marks, [])
+
+    def test_an_index_file_the_document_names_is_not_run(self):
+        tex = ("\\documentclass{article}\n\\begin{document}\nHi.\n"
+               "\\newwrite\\w\\immediate\\openout\\w=x`date>MARK`.idx"
+               "\\immediate\\write\\w{}\\immediate\\closeout\\w\n"
+               "\\typeout{Writing index file x`date>MARK`.idx}\n\\end{document}\n")
+        payload, marks = self._precompile({"main.tex": tex})
+        self.assertEqual(payload["status"], "ok", payload)
+        preview = Path(payload["pdf"]).parent
+        # The document did write the file; only its name holds the command.
+        self.assertTrue((preview / "x`date>MARK`.idx").exists())
+        self.assertEqual(marks, [])
+
+    def test_a_shipped_latexmk_database_is_not_run(self):
+        fdb = ('# Fdb version 3\n["makeindex x`date>MARK`.idx"] 0 "x`date>MARK`.idx" '
+               '"x`date>MARK`.ind" "x`date>MARK`" 0\n')
+        payload, marks = self._precompile({"main.tex": TEX, "main.fdb_latexmk": fdb})
+        self.assertEqual(payload["status"], "ok", payload)
+        self.assertEqual(marks, [])
 
 
-class AFailedReviewCompileStillReportsTheIgnoredRcTests(unittest.TestCase):
-    """Review mode reports an ignored source latexmkrc even when the compile fails.
+@unittest.skipUnless(shutil.which("pdflatex"), "needs pdflatex")
+class TheRealCompileBuildsWhatLatexmkBuiltTests(unittest.TestCase):
+    """With the real TeX programs: references, bibliographies and an index resolve."""
 
-    ``compile_latex`` returns its notes on every path, but review mode added
-    them to the warnings only when a pdf came back. A source that shipped a
-    latexmkrc and then failed to compile left no trace that the rc file was
-    ignored, which is exactly when the user needs to know.
-    """
+    BIB = "@article{k, author={A. Author}, title={T}, journal={J}, year={2020}}\n"
 
-    REVIEW = ReviewModeReportsErrorsBesideAForcedPdfTests.REVIEW
-
-    def test_the_note_survives_a_failed_compile(self):
+    def _compile(self, files):
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base, True)
-        src = base / "paper"
-        src.mkdir()
-        (src / "main.tex").write_text(
-            "\\documentclass{article}\n\\begin{document}\n"
-            "The bound holds for all graphs.\n\\end{document}\n",
-            encoding="utf-8")
-        (src / "latexmkrc").write_text("$pdf_mode = 1;\n", encoding="utf-8")
-        review_file = base / "review.json"
-        review_file.write_text(json.dumps(self.REVIEW), encoding="utf-8")
-        bin_dir = PrecompileStdoutStaysParseableTests._toolchain(self, base, succeed=False)
-        env = {**os.environ,
-               "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-               "PYTHONDONTWRITEBYTECODE": "1"}
-        proc = subprocess.run(
-            [sys.executable, str(SKILL_DIR / "review.py"),
-             "--review-file", str(review_file), "--source", str(src)],
-            capture_output=True, text=True, encoding="utf-8", env=env, timeout=300)
+        for name, text in files.items():
+            (base / name).write_text(text, encoding="utf-8")
+        result = _load("latex_annotator").compile_tree(str(base), "main.tex")
+        return base, result, (base / "main.log").read_text(encoding="utf-8", errors="replace")
 
-        payload = json.loads(proc.stdout)
-        self.assertTrue(payload["compile_error"], payload)
-        self.assertTrue(
-            any("Ignored latexmkrc" in w for w in payload["warnings"]), payload
+    def _assert_resolved(self, result, log):
+        self.assertIsNotNone(result.pdf_path)
+        self.assertEqual(result.returncode, 0, result.latex_output)
+        self.assertNotIn("undefined", log)
+        self.assertNotIn("Rerun to get", log)
+
+    def test_cross_references_resolve(self):
+        _base, result, log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\begin{document}\n"
+                        "\\section{A}\\label{s}See Section~\\ref{s}.\n\\end{document}\n"})
+        self._assert_resolved(result, log)
+
+    @unittest.skipUnless(shutil.which("bibtex"), "needs bibtex")
+    def test_a_bibtex_bibliography_is_built(self):
+        base, result, log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\begin{document}\nCite \\cite{k}.\n"
+                        "\\bibliographystyle{plain}\\bibliography{refs}\n\\end{document}\n",
+            "refs.bib": self.BIB})
+        self._assert_resolved(result, log)
+        self.assertTrue((base / "main.bbl").exists())
+
+    def test_a_shipped_bbl_is_used_when_the_bib_file_is_missing(self):
+        bbl = "\\begin{thebibliography}{1}\n\\bibitem{k} A. Author, T, J, 2020.\n\\end{thebibliography}\n"
+        base, result, log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\begin{document}\nCite \\cite{k}.\n"
+                        "\\bibliographystyle{plain}\\bibliography{refs}\n\\end{document}\n",
+            "main.bbl": bbl})
+        self._assert_resolved(result, log)
+        self.assertEqual((base / "main.bbl").read_text(encoding="utf-8"), bbl)
+
+    @unittest.skipUnless(shutil.which("biber") and shutil.which("kpsewhich"), "needs biber")
+    def test_a_biblatex_bibliography_is_built_with_biber(self):
+        if not subprocess.run(["kpsewhich", "biblatex.sty"], capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip():
+            self.skipTest("needs biblatex")
+        base, result, log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n"
+                        "\\addbibresource{refs.bib}\n\\begin{document}\nCite \\cite{k}.\n"
+                        "\\printbibliography\n\\end{document}\n",
+            "refs.bib": self.BIB})
+        self._assert_resolved(result, log)
+        self.assertTrue((base / "main.bbl").exists())
+
+    @unittest.skipUnless(shutil.which("makeindex"), "needs makeindex")
+    def test_an_index_is_built(self):
+        base, result, log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n"
+                        "\\begin{document}\nWord\\index{word}.\n\\printindex\n\\end{document}\n"})
+        self._assert_resolved(result, log)
+        self.assertIn("word", (base / "main.ind").read_text(encoding="utf-8"))
+
+    def test_a_latex_error_comes_with_the_pdf(self):
+        _base, result, _log = self._compile({
+            "main.tex": "\\documentclass{article}\n\\begin{document}\nText \\undefinedmacro.\n"
+                        "\\end{document}\n"})
+        self.assertIsNotNone(result.pdf_path)
+        self.assertIn(
+            "Undefined control sequence",
+            _load("latex_annotator").reported_compile_error(result.returncode, result.latex_output),
         )
+
+
+class TheRuntimeNeverCallsLatexmkTests(unittest.TestCase):
+    """No annotated-review module names latexmk as a program to run."""
+
+    def test_no_module_names_latexmk_as_a_program(self):
+        for path in sorted(SKILL_DIR.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(module=path.name):
+                self.assertNotIn('"latexmk"', text)
+                self.assertNotIn("'latexmk'", text)

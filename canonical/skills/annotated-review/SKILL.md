@@ -134,7 +134,7 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
 ## Output rule
 
 Companion review artifacts are still useful even if LaTeX compilation fails. Report the best available artifact and any compile error explicitly.
-The compile ignores a `.latexmkrc` or `latexmkrc` in the source tree, because latexmk would run it as Perl code; a source that relies on one may compile differently, and review mode says so in its warnings.
+The compile runs pdflatex, and Biber or BibTeX and makeindex when the document needs them, itself: without latexmk and without a shell, with LaTeX's restricted shell escape on. A `latexmkrc` in the source tree and the user's own latexmk settings have no effect. Biber or BibTeX runs only when every declared `.bib` file is found; otherwise the shipped `.bbl` is used. Only the main index and the bibliography of the main `.aux` file are built. A root file whose name holds characters other than ASCII letters, digits, `.`, `_` and `-`, or starts with `-`, is not compiled. This does not make compiling someone else's source safe: the restricted shell escape stays on, and Biber evaluates the replacement text of a document's source maps as Perl code.
 Final review or annotation artifacts should include `style_profile_ref`,
 `policy_hash`, `active_overlays`, `active_requirement_ids`, and
 `style_applied`; a bare

@@ -101,24 +101,24 @@ def compile_latex(
     annotated_dir: str,
     root_tex_name: str,
 ) -> Tuple[Optional[str], Optional[str], List[str]]:
-    """Run latexmk. Returns (pdf_path_or_none, error_or_none, warnings_list)."""
+    """Compile with pdflatex, without latexmk. Returns (pdf_path_or_none, error_or_none, warnings_list)."""
     import subprocess
 
-    if not (
-        shutil.which("pdflatex")
-        or shutil.which("lualatex")
-        or shutil.which("xelatex")
-    ):
-        return None, "engine not found", []
+    from latex_annotator import (
+        COMPILE_TIMEOUT,
+        compile_tree,
+        reported_compile_error,
+        unsafe_root_name_error,
+    )
 
-    latexmk = shutil.which("latexmk")
-    if not latexmk:
-        return None, "latexmk not found", []
-
-    from latex_annotator import remove_source_rc_files, reported_compile_error
+    refusal = unsafe_root_name_error(root_tex_name)
+    if refusal:
+        return None, refusal, []
+    if not shutil.which("pdflatex"):
+        return None, "pdflatex not found", []
 
     log_path = os.path.join(annotated_dir, "compile.log")
-    pdf_name = root_tex_name.replace(".tex", ".pdf")
+    pdf_name = root_tex_name[: -len(".tex")] + ".pdf"
     pdf_path = os.path.join(annotated_dir, pdf_name)
     # annotated_dir is this tool's own copy of the source tree, so a pdf already
     # in it came from the source, such as a template's committed preview, not
@@ -129,35 +129,24 @@ def compile_latex(
             os.remove(pdf_path)
     except OSError as e:
         return None, f"could not remove the copied {pdf_name} before compiling: {e}", []
-    try:
-        ignored_rc = remove_source_rc_files(annotated_dir)
-    except OSError as e:
-        return None, f"could not remove the source tree's latexmk rc file before compiling: {e}", []
-    notes = [
-        f"Ignored {name} from the source tree: latexmk would run it as Perl code"
-        for name in ignored_rc
-    ]
 
-    # -g: the copy carries latexmk's record of the source's last build, and
-    # after a failed build latexmk would otherwise decline to run again.
     try:
-        result = subprocess.run(
-            [latexmk, "-pdf", "-g", "-interaction=nonstopmode", "-f", root_tex_name],
-            cwd=annotated_dir,
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-        )
+        result = compile_tree(annotated_dir, root_tex_name)
     except subprocess.TimeoutExpired:
-        return None, "compile timed out after 120s", []
+        return None, f"compile timed out after {COMPILE_TIMEOUT}s", []
     except Exception as e:
         return None, f"compile failed: {e}", []
 
-    log_content = result.stdout + result.stderr
     with open(log_path, "w", encoding="utf-8") as f:
-        f.write(log_content)
+        f.write(result.log)
 
-    if os.path.exists(pdf_path):
-        warnings = extract_latex_warnings(log_content)
-        return pdf_path, reported_compile_error(result.returncode, log_content), notes + warnings
+    if result.pdf_path:
+        warnings = extract_latex_warnings(result.log)
+        return (
+            pdf_path,
+            reported_compile_error(result.returncode, result.latex_output),
+            result.warnings + warnings,
+        )
 
     # Fatal error — attempt auto-fix and retry once
     error = extract_compile_error(log_path)
@@ -165,17 +154,14 @@ def compile_latex(
     if fixed:
         # A retry killed by its timeout can leave a partly written pdf behind.
         retry_error = "auto-fix retry did not finish"
+        retry_warnings: List[str] = []
         try:
-            result2 = subprocess.run(
-                [latexmk, "-pdf", "-g", "-interaction=nonstopmode", "-f", root_tex_name],
-                cwd=annotated_dir,
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-            )
-            log2 = result2.stdout + result2.stderr
-            retry_error = reported_compile_error(result2.returncode, log2)
+            retry = compile_tree(annotated_dir, root_tex_name)
+            retry_error = reported_compile_error(retry.returncode, retry.latex_output)
+            retry_warnings = retry.warnings
             try:
                 with open(log_path, "a", encoding="utf-8") as f:
-                    f.write("\n--- AUTO-FIX RETRY ---\n" + log2)
+                    f.write("\n--- AUTO-FIX RETRY ---\n" + retry.log)
             except OSError:
                 # The log records the retry; it does not decide it. A full disk
                 # here used to discard a pdf the retry had actually produced and
@@ -184,9 +170,9 @@ def compile_latex(
         except Exception:
             pass
         if os.path.exists(pdf_path):
-            return pdf_path, retry_error, notes + [f"Auto-fix applied: {fixed}"]
+            return pdf_path, retry_error, retry_warnings + [f"Auto-fix applied: {fixed}"]
 
-    return None, error, notes
+    return None, error, result.warnings
 
 
 # ---------------------------------------------------------------------------
@@ -334,12 +320,15 @@ def main() -> None:
             sys.exit(1)
         _progress("Pre-compiling with line numbers...")
         from latex_annotator import precompile_preview
-        pdf_path, error = precompile_preview(args.source)
+        compile_warnings: List[str] = []
+        pdf_path, error = precompile_preview(args.source, compile_warnings)
         if pdf_path:
             envelope = {"status": "ok", "action": "precompile", "pdf": pdf_path}
             if error:
-                # latexmk -f wrote the pdf past errors; say so next to it.
+                # pdflatex in nonstop mode wrote the pdf past errors; say so next to it.
                 envelope["compile_error"] = error
+            if compile_warnings:
+                envelope["warnings"] = compile_warnings
             _output(envelope)
             # The path is already in the envelope above. Printing it again on
             # stdout made the success case the only one a caller could not parse
@@ -435,13 +424,13 @@ def main() -> None:
                 root_tex_name = os.path.basename(root_tex)
                 _progress(f"Compiling annotated LaTeX ({root_tex_name})...")
                 pdf_path, err, compile_warnings = compile_latex(annotated_dir, root_tex_name)
-                # Kept on failure too: they include any source rc file the compile ignored.
+                # Kept on failure too: they include a bibliography or index tool that failed.
                 warnings.extend(compile_warnings)
                 if pdf_path:
                     outputs["latex_pdf"] = pdf_path
                     _progress(f"Annotated PDF: {pdf_path}")
                     if err:
-                        # latexmk -f wrote the pdf past errors; report them.
+                        # pdflatex in nonstop mode wrote the pdf past errors; report them.
                         compile_error = err
                         warnings.append(f"LaTeX reported errors; the PDF may be incomplete: {err}")
                 else:
