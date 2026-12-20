@@ -14,6 +14,21 @@ change but the intended claims must stay controlled.
 Do not use this as an AI detector. This is a procedural workflow for preserving
 claims through drafting and revision.
 
+For a mathematical manuscript, apply the checks under Signs Of Unchecked Or
+Machine-Written Text in `math-manuscript-style.md` in every drafting and
+revision pass, without waiting for the author to ask. If that file or section
+is unavailable, say so and do not reconstruct the checks from memory.
+
+A request to make text read less like machine-written text is a writing-quality
+request: apply the active style rules, the claim audit and those checks. Do not
+estimate how machine-like the text is. By default, do not use a detector's
+score, add errors, slang, inconsistencies or look-alike or invisible
+characters, cycle synonyms, paraphrase in bulk, or remove a watermark; if the
+author asks for one of these, state its risk first and then follow the
+author's decision.
+Never invent details that are not in the draft, help evade similarity checks,
+or hide a use of AI that the venue requires to be disclosed, whoever asks.
+
 ## Trigger Examples
 
 - draft this section from notes

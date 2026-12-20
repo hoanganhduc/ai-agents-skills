@@ -120,6 +120,18 @@ Literal replacement text is not accepted merely because it is smoother. The
 parent must check it against the claim ledger, citation evidence, and active
 requirements.
 
+A recommendation made only to improve wording, including one aimed at text
+that reads as machine-written, leaves statements, hypotheses, quantifiers,
+formulas, numbers, citations and cross-references unchanged. For a
+mathematical manuscript, the full list of what stays frozen, and the checks to
+apply, are under Signs Of Unchecked Or Machine-Written Text in
+`math-manuscript-style.md`; if that file or section is unavailable, say so and
+do not reconstruct the checks from memory. Such a recommendation judges each
+instance instead of applying one repair throughout, does not flag a phrase or
+structure that the user's instructions, the active style profile or an overlay
+prescribes, and gives no numeric score. In its Requirement IDs column, cite the
+related existing requirement, or else the section name.
+
 ## Parent Decision
 
 Parent acceptance is outside the packet.

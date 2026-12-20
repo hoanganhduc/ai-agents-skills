@@ -535,6 +535,12 @@ class WritingStyleSystemTests(unittest.TestCase):
         ):
             self.assertIn(needle, writing_review)
 
+        signs = "Signs Of Unchecked Or Machine-Written Text"
+        self.assertIn(f"## {signs}\n", math)
+        draft_writing = (REPO_ROOT / "canonical/skills/draft-writing/SKILL.md").read_text(encoding="utf-8")
+        for pointer_text in (draft_writing, writing_review):
+            self.assertIn(f"{signs} in `math-manuscript-style.md`", " ".join(pointer_text.split()))
+
     def test_review_consumers_reference_the_shared_recommendation_contract(self) -> None:
         consumers = (
             "canonical/skills/draft-writing/SKILL.md",

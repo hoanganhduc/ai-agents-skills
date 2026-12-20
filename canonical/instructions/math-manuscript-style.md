@@ -727,7 +727,8 @@ search the source for the violations a search can find, such as a bare `\ref`,
 a comment left in a submission source, or a leftover author note. After
 editorial, copyediting, or production changes, recheck equations, citations,
 cross-references, captions, and the claim ledger. Polished prose is not
-evidence that the mathematics survived the edit.
+evidence that the mathematics survived the edit. In the correctness and prose
+passes, also apply the checks under Signs Of Unchecked Or Machine-Written Text.
 
 Just before submitting, read the venue's current policy on the use of AI for
 the track concerned, from the venue's own pages, and record the source and the
@@ -736,6 +737,142 @@ forbids; the author decides on any disclosure and supplies its wording.
 
 After the last edit, prepare the abstract for the arXiv and submission-system
 fields from the final source, and check it against the final PDF.
+
+## Signs Of Unchecked Or Machine-Written Text
+
+Apply these checks whenever a mathematical manuscript is drafted, revised or
+reviewed; the author does not need to ask for them. Most of these signs mark
+text that nobody checked, and a referee reads such text as careless. The checks
+do not estimate how machine-like a text is and promise nothing about detectors:
+in the only benchmark published by December 2026, a detector calibrated for
+mathematical text caught most machine-written proofs, whether or not they were
+correct. Report each sign as the defect it is, never as evidence of how the
+text was produced.
+
+### Mathematical Signs
+
+These signs are errors. Fix them by checking the mathematics, not by rewording
+the sentence that shows them. Each such fix changes a claim: propose it to the
+author through the claim ledger, and treat an agent's own check of a proof as a
+screen, not a verdict.
+
+- A reference that cannot be traced, or a citation that does not say what the
+  text attributes to it. Check each one as described under Before Submitting,
+  and never let an agent generate a reference or describe a cited work from
+  memory: an invented reference looks exactly like a real one.
+- `clearly`, `trivially`, `it is easy to see`, or another phrase that leaves a
+  step to the reader, such as `one can verify that`, over a step that is long
+  or false. Write the step out, or say why it is routine. The phrase tells the
+  reader to stop checking exactly where checking is needed.
+- A general claim drawn from small cases, or a method that is announced and
+  never carried out. Give the general argument, state the claim as a
+  conjecture, or restrict it to the cases checked.
+- A crucial hypothesis that the proof never uses in an essential way, or a
+  hypothesis that the proof uses but the statement does not state. Compare
+  each statement with its proof; an argument that never uses a crucial
+  hypothesis usually proves too much.
+- A claim whose status is unclear. Say once whether it is proved, cited,
+  conjectured, heuristic, or checked by computation, and whether a computation
+  is exact or numerical. Write `first` or `novel` only when a recorded
+  literature search supports it, and `This completes the proof` only when the
+  proof is complete.
+- One object with several names, one symbol with several meanings, or a symbol
+  used before its definition. Keep a notation list: a reader who meets a second
+  name assumes a second object.
+- A quantifier that a revision may have changed. Apply the rules under
+  Quantifiers and the rule on logical symbols under Prose Carries The
+  Argument. After each revision, compare the logical words, such as `every`,
+  `some`, `only if` and `at most`, and each strict or non-strict inequality,
+  with the previous version.
+- Leftover chat text, such as a reply to the user (`Here is the revised
+  proof`) or a note to or from a language model. Remove it and reread the
+  passage around it, which has probably not been checked either.
+
+### Prose Signs
+
+Fix these by rewording, and only after freezing what the wording must not
+change: the statements of theorems, propositions, lemmas, corollaries and
+definitions; formulas; hypotheses, quantifiers and their order; graph classes,
+parameters, problem names and technical terms; numbers, bounds and running
+times; citation keys and where each citation sits; labels and
+cross-references; inferential connectives; the order of proof steps; and the
+case structure. An edit that touches any of them is a mathematical change and
+needs the author's approval. Take any content that a fix needs and the draft
+lacks, such as an example, an open problem or a source, from the author or a
+checked record.
+
+- An opener that only announces importance, such as `It is important to note
+  that` or `plays a crucial role`. Keep the statement and drop the shell, but
+  keep a phrase that carries information, such as one that announces an
+  omitted step.
+- Promotional words about the paper's own results, such as `pivotal`,
+  `groundbreaking` or `paves the way`. State the result itself, with its graph
+  class, parameters, bound or complexity class, and let the reader judge it.
+- A trailing participial comment, such as `, highlighting ...` or `, showing
+  that ...`. Propose to the author a connective that names the inference,
+  such as `Hence,`, keeping its direction; drop a clause that only comments.
+- A connective that does not name the relation it marks. `Moreover` adds a
+  fact, `Hence` and `Therefore` give a consequence, and `However` marks a
+  contrast. Propose a corrected connective to the author, because changing an
+  inferential connective changes the argument. Do not delete one because the
+  paragraph seems to flow without it.
+- Stacked hedges, such as `may possibly` or `could potentially`. Keep one
+  hedge of the same strength; a claim whose status is unclear is a
+  Mathematical Sign. A proved statement takes no hedge of certainty, but keep a
+  qualifier that limits the claim, such as `essentially` or `roughly speaking`.
+- Vague attribution, such as `studies show` or `experts argue`. Cite the
+  specific source, checked as above.
+- Generic motivation, or a conclusion that summarizes the paper section by
+  section or ends on vague future work. Give a concrete, named example, and
+  state each open problem precisely.
+- A sentence that restates the statement just given in other words and adds no
+  interpretation. Cut it, or turn it into a sentence about the role of the
+  statement; keep a definition that is stated twice on purpose.
+- Chat formatting left in a `.tex` source, such as `**`, `###`, bold-label
+  lists in place of an argument, or generic headings. Follow the author's or
+  the venue's LaTeX conventions.
+- Uniformity created by the revision itself: one repair applied the same way
+  everywhere, or sentences of the same length and shape. Judge each instance
+  on its own, vary sentence length only where the logic calls for it, and never
+  vary wording where terms, notation or parallel content must match.
+
+### Conventions To Keep
+
+Do not flag a phrase or structure that the user's instructions, the active
+style profile or an overlay prescribes, even when a generic list of
+machine-writing signs includes it. This covers the organization paragraph that
+ends the introduction, a section opening that says what appears in the section,
+a lead-in before a statement, a proof-strategy sentence, `Moreover`, `Thus` and
+`In particular`, a definition stated twice on purpose, parallel wording for
+parallel content, a formal register, bold case headings, the one-sentence
+restatement of the main result in the conclusion, `As far as we know`, and
+`we prove`. These conventions predate language models and help the reader.
+Check only that each one carries content: an organization paragraph says what
+each section contains, a strategy sentence names a method that the proof then
+carries out, a phrase that leaves a step to the reader stands over a short,
+true step, and `As far as we know` rests on a recorded literature search.
+
+### Tactics To Avoid
+
+By default, do not use any of these to make a draft look human-written:
+inserting errors or typos; adding an informal register, slang, humor or
+opinions that the author did not express; inserting look-alike or invisible
+characters; cycling synonyms or paraphrasing in bulk; using a detector's score
+to revise, select or accept text; or removing a watermark. Each one either
+changes the mathematics or misleads the reader. If the author asks for one
+anyway, first state its risk to the mathematics and to the reader, and say that
+an online detector receives the text it scores; then follow the author's
+decision.
+
+Never invent details, such as a constant, bound, example or citation; never
+help evade similarity or plagiarism checks; and never hide a use of AI that the
+venue requires to be disclosed. These are research misconduct rather than
+writing choices: decline them and say why, whoever asks.
+
+A pass that makes a draft read less like machine-written text is itself
+AI-assisted editing, which some venues require to be disclosed. Record what the
+pass changed, so that the author can decide, and apply the AI-policy check
+under Before Submitting.
 
 ## LaTeX Manuscripts
 
