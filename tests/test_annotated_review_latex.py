@@ -1029,6 +1029,9 @@ def _alive(pid):
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        # Reaped since the kill() above; a system without /proc cannot tell.
+        return not os.path.exists("/proc/self/stat")
     except OSError:
         return True
 
