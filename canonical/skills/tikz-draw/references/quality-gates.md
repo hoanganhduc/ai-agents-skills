@@ -69,6 +69,13 @@ Review dimensions:
   shorten wording only with the user's approval
 - grayscale: in a manuscript-facing figure, structure and text stay readable in
   grayscale at the placed size
+- enlargement: when a figure is enlarged, scale node sizes with the coordinates
+  so that vertices are not left undersized, and keep fonts consistent with the
+  manuscript's other figures; a brace or other marker spans exactly the objects
+  it marks and sits next to them; labels that correspond across panels share a
+  baseline, and corresponding labels or markers on opposite sides of a figure
+  also share a baseline; document-facing output must contain the `adjustbox`
+  environment wrapper, and bare `scale=` is not the main width-fit strategy
 - declared symmetry-contract satisfaction is required for strict approval
 
 Verdicts:

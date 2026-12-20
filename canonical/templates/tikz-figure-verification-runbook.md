@@ -58,7 +58,7 @@ each iteration and record findings in the ledger.
 |---|---|---|
 | Overlap | nodes/labels/edges overlapping or touching; text over lines | `tikz-draw verify-semantic` -> `overlap_status` (shapely geometry) |
 | Wrong meaning | edge direction, missing/extra nodes, wrong labels, semantics not matching the intent | fresh-agent meaning check + `verify-semantic` / family verifiers |
-| Bad layout | misalignment, uneven spacing, unnecessary edge crossings, poor aspect ratio, off-canvas/clipped content | `tikz-draw verify-design` -> `design_status` + fresh-agent visual check |
+| Bad layout | misalignment, uneven spacing, unnecessary edge crossings, poor aspect ratio, off-canvas/clipped content, vertices left undersized in an enlarged drawing, a brace or marker away from what it marks, different baselines for corresponding labels across panels, different baselines for corresponding labels or markers on opposite sides of a figure | `tikz-draw verify-design` -> `design_status` + fresh-agent visual check |
 | Label/edge collision | labels colliding with edges or nodes; ambiguous anchor placement | `verify-semantic` + visual check |
 | Arrow ambiguity | unclear direction, wrong arrowhead, ambiguous source/target | fresh-agent meaning check |
 | Legibility | font too small for target context (for a manuscript figure, at the scale at which it is placed in the compiled manuscript), low contrast, a manuscript figure unreadable in grayscale, adjustbox width not fitting | fresh-agent visual check |

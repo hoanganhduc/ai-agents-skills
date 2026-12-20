@@ -3,7 +3,7 @@
   "overlay_version": "2026-09-14",
   "overlay_ref": "canonical/instructions/math-manuscript-style.md",
   "base_policy_ref": "canonical/instructions/writing-style-settings.md",
-  "content_hash": "sha256:ab299dedacb1139f43cc92e1fe5c97f6c99fb362a1577e547b6c23e937beadbd",
+  "content_hash": "sha256:cc7d8d4be8eeab243d2449e41427185ae6ee460600c122e2481c98618e9c89b4",
   "requirements": [
     {
       "id": "WS-MATH-0001",

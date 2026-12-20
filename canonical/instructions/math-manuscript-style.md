@@ -53,10 +53,35 @@ a review for that service.
 Define every nonstandard concept and every piece of notation before first use.
 A domain overlay may admit a basic field-standard term without an explicit
 definition only after its standard meaning and notation have been checked; if
-conventions vary or the intended meaning is narrower, define it locally. Put
-concepts or notation used many times in preliminaries. Define one-use concepts
-locally just before they are needed. Do not define notation inside a theorem,
-lemma, proposition, or corollary statement.
+conventions vary or the intended meaning is narrower, define it locally.
+
+Place each definition by where the concept is used. Unless the author or the
+project settings ask for a different arrangement, use this default:
+
+- a concept used in several sections of the paper goes in the preliminaries,
+  even if it is used only a few times; shared notation goes there only when it
+  prevents ambiguity or reduces real repetition later;
+- a concept used only within one section, whether in one paragraph, in one
+  proof, or in several places of that section, is defined at its first use, or
+  as close before it as the restrictions below allow, however often it is used;
+  if it is used only a few times, its definition is recalled briefly at each
+  later use far from it.
+
+Defining a shared concept once in the preliminaries is the reduction of
+repetition that the selectivity rule under Sections And Preliminaries asks
+for. An informal explanation in the introduction or proof overview does not
+replace the formal definition: when the overview uses a term before its formal
+definition, it explains the term informally at that point, and the formal
+definition is placed by the rules above. If that explanation states the
+defining condition, it is the term's first introduction for emphasis, as
+described below. Do not define notation inside a theorem, lemma, proposition,
+or corollary statement, and do not leave a definition inside a proof when any
+text outside that proof also uses it.
+
+Explain what an important concept means; see also the rule below on stating an
+important definition twice. When a concept comes from earlier work, cite that
+work. Prefer an existing concept to a new one, as described under Terminology
+And Jargon.
 
 Define each variable, at least informally, where it first appears. A reader who
 meets an undefined symbol stops reading and starts searching.
@@ -89,6 +114,11 @@ Use one notation for one thing, and one thing for one notation. If indices run
 $1 \le j \le n$ in one place, do not switch to $1 \le k \le n$ elsewhere without a
 reason. Reusing a symbol for two meanings costs the reader more than any saving
 in letters.
+
+A proof may reuse a local name for a new object only as a narrow exception to
+this rule, and it must say so where the new meaning begins, as in "Let $L$ now
+denote ...". When a local abbreviation such as $p = p_j$ is used again far from
+where it was introduced, repeat it there.
 
 ## Notation Economy
 
@@ -211,6 +241,10 @@ modify any later one, so the reader has to try the combinations.
 Settle terminology once and keep it. Choosing between "vertex" and "node", or
 between "nonnegative" and "non-negative", is less important than making the
 same choice every time.
+
+Once a concept is defined, write the proofs that use it in the terms and
+notation of its definition. A paraphrase makes the reader check that it means
+the same thing as the definition.
 
 Preserve distinctions that the language still makes: "imply" is not "infer",
 "maximal" is not "maximum", "distinct" is not "unique". A lost distinction
@@ -475,6 +509,26 @@ least once, with `\cref`, in the passage that interprets it.
 When panels show successive configurations of one object, such as the steps of
 a reconfiguration sequence, draw every panel with the same layout and vertex
 positions, so that only the change differs.
+
+Refer to the parts of a figure by the objects they show, such as "the vertices
+of $X$", not by their position, such as "the middle row".
+
+Every label drawn in a figure names an object that the body text near the
+figure introduces; for a panel letter, introduce the panel by what it shows. A
+sentence in the caption alone is not enough. An object already introduced in
+that nearby text needs no second introduction.
+
+Use one visual convention for one meaning across all figures of a paper, and
+state the convention in the captions. By default, draw a token as a dot inside
+its vertex circle. Keep label sizes consistent across the panels and figures of
+the paper at their placed size.
+
+Place every figure and table with `[ht]`. Do not put a float environment in the
+middle of a paragraph in the source; place it just after that paragraph, so
+that the paragraph is not split.
+
+Make every figure readable in black and white; do not let color alone carry a
+distinction.
 
 ## Abstracts
 

@@ -203,6 +203,63 @@ class WritingStyleSystemTests(unittest.TestCase):
                 self.assertTrue((INSTRUCTIONS / sidecar).exists())
                 self.assertTrue((SCHEMAS / schema).exists())
 
+    def test_project_settings_section_schema_and_workflow_agree(self) -> None:
+        schema = json.loads(
+            (SCHEMAS / "project-settings.schema.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            schema["properties"]["schema_version"]["const"],
+            "writing-style.project-settings.v1",
+        )
+        self.assertEqual(
+            set(schema["properties"]["comment_policy"]["enum"]),
+            {"preserve-in-drafts", "no-comments"},
+        )
+        override = schema["properties"]["overrides"]["items"]
+        self.assertEqual(
+            set(override["required"]),
+            {"requirement", "change", "authority", "scope", "reason", "approved_by", "date"},
+        )
+
+        settings = (INSTRUCTIONS / "writing-style-settings.md").read_text(encoding="utf-8")
+        self.assertIn("project-settings", heading_slugs(settings))
+        flat = " ".join(settings.split())
+        self.assertIn("canonical/schemas/writing-style/project-settings.schema.json", flat)
+        self.assertIn("how to handle LaTeX comments and superseded text", flat)
+        self.assertIn("a later instruction from the user takes precedence over it", flat)
+
+        workflow = (
+            REPO_ROOT / "canonical" / "skills" / "draft-writing" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Project Settings", workflow)
+
+        example = {
+            "schema_version": "writing-style.project-settings.v1",
+            "project": "example-paper",
+            "project_paths": ["/home/user/papers/example"],
+            "comment_policy": "no-comments",
+            "comment_policy_source": "user",
+            "overrides": [
+                {
+                    "requirement": "math-manuscript-style.md#sections-and-preliminaries",
+                    "change": "Keep the italic run-in labels of the proof overview.",
+                    "authority": "the user's request",
+                    "scope": "Section 1.3",
+                    "reason": "A co-author's text that the user kept.",
+                    "approved_by": "user",
+                    "date": "2026-12-20",
+                }
+            ],
+            "updated": "2026-12-20",
+        }
+        self.assertLessEqual(set(schema["required"]), set(example))
+        self.assertLessEqual(set(example), set(schema["properties"]))
+        self.assertIn(example["comment_policy"], schema["properties"]["comment_policy"]["enum"])
+        self.assertRegex(example["project"], schema["properties"]["project"]["pattern"])
+        for row in example["overrides"]:
+            self.assertEqual(set(row), set(override["required"]))
+            self.assertRegex(row["date"], override["properties"]["date"]["pattern"])
+
     def test_review_overlay_traceability_and_test_ids_are_wired(self) -> None:
         overlay = load_json("canonical/instructions/mathscinet-zbmath-review-style.index.json")
         matrix = load_json("canonical/instructions/writing-style-requirements-matrix.json")

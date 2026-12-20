@@ -32,6 +32,32 @@ final prose is delivered. A finalizable workflow must record at least
 `style_profile_ref`, `policy_hash`, `active_overlays`, `active_requirement_ids`,
 and `style_applied`.
 
+## Project Settings
+
+At the user's request, a project may change a default or make an exception to
+a rule of this policy or its overlays. For example, the user may ask to
+emphasize a term both in the overview and at its formal definition, or to keep
+a co-author's italic run-in labels in a proof overview.
+
+Before the first writing task in a project, look for its settings record. If
+the record is missing or does not say how to handle LaTeX comments and
+superseded text in working drafts, ask the user only that question before
+writing, and record the answer. If the user gives no answer, apply and record
+the default for comments, and leave the other recorded settings in force.
+
+Record any other change or exception when the user asks for it: name the rule
+it affects, and record the authority, reason, approver, target scope, and date
+of the override.
+
+Keep one JSON file per project outside the manuscript repository, so that
+co-authors and shared editors such as Overleaf do not receive it: under
+`~/.local/share/ai-agents-skills/writing-projects/`, or
+`%LOCALAPPDATA%\ai-agents-skills\writing-projects\` on Windows. Check the file
+against `canonical/schemas/writing-style/project-settings.schema.json`. A
+recorded setting is a project instruction under item 1 of Precedence; a later
+instruction from the user takes precedence over it, and the record is then
+updated.
+
 ## Context To Inspect
 
 Before drafting or revising, inspect the relevant draft, notes, source material,
@@ -48,6 +74,16 @@ disturb. Give the follow-up edits for each consequence, so the whole change
 can be approved at once. If a change has no such consequences, say so and say
 what was checked.
 
+When proposing a wording change, show the whole paragraph with the change
+applied, not only the changed sentence: a sentence is judged in its context.
+
+In a document with several authors, check who wrote a passage before editing
+it, with `git blame` for text tracked in Git or the corresponding command for
+text tracked in another version-control system. If another author's text
+contains a mathematical, logical, or grammatical error, rewrite or correct only
+the faulty part. Any other edit to another author's text needs the approval of
+the user as project owner.
+
 ## Claim And Evidence Discipline
 
 Keep claims separate from evidence, assumptions, caveats, and open gaps. Do not
@@ -62,6 +98,12 @@ unsupported claim, together with every change to a caveat or support mapping.
 Remove unsupported additions or obtain explicit acceptance for them. A revision
 is not ready until its caveats and limitations still match the intended
 argument and the claim-level changes are visible.
+
+Do not present a proposal without clear, concrete evidence. Support every
+proposed change, and every claim in a review, report, or reply, with a verbatim
+quotation identified by its line or page, a receipt, or command output, for
+example the exact text to be changed and the text that motivates the change.
+Treat any unsupported claim as unverified.
 
 Purely mechanical edits that cannot alter a claim, such as correcting a typo or
 normalizing whitespace, do not require a claim ledger.
@@ -172,6 +214,12 @@ source carries no LaTeX comments, not even preserved superseded text: before
 delivering such a source, remove the comments, and rely on version control to
 keep the earlier text.
 
+Comment preservation in working drafts is a default: a project's settings may
+instead keep no comments in its working drafts and delete superseded source,
+relying on version control for the earlier text; see Project Settings. The rule
+for camera-ready and submission sources does not change. A `%` that only ends a
+line to suppress a space is not a comment for these rules.
+
 Author-note and to-do macros count as comments here. Before delivering such a
 source, remove each note together with its macro call rather than only
 switching the macro off, and check the compiled PDF for leftover notes. A macro
@@ -188,6 +236,11 @@ remainder when doing so is safe.
 
 State material assumptions, unchecked evidence, and blocked inspection. Use
 `incomplete analysis` when material scope remains uninspected.
+
+When reporting a problem in the source of a typeset document, check the latest
+PDF the user has received, and label the problem as visible in that PDF or as
+source-only. For a visible problem, give the page and the margin line number;
+if the PDF has no line numbers, say so and give the page.
 
 ## Session Updates
 
