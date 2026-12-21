@@ -29,3 +29,20 @@ on uninstall; user-authored hooks are preserved. The hook is fail-open: set
 batch runs use `autoloop_driver.sh`, which sets `AUTOLOOP_DRIVER=1` so the
 interactive hook stands down. See [Architecture](../../docs/architecture.md) for
 the full stop policy and the honest per-target enforcement matrix.
+
+## Writing gate
+
+When the `writing-gate-runtime` skill is selected for install on Linux, macOS
+or WSL, the installer merges three more managed entries into
+`~/.claude/settings.json`, through the same `settings-hook-merge` surface; a
+Windows target gets no hooks. Before a Write, Edit or MultiEdit call on a
+scientific text file (every `.tex` file, and `.md` or `.txt` files in folders
+such as `paper`, `drafts` or `reports`), the gate denies the write until the
+agent has read `writing-style-settings.md`, and for `.tex` also
+`math-manuscript-style.md`, in full in the same session, and names the files to
+read. After the write it returns the mechanical findings to the agent. When the
+context is compacted, the session reads the rules again. Subagents are tracked
+separately. The gate is fail-open, even when its script cannot start; set
+`AAS_WRITING_GATE=off` when starting
+Claude to turn it off. See the `writing-gate-runtime` skill for the scope and
+its limits.

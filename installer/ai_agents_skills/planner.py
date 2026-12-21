@@ -4,6 +4,7 @@ import functools
 import importlib.util
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -356,6 +357,17 @@ def build_plan(
             platform,
             adopt,
             backup_replace,
+        )
+    )
+    actions.extend(
+        writing_gate_hook_actions(
+            root,
+            manifests,
+            runtime_enabled_skills(requested_skills, skill_actions),
+            agents,
+            runtime_profile,
+            runtime_root,
+            platform,
         )
     )
     if not writing_only_upgrade:
@@ -774,6 +786,14 @@ def antigravity_legacy_plugin_actions(
 AUTOLOOP_HOOK_MANAGED_ID = "autoloop-stop"
 AUTOLOOP_HOOK_EVENT = "Stop"
 
+WRITING_GATE_RUNTIME_SKILL = "writing-gate-runtime"
+# (event, managed id, matcher) for the three Claude hooks of the writing gate.
+WRITING_GATE_HOOKS = (
+    ("PreToolUse", "writing-gate-pre-write", "Write|Edit|MultiEdit"),
+    ("PostToolUse", "writing-gate-post-tool", "Read|Write|Edit|MultiEdit"),
+    ("SessionStart", "writing-gate-compact", "compact"),
+)
+
 GROK_COMPAT_MANAGED_ID = "compat-claude"
 GROK_COMPAT_CLAUDE_BODY = "\n".join(
     [
@@ -1070,6 +1090,94 @@ def autoloop_stop_hook_actions(
         grok_action["artifact_name"] = AUTOLOOP_HOOK_MANAGED_ID
         grok_action["runtime_skill"] = "autonomous-research-loop-runtime"
         actions.append(grok_action)
+    return actions
+
+
+def writing_gate_hook_actions(
+    root: Path,
+    manifests: dict[str, Any],
+    skills: list[str],
+    agents: list[AgentTarget],
+    runtime_profile: str,
+    runtime_root: Path | None,
+    platform: str | None,
+) -> list[dict[str, Any]]:
+    """Plan the writing gate's three managed hooks in Claude's settings.json.
+
+    The hooks run the writing-gate runtime, so they are planned only where that
+    runtime is installed in the same run, as for the autoloop Stop hook. Claude is
+    the only target whose hooks can deny a tool call and report it to the agent.
+    """
+    from .json_merge import load_json_object, merge_hook_entry
+    from .runtime import default_runtime_root, resolve_runtime_skills
+    from .state import artifact_signature
+
+    # Only an explicit selection installs the gate: the full runtime profile alone
+    # must not add hooks that deny writes.
+    if WRITING_GATE_RUNTIME_SKILL not in skills:
+        return []
+    runtime_skills = resolve_runtime_skills(skills, manifests.get("runtime", {}), runtime_profile)
+    if WRITING_GATE_RUNTIME_SKILL not in runtime_skills:
+        return []
+    # Windows targets get no hooks. There the command runs in Git Bash or
+    # PowerShell, a WSL path such as /mnt/c/... does not resolve, and a script
+    # that cannot start exits 2, which Claude reads as a block of every write.
+    target_platform = current_platform(platform)
+    if target_platform == "windows":
+        return []
+    target_root = (runtime_root or default_runtime_root(root, agents, platform)).expanduser().absolute()
+    runtime_py = target_root / "workspace" / "skills" / WRITING_GATE_RUNTIME_SKILL / "writing_gate.py"
+    # The interpreter choice follows autoloop_stop_hook_actions: the absolute host
+    # interpreter for a host plan, a launcher name for a foreign one.
+    interpreter = shlex.quote(sys.executable) if target_platform == current_platform() else "python3"
+    # A script that cannot start exits 2, which Claude reads as a block of every
+    # write; the gate is meant to fail open.
+    fail_open = " || exit 0"
+    actions: list[dict[str, Any]] = []
+    for agent in agents:
+        if agent.name != "claude":
+            continue
+        settings = agent.home / "settings.json"
+        instructions_dir = agent.target_dir_for("instruction-doc").expanduser().absolute()
+        command = (
+            f"{interpreter} -I -B {shlex.quote(str(runtime_py))} hook claude"
+            f" --instructions-dir {shlex.quote(str(instructions_dir))}{fail_open}"
+        )
+        # A symlinked or unreadable settings file is reported as a skip, so the
+        # rest of the plan still applies.
+        skip_reason = None
+        before = None
+        if settings.is_symlink():
+            skip_reason = "settings file is a symlink"
+        else:
+            try:
+                before, _existed = load_json_object(settings)
+            except ValueError:
+                skip_reason = "existing settings file is not valid JSON"
+        for event, managed_id, matcher in WRITING_GATE_HOOKS:
+            entry = {"matcher": matcher, "hooks": [{"type": "command", "command": command}]}
+            action: dict[str, Any] = {
+                "kind": "json-merge",
+                "agent": agent.name,
+                "skill": WRITING_GATE_RUNTIME_SKILL,
+                "path": str(settings),
+                "artifact_type": "settings-hook-merge",
+                "artifact_id": f"settings-hook:{managed_id}",
+                "runtime_skill": WRITING_GATE_RUNTIME_SKILL,
+                "event": event,
+                "managed_id": managed_id,
+                "entry": entry,
+                "classification": "managed",
+                "current_signature": artifact_signature(settings),
+            }
+            if skip_reason is not None or before is None:
+                action["operation"] = "skip"
+                action["classification"] = "conflict"
+                action["reason"] = skip_reason or "existing settings file is not valid JSON"
+            else:
+                _, changed, _ = merge_hook_entry(before, event, entry, managed_id)
+                action["operation"] = "merge" if changed else "noop"
+            actions.append(action)
     return actions
 
 

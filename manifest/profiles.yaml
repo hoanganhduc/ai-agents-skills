@@ -56,7 +56,8 @@
       "skills": [
         "draft-writing",
         "scope-consent",
-        "scope-consent-runtime"
+        "scope-consent-runtime",
+        "writing-gate-runtime"
       ]
     },
     "library": {
@@ -230,7 +231,8 @@
         "url-to-screenshot",
         "url-to-screenshot-runtime",
         "scope-consent",
-        "scope-consent-runtime"
+        "scope-consent-runtime",
+        "writing-gate-runtime"
       ]
     },
     "complete-restore": {

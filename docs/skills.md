@@ -81,6 +81,7 @@ Some older local skill names are accepted as migration aliases. For example, `de
 | `vnthuquan` | Vietnam Thu Quan ebook discovery, validation, dry-run download, and Calibre dry-run handoff. | `ebook`, `full-research` |
 | `vnu-eoffice` | Route VNU eOffice requests to an existing vnu_eoffice package or CLI: monitor updates, list latest incoming/outgoing documents, search by keyword, download attachments, and hand explicit file delivery to the authenticated host queue. |  |
 | `workspace-rearranger` | Plan safe workspace organization with dry-run first, explicit apply, and no silent deletion. | `workflow-tools`, `serious-research`, `full-research` |
+| `writing-gate-runtime` | Runtime helper for the writing gate: Claude Code hooks that deny a write to a scientific text file until the agent has read the writing rules in full in the same session, then check the written text for the mechanical rules. | `writing-workflow`, `full-research` |
 | `zenodo-artifact` | Prepare and validate an offline source-and-evidence bundle for optional Zenodo archival; no uploads, DOI reservation or publication. | `formal-research`, `formal-research-remote`, `full-research` |
 | `zotero` | Zotero paper search, retrieval, ingest, and collection workflow. | `library`, `serious-research`, `full-research` |
 
