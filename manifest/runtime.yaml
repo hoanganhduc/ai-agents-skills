@@ -8743,10 +8743,102 @@
           "type": "text",
           "newline": "lf",
           "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site/companion_info.lean",
+          "target": "workspace/skills/paper-companion/site/companion_info.lean",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site/companionpos.sty",
+          "target": "workspace/skills/paper-companion/site/companionpos.sty",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site/highlight.mjs",
+          "target": "workspace/skills/paper-companion/site/highlight.mjs",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site/lean-view.mjs",
+          "target": "workspace/skills/paper-companion/site/lean-view.mjs",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site/site.css",
+          "target": "workspace/skills/paper-companion/site/site.css",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site_build.py",
+          "target": "workspace/skills/paper-companion/site_build.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/site_lean.py",
+          "target": "workspace/skills/paper-companion/site_lean.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
         }
       ],
       "runtime_dir": "paper-companion",
       "runtime_requires": [
+        "annotated-review",
         "lax-formalization",
         "lean-strict-verification-gate"
       ],

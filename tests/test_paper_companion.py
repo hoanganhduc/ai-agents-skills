@@ -244,10 +244,18 @@ class CheckTests(unittest.TestCase):
             self.assertIn("no frozen statement", items["challenges"]["detail"])
             self.assertEqual(items["comparator_results"]["status"], "not_run")
 
-    def test_preview_says_it_is_not_implemented(self):
+    def test_preview_refuses_bad_arguments_before_building(self):
         with tempfile.TemporaryDirectory() as tmp:
-            code, out = run("preview", "--repo", tmp)
-            self.assertEqual((code, out["status"]), (3, "not_implemented"))
+            common = ["--lean-bin", tmp, "--node-modules", tmp]
+            code, out = run("preview", "--repo", str(Path(tmp) / "absent"), "--out", str(Path(tmp) / "o"), *common)
+            self.assertEqual((code, out["status"]), (2, "usage_error"))
+            code, out = run("preview", "--repo", tmp, "--out", tmp, *common)
+            self.assertEqual((code, out["status"]), (2, "usage_error"))
+            self.assertIn("exists", out["checks"][0]["detail"])
+            code, out = run("preview", "--repo", tmp, "--out", str(Path(tmp) / "o"), *common)
+            self.assertEqual((code, out["status"]), (2, "usage_error"))
+            self.assertIn("no lake and lean", out["checks"][0]["detail"])
+            self.assertFalse((Path(tmp) / "o").exists())
 
     def test_missing_repository_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -257,7 +265,7 @@ class CheckTests(unittest.TestCase):
 
 
 def git(*args: str, cwd: Path) -> str:
-    return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+    return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=", *args],
                           cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True,
                           timeout=60).stdout.strip()
 
@@ -383,8 +391,8 @@ class SchemaTests(unittest.TestCase):
 class InProcessTests(unittest.TestCase):
     def test_main_returns_the_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:
-            self.assertEqual(pc.main(["preview", "--repo", tmp]), 3)
-        self.assertEqual(json.loads(out.getvalue())["command"], "preview")
+            self.assertEqual(pc.main(["check", "--repo", str(Path(tmp) / "absent")]), 2)
+        self.assertEqual(json.loads(out.getvalue())["command"], "check")
 
 
 if __name__ == "__main__":

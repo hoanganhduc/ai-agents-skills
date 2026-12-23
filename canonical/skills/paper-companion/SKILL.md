@@ -69,19 +69,54 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 ```
 
 Commands: `init --repo R [values] [--apply]`, `check --repo R`,
-`ready --repo R`, `preview --repo R`, and `assemble-input --repo R --store S
---out DIR --module M [--fetch]`, which writes the solution directory the
-comparator gate reads: the import closure of the modules M over the paper and
-the sources of each dependency the trusted store does not hold, at the commit
-`lake-manifest.json` pins (from `.lake/packages`, or fetched with git). Output is one JSON object; exit 0
+`ready --repo R`, `preview --repo R --out DIR --lean-bin BIN --node-modules NM
+[--verification FILE] [--repository-url URL] [--commit SHA] [--work DIR]`, and
+`assemble-input --repo R --store S --out DIR --module M [--fetch]`, which
+writes the solution directory the comparator gate reads: the import closure of
+the modules M over the paper and the sources of each dependency the trusted
+store does not hold, at the commit `lake-manifest.json` pins (from
+`.lake/packages`, or fetched with git). Output is one JSON object; exit 0
 means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
 usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.
 
-This first version does not run the Lean checks, build the PDF or the site, or
-take screenshots: `check` reports those steps as `not_run`, `ready` cannot
-report `ready`, and `preview` is not implemented. The repository template, the
-three workflows and the JSON schemas (`schemas/`) are in their first version.
+`preview` builds the site into a new directory DIR: the home page, an About
+page, and the `/lean/` part, which draws the paper's pages with pdf.js, puts a
+region on every passage between `% lax begin <Lean name>` and `% lax end`, and
+shows the passage's card beside it, with a page for every Lean declaration the
+cards name. It needs pdfLaTeX with zref, poppler's `pdftotext` and `pdftoppm`,
+Node.js, the libraries of `tools/paper-companion/package-lock.json` installed
+with `npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's
+library built with the toolchain whose `bin` is BIN. In order, it:
+
+- filters `paper/*.tex` with the lax-formalization TeX filter, unchanged;
+- compiles the filtered paper twice with the annotated-review compile, once
+  with each marker replaced by a zero-size zref position
+  (`site/companionpos.sty`), and reports every page whose image at 50 dpi or
+  whose words differ (`marks_change_nothing`); it also compiles the author's
+  unfiltered paper and compares it with the filtered one
+  (`public_matches_author`);
+- fits each passage's region to the words between its two positions, as the
+  paper view of the Lax archive places passages; an end marker followed by a
+  blank line ends the paragraph, a passage marked inside a table or figure
+  covers the whole float, and markers in display mathematics, verbatim text,
+  two-column layouts or a box outside a float are refused;
+- reads each marked name from the built library with
+  `site/companion_info.lean` (`lake env lean --run`): kind, statement,
+  docstring and source lines; a module name lists its declarations;
+- colours Lean code with Shiki at build time and moves its colours into a
+  stylesheet, so the pages need no inline style or script under their
+  Content-Security-Policy.
+
+Without `--verification`, the cards of the main theorems say that the checks
+did not run. Without JavaScript, the `/lean/` page is a list of cards, each
+with its page and a link into the PDF.
+
+This version does not run the Lean checks, build the visual paper, or take
+screenshots: `check` reports those steps as `not_run` and `ready` cannot
+report `ready`. The repository template, the three workflows and the JSON
+schemas (`schemas/`) are in their first version; the template's `site`
+workflow does not yet call `preview`.
 
 ## Credits
 

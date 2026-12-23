@@ -1,0 +1,75 @@
+% SPDX-License-Identifier: Apache-2.0
+% Positions of the passages a paper marks with `% lax begin <name>` and `% lax end`.
+% The paper-companion lane copies the source, replaces each marker line by \CompanionMark,
+% and loads this package with one \RequirePackage line at the top of the copied root file.
+% A mark is a zero-size position record (zref savepos), so the PDF does not change.
+% The method follows the design of the Lax archive's paper view (https://laxarchive.org),
+% restated from its specification; no code of Lax is used.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{companionpos}[2026/12/23 v0.2 positions of marked passages]
+\RequirePackage[savepos,abspage]{zref}
+\zref@addprop{savepos}{abspage}
+% The value of the page counter when the page is shipped out: it decides which side margin
+% a two-sided document uses on that page.
+\zref@newprop*{companionpage}[0]{\number\c@page}
+\zref@addprop{savepos}{companionpage}
+\providecommand\CompanionGeometry[9]{}
+% Paper width and height, left edge of the text block on odd and on even pages, text width,
+% distance from the top of the paper to the top of the text block, text height (points), and
+% whether the document is two-sided and two-column (1 or 0).
+\AtBeginDocument{%
+  \immediate\write\@auxout{\string\CompanionGeometry
+    {\the\paperwidth}{\the\paperheight}%
+    {\the\dimexpr\hoffset+1in+\oddsidemargin\relax}%
+    {\the\dimexpr\hoffset+1in+\if@twoside\evensidemargin\else\oddsidemargin\fi\relax}%
+    {\the\textwidth}{\the\dimexpr\voffset+1in+\topmargin+\headheight+\headsep\relax}{\the\textheight}%
+    {\if@twoside1\else0\fi}{\if@twocolumn1\else0\fi}}%
+}
+\def\CompanionSave#1#2#3{\zsavepos{companion:#2:#1:#3}}
+% \CompanionMark{b|e}{<number>}. A whatsit item must not create or remove a place where
+% TeX may break a line or a page, and must not hide glue that LaTeX looks back at.
+\newcommand\CompanionMark[2]{%
+  \ifvmode
+    \ifnum\lastnodetype=11
+      % Glue last: record before it and put it back, so \addvspace and \addpenalty see
+      % what they saw before. A negative skip, not \unskip, because the glue may already
+      % be on the current page. \nobreak keeps the second copy from becoming a breakpoint.
+      \begingroup
+        \skip@\lastskip
+        \vskip-\skip@
+        \CompanionSave{#1}{#2}{v}%
+        \nobreak
+        \vskip\skip@
+      \endgroup
+    \else
+      \ifnum\lastnodetype>11
+        % A kern or penalty last: glue after it stays no breakpoint.
+        \CompanionSave{#1}{#2}{v}\nobreak
+      \else
+        \CompanionSave{#1}{#2}{v}%
+      \fi
+    \fi
+  \else
+    \ifmmode
+      \CompanionSave{#1}{#2}{m}%
+    \else
+      \ifnum\lastnodetype=11
+        \begingroup
+          \skip@\lastskip
+          \unskip
+          \ifnum\lastnodetype<11
+            % After a character, box or math node the glue was a breakpoint and stays
+            % one; the whatsit goes before it, so a paragraph or box that ends here still
+            % drops its last space.
+            \CompanionSave{#1}{#2}{h}\hskip\skip@
+          \else
+            % After glue, a kern or a penalty the glue was no breakpoint: keep it so.
+            \hskip\skip@\CompanionSave{#1}{#2}{h}%
+          \fi
+        \endgroup
+      \else
+        \CompanionSave{#1}{#2}{h}%
+      \fi
+    \fi
+  \fi}
+\endinput

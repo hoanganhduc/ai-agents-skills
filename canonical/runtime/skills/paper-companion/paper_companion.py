@@ -11,7 +11,11 @@ Pages site. This first version has four commands:
   not implement are reported as ``not_run``, never as ``pass``.
 - ``ready``: the checklist before publication. It reports ``ready`` only when
   every item passes; items this version cannot check are ``not_run``.
-- ``preview``: not implemented in this version; it says so.
+- ``preview``: build the site into a new directory: the paper filtered by the
+  lax-formalization TeX filter, compiled with the annotated-review lane's
+  compile, the positions of its marked passages (site_lean.py), the facts of
+  each marked Lean name read from the built library (site/companion_info.lean),
+  Shiki-coloured code (site/highlight.mjs) and the pages (site_build.py).
 - ``assemble-input``: the solution directory the comparator gate reads: the
   paper's .lean files with the sources of every pinned dependency that the
   trusted Mathlib store does not hold, each at the commit lake-manifest.json
@@ -180,6 +184,8 @@ def load_module(path: Path, name: str):
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
+    # Registered first: a dataclass in the module looks its module up while it is created.
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -493,9 +499,201 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
     return 0
 
 
+def lean_libraries(repo: Path) -> list[str]:
+    """Root modules of the [[lean_lib]] entries of lakefile.toml: their roots, or else their names."""
+    text = (repo / "lakefile.toml").read_text(encoding="utf-8")
+    roots: list[str] = []
+    for block in re.split(r"^\[\[", text, flags=re.M)[1:]:
+        if not block.startswith("lean_lib]]"):
+            continue
+        listed = re.search(r"^roots\s*=\s*\[([^\]]*)\]", block, re.M)
+        name = re.search(r'^name\s*=\s*"([^"]+)"', block, re.M)
+        if listed:
+            roots += re.findall(r'"([^"]+)"', listed.group(1))
+        elif name:
+            roots.append(name.group(1))
+    return roots
+
+
+def lean_facts(repo: Path, lean_bin: Path, modules: list[str], names: list[str], timeout: int) -> dict[str, dict]:
+    """Run site/companion_info.lean in the repository with that toolchain; facts by name."""
+    argv = [str(lean_bin / "lake"), "env", str(lean_bin / "lean"), "--run",
+            str(HERE / "site" / "companion_info.lean"), *modules, "--", *names]
+    result = subprocess.run(argv, cwd=repo, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    if result.returncode != 0:
+        raise ValueError(f"companion_info.lean failed: {(result.stderr or result.stdout)[-1500:]}")
+    facts = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("{"):
+            item = json.loads(line)
+            facts[item["name"]] = item
+    return facts
+
+
+def attach_sources(repo: Path, facts: dict[str, dict]) -> dict[str, str]:
+    """Add each declaration's file path (when it is in the repository) and return the code to colour:
+    ``sig:<name>`` the statement as Lean prints it, ``src:<name>`` the source lines."""
+    code: dict[str, str] = {}
+    keywords = {"theorem", "def", "axiom", "opaque", "inductive"}
+
+    def visit(item: dict) -> None:
+        if item.get("kind") == "module":
+            for declaration in item.get("declarations", []):
+                visit(declaration)
+            return
+        if item.get("kind") in (None, "missing"):
+            return
+        keyword = item["kind"] if item["kind"] in keywords else ""
+        code[f"sig:{item['name']}"] = f"{keyword} {item['signature']}".strip()
+        module = item.get("module")
+        path = repo / (module.replace(".", "/") + ".lean") if module else None
+        start, end = item.get("start_line"), item.get("end_line")
+        if path and path.is_file() and not path.is_symlink() and start and end:
+            item["path"] = path.relative_to(repo).as_posix()
+            lines = path.read_text(encoding="utf-8").split("\n")
+            code[f"src:{item['name']}"] = "\n".join(lines[start - 1:end])
+
+    for item in facts.values():
+        visit(item)
+    return code
+
+
+def highlight(code: dict[str, str], node_modules: Path, work: Path, timeout: int) -> dict[str, str]:
+    node = shutil.which("node")
+    if node is None:
+        raise ValueError("node is not on PATH; Shiki needs Node.js")
+    source, target = work / "code-in.json", work / "code-out.json"
+    source.write_text(json.dumps(code), encoding="utf-8")
+    result = subprocess.run([node, str(HERE / "site" / "highlight.mjs"), str(node_modules), str(source), str(target)],
+                            capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    if result.returncode != 0:
+        raise ValueError(f"highlight.mjs failed: {result.stderr[-1500:]}")
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def public_paper(paper: Path, target: Path) -> list[str]:
+    """Copy the paper with every .tex file replaced by the TeX filter's public text; the refusals."""
+    tex_filter = load_tex_filter()
+    if tex_filter is None:
+        return ["the lax-formalization runtime (tex_sanitize.py) is not installed"]
+    shutil.copytree(paper, target, symlinks=False)
+    refused = []
+    for tex in sorted(target.rglob("*.tex")):
+        try:
+            tex.write_text(tex_filter.sanitize_tex(tex.read_text(encoding="utf-8"))["text"], encoding="utf-8")
+        except (ValueError, UnicodeDecodeError) as error:
+            refused.append(f"{tex.relative_to(target).as_posix()}: {error}")
+    return refused
+
+
+def citation_authors(repo: Path) -> str:
+    """Authors from CITATION.cff, in order, as "Given Family" joined by commas; empty without one."""
+    path = repo / "CITATION.cff"
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    names = []
+    for entry in re.split(r'(?m)^\s*-\s|\{', text.split("authors", 1)[-1])[1:]:
+        given = re.search(r'"?given-names"?\s*:\s*"?([^"\n,]+)"?', entry)
+        family = re.search(r'"?family-names"?\s*:\s*"?([^"\n,]+)"?', entry)
+        if family:
+            names.append(f"{given.group(1).strip()} {family.group(1).strip()}" if given else family.group(1).strip())
+    return ", ".join(names)
+
+
+def git_source(repo: Path) -> tuple[str, str]:
+    """The repository's https address and HEAD commit, each empty when git does not give one."""
+    def git(*argv: str) -> str:
+        result = subprocess.run(["git", "-C", str(repo), *argv], capture_output=True, text=True, encoding="utf-8",
+                                timeout=60)
+        return result.stdout.strip() if result.returncode == 0 else ""
+    url = git("remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?", url)
+    commit = git("rev-parse", "--verify", "-q", "HEAD")
+    return (f"https://github.com/{match.group(1)}" if match else ""), (commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "")
+
+
 def cmd_preview(args: argparse.Namespace) -> int:
-    emit(Report(args.command, "not_implemented", [Check(args.command, "not_run", NOT_IMPLEMENTED)]))
-    return 3
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("preview", f"{args.repo} is not a directory")
+    out = Path(args.out).absolute()
+    if out.exists() or out.is_symlink():
+        return usage_error("preview", f"{out} exists; give a new directory")
+    lean_bin, node_modules = Path(args.lean_bin), Path(args.node_modules)
+    if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
+        return usage_error("preview", f"{lean_bin} has no lake and lean")
+    if not (node_modules / "shiki").is_dir() or not (node_modules / "pdfjs-dist").is_dir():
+        return usage_error("preview", f"{node_modules} lacks shiki or pdfjs-dist")
+    verification = None
+    if args.verification:
+        verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
+        if verification.get("schema_version") != "paper-companion.verification.v1":
+            return usage_error("preview", "the verification record is not paper-companion.verification.v1")
+    data, problems = read_correspondence(repo)
+    if data is None:
+        return usage_error("preview", "; ".join(problems))
+    sys.path.insert(0, str(HERE))
+    import site_build
+    import site_lean
+    compile_tree = site_lean.load_compile_tree()
+    if compile_tree is None:
+        return usage_error("preview", "the annotated-review runtime (latex_annotator.py) is not installed")
+    paper = repo / "paper"
+    roots = [p.name for p in sorted(paper.glob("*.tex")) if "\\documentclass" in p.read_text(encoding="utf-8")]
+    if len(roots) != 1:
+        return usage_error("preview", f"paper/ needs exactly one top-level .tex file with \\documentclass, found {roots}")
+    checks: list[Check] = []
+    with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch:
+        work = Path(args.work).absolute() if args.work else Path(scratch)
+        work.mkdir(parents=True, exist_ok=True)
+        refused = public_paper(paper, work / "public")
+        checks.append(Check("tex_filter", "fail" if refused else "pass", "; ".join(refused) or "every file accepted"))
+        if refused:
+            emit(Report("preview", "fail", checks))
+            return 1
+        try:
+            positions = site_lean.mark_positions(work / "public", roots[0], work / "positions", compile_tree)
+            shutil.copytree(paper, work / "author", symlinks=False)
+            author = compile_tree(str(work / "author"), roots[0])
+            if author.returncode != 0 or not author.pdf_path:
+                raise ValueError(f"the author's build failed: {author.latex_output[-1500:]}")
+            differing = site_lean.differing_pages(Path(positions["pdf"]), Path(author.pdf_path), work)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            checks.append(Check("positions", "fail", str(error)))
+            emit(Report("preview", "fail", checks))
+            return 1
+        checks.append(Check("positions", "pass", f"{len(positions['marks'])} marked passages on {positions['pages']} pages"))
+        checks.append(Check("marks_change_nothing", "fail" if positions["differing_pages"] else "pass",
+                            f"pages that differ with marks: {positions['differing_pages'] or 'none'}"))
+        checks.append(Check("public_matches_author", "fail" if differing else "pass",
+                            f"pages of the public build that differ from the author's: {differing or 'none'}"))
+        names = sorted({m["name"] for m in positions["marks"]} | {t["lean_name"] for t in data["theorems"]})
+        try:
+            facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
+            code = highlight(attach_sources(repo, facts), node_modules, work, args.timeout)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            checks.append(Check("lean_facts", "fail", str(error)))
+            emit(Report("preview", "fail", checks))
+            return 1
+        missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
+        checks.append(Check("lean_facts", "fail" if missing else "pass",
+                            f"names not found in the built library: {missing}" if missing else f"{len(names)} names found"))
+        url, commit = git_source(repo)
+        meta = {"title": data["paper"]["title"], "arxiv_id": data["paper"].get("arxiv_id", ""),
+                "authors": citation_authors(repo),
+                "repository_url": args.repository_url or url, "commit": args.commit or commit,
+                "built": site_build.built_now()}
+        review = {t["lean_name"]: t["review"]["status"] for t in data["theorems"]}
+        written = site_build.write_site(out, positions=positions, pdf=Path(positions["pdf"]), infos=facts, code=code,
+                                        meta=meta, verification=verification, review=review,
+                                        pdfjs=node_modules / "pdfjs-dist")
+        checks.append(Check("site", "pass", f"{len(written)} files in {out}"))
+        checks.append(Check("verification", "pass" if verification else "warn",
+                            "record given" if verification else "no verification record: cards say the checks did not run"))
+    status = overall(checks)
+    emit(Report("preview", status, checks))
+    return 0 if status != "fail" else 1
 
 
 def parser() -> argparse.ArgumentParser:
@@ -507,9 +705,19 @@ def parser() -> argparse.ArgumentParser:
         init.add_argument("--" + name.lower().replace("_", "-"), default="", help=meaning)
     init.add_argument("--apply", action="store_true", help="write the planned files; existing files are kept")
     for name, text in (("check", "offline checks of a paper repository"),
-                       ("ready", "the checklist before publication"),
-                       ("preview", NOT_IMPLEMENTED)):
+                       ("ready", "the checklist before publication")):
         sub.add_parser(name, help=text).add_argument("--repo", required=True)
+    preview = sub.add_parser("preview", help="build the site into a new directory")
+    preview.add_argument("--repo", required=True)
+    preview.add_argument("--out", required=True, help="a directory that does not exist yet")
+    preview.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
+    preview.add_argument("--node-modules", required=True,
+                         help="node_modules installed from tools/paper-companion/package-lock.json")
+    preview.add_argument("--verification", help="a verification.json from the workflows; without it no check is shown")
+    preview.add_argument("--repository-url", default="", help="https address of the repository; default: git origin")
+    preview.add_argument("--commit", default="", help="the commit the pages describe; default: git HEAD")
+    preview.add_argument("--work", help="keep the intermediate files in this directory")
+    preview.add_argument("--timeout", type=int, default=1800, help="seconds for each Lean or Node step")
     assemble = sub.add_parser("assemble-input", help="the solution directory the comparator gate reads")
     assemble.add_argument("--repo", required=True)
     assemble.add_argument("--store", required=True, help="the trusted Mathlib store whose packages stay out")

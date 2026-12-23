@@ -1,0 +1,327 @@
+"""Write the pages of a paper-companion site from the positions, the Lean facts and the checks.
+
+The inputs are made by site_lean.py (positions of the marked passages and the
+PDF), site/companion_info.lean (statements, docstrings and source lines from the
+built library), site/highlight.mjs (Shiki), the repository's
+companion/correspondence.json and, when present, a verification.json written by
+the template's workflows. This module only writes files; it runs no tools.
+
+The /lean/ page, its card rail and the passage regions follow the paper view of
+the Lax archive (https://laxarchive.org), restated from its specification; no
+code, styles or text of Lax are used.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ASSETS = HERE / "site"
+CSP = ("default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'")
+MEANING = "A machine check does not show that a Lean statement says what the paper says."
+CREDITS = (
+    'The <a href="LEAN/index.html">Lean view</a> is inspired by the paper view of the '
+    '<a href="https://laxarchive.org">Lax archive</a>. Pages are drawn with '
+    '<a href="https://mozilla.github.io/pdf.js/">pdf.js</a> (Apache-2.0) and Lean code is coloured with '
+    '<a href="https://shiki.style">Shiki</a> (MIT). Made with the paper-companion lane of '
+    '<a href="https://github.com/hoanganhduc/ai-agents-skills">ai-agents-skills</a>.'
+)
+
+
+def esc(text: object) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def page_file(name: str) -> str:
+    """A file name for a Lean name: characters outside A-Z, a-z, 0-9, '.', '_' and '-' become ~hex~."""
+    return re.sub(r"[^A-Za-z0-9._-]", lambda m: f"~{ord(m.group()):x}~", name) + ".html"
+
+
+def inline_doc(text: str | None) -> str:
+    """A docstring as HTML: escaped, with `code` and **bold** kept; nothing else is interpreted."""
+    if not text:
+        return ""
+    out = esc(text.strip())
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    out = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", out)
+    return "<br>".join(out.split("\n\n"))
+
+
+def classed_code(snippets: dict[str, str]) -> tuple[dict[str, str], str]:
+    """Replace Shiki's inline style attributes by classes, so the pages need no inline styles
+    and the Content-Security-Policy can refuse them.
+
+    Returns the rewritten snippets and the stylesheet that gives each class its style.
+    """
+    classes: dict[str, str] = {}
+
+    def rewrite(tag: re.Match) -> str:
+        attributes = tag.group(2)
+        style = re.search(r'\sstyle="([^"]*)"', attributes)
+        if not style:
+            return tag.group(0)
+        name = classes.setdefault(style.group(1), f"sh{len(classes)}")
+        attributes = attributes[:style.start()] + attributes[style.end():]
+        existing = re.search(r'\sclass="([^"]*)"', attributes)
+        if existing:
+            attributes = (attributes[:existing.start()] + f' class="{existing.group(1)} {name}"'
+                          + attributes[existing.end():])
+        else:
+            attributes += f' class="{name}"'
+        return f"<{tag.group(1)}{attributes}>"
+
+    out = {key: re.sub(r"<([A-Za-z]+)(\s[^<>]*)>", rewrite, value) for key, value in snippets.items()}
+    css = "\n".join(f".{name} {{ {style} }}" for style, name in classes.items())
+    return out, css
+
+
+def source_link(meta: dict, path: str | None, start: int | None, end: int | None) -> str:
+    if not (path and meta.get("repository_url") and meta.get("commit")):
+        return ""
+    lines = f"#L{start}-L{end}" if start and end else ""
+    return f'{meta["repository_url"]}/blob/{meta["commit"]}/{path}{lines}'
+
+
+def check_lines(name: str, verification: dict | None, review: dict) -> list[str]:
+    """The check results shown for one Lean name, in words that say exactly what ran."""
+    if verification is None:
+        theorem = None
+    else:
+        theorem = next((t for t in verification.get("theorems", []) if t["lean_name"] == name), None)
+    if name in review and theorem is None:
+        lines = ["Checks: not run (this site was built without a verification record)."]
+    elif theorem is None:
+        return ["Not checked individually."]
+    else:
+        run = verification["run"]
+        where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
+        lines = []
+        for check in theorem["checks"]:
+            reason = f' ({check["reason"]})' if check.get("reason") else ""
+            lines.append(f'{check["check"].capitalize()}: {check["result"]}{reason}')
+        if theorem.get("axioms"):
+            lines.append("Axioms: " + ", ".join(theorem["axioms"]))
+        lines.append(f'Run on {where}, commit {run["commit"][:12]}')
+    status = review.get(name, "pending")
+    lines.append(f"Meaning compared with the paper: {status} (CORRESPONDENCE.md)")
+    lines.append(MEANING)
+    return lines
+
+
+def frame(title: str, body: str, *, meta: dict, depth: int, current: str, scripts: list[str] = (),
+          styles: list[str] = ()) -> str:
+    """A whole page: head, navigation, body and the footer with credits and the source link."""
+    up = "../" * depth
+    # The visual paper is not built by this version; its link appears once it is.
+    nav = [("Home", f"{up}index.html", "home"), ("Lean", f"{up}lean/index.html", "lean"),
+           ("About", f"{up}about.html", "about")]
+    current_mark = ' aria-current="page"'
+    links = "".join(f'<a href="{href}"{current_mark if key == current else ""}>{label}</a>'
+                    for label, href, key in nav)
+    commit = meta.get("commit")
+    if meta.get("repository_url") and commit:
+        links += f'<a href="{esc(meta["repository_url"])}/tree/{esc(commit)}">Source</a>'
+        source = (f'Source: <a href="{esc(meta["repository_url"])}/tree/{esc(commit)}">'
+                  f'{esc(meta["repository_url"])} at {esc(commit[:12])}</a>.')
+    else:
+        source = "Source: this preview was built from a working copy that is not published."
+    head_extra = "".join(f'<link rel="stylesheet" href="{up}assets/{s}">' for s in ("site.css", *styles))
+    head_extra += "".join(f'<script type="module" src="{up}assets/{s}"></script>' for s in scripts)
+    credits = CREDITS.replace("LEAN/", f"{up}lean/")
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{CSP}">\n'
+        f"<title>{esc(title)}</title>\n{head_extra}\n</head>\n<body>\n"
+        f'<nav class="site-nav" aria-label="Site">{links}</nav>\n<main>\n{body}\n</main>\n'
+        f'<footer><p>{credits}</p><p>{source} Built {esc(meta["built"])}. '
+        f'<a href="{up}about.html">About and licences</a>.</p></footer>\n</body>\n</html>\n'
+    )
+
+
+def card(mark: dict, info: dict, code: dict[str, str], meta: dict, verification: dict | None,
+         review: dict) -> str:
+    number, name = mark["number"], mark["name"]
+    pages = sorted({region["page"] for region in mark["regions"]})
+    where = f"p. {pages[0]}" if len(pages) == 1 else f"pp. {pages[0]}–{pages[-1]}" if pages else "not located"
+    kind = info.get("kind", "missing")
+    if kind == "missing":
+        head_name = f'<span class="card-name">{esc(name)}</span>'
+    else:
+        head_name = f'<a class="card-name" href="decl/{esc(page_file(name))}">{esc(name)}</a>'
+    body = []
+    if kind == "missing":
+        body.append("<p>No Lean declaration or module of this name was found in the built library.</p>")
+    elif kind == "module":
+        decls = info.get("declarations", [])
+        noun = "declaration" if len(decls) == 1 else "declarations"
+        body.append(f"<p>Lean module with {len(decls)} {noun}:</p><ul class=\"card-decls\">")
+        for decl in decls:
+            body.append(f'<li><a href="decl/{esc(page_file(decl["name"]))}">{esc(decl["name"])}</a> '
+                        f'<span class="note">{esc(decl["kind"])}</span></li>')
+        body.append("</ul>")
+    else:
+        if info.get("doc"):
+            body.append(f'<p class="card-doc">{inline_doc(info["doc"])}</p>')
+        body.append(code.get(f"sig:{name}", ""))
+    checks = check_lines(name, verification, review)
+    body.append('<ul class="card-checks">' + "".join(f"<li>{esc(line)}</li>" for line in checks) + "</ul>")
+    links = [f'<a href="#m{number}">Link to this passage</a>']
+    if pages:
+        links.append(f'<a href="../paper.pdf#page={pages[0]}">PDF page {pages[0]}</a>')
+    url = source_link(meta, info.get("path"), info.get("start_line"), info.get("end_line"))
+    if url:
+        links.append(f'<a href="{esc(url)}">Lean source at {esc(meta["commit"][:12])}</a>')
+    links.append(f'TeX: {esc(mark["file"])}, lines {mark["begin_line"]}–{mark["end_line"]}')
+    body.append('<p class="card-links">' + " · ".join(links) + "</p>")
+    return (f'<li class="card kind-{esc(kind)}" id="m{number}" data-mark="{number}">'
+            f'<div class="card-head">{head_name}<span class="card-where">{where}</span></div>'
+            f'<div class="card-body" id="m{number}-body">{"".join(body)}</div></li>')
+
+
+def declaration_page(name: str, info: dict, marks: list[dict], code: dict[str, str], meta: dict,
+                     verification: dict | None, review: dict) -> str:
+    parts = [f'<p class="kind">Lean {esc(info["kind"])}</p><h1><code>{esc(name)}</code></h1>']
+    if info.get("module"):
+        parts.append(f'<p class="facts">Module <code>{esc(info["module"])}</code></p>')
+    if info.get("doc"):
+        parts.append(f"<p>{inline_doc(info['doc'])}</p>")
+    parts.append(code.get(f"src:{name}") or code.get(f"sig:{name}", ""))
+    url = source_link(meta, info.get("path"), info.get("start_line"), info.get("end_line"))
+    if url:
+        parts.append(f'<p><a href="{esc(url)}">This declaration on GitHub at {esc(meta["commit"][:12])}</a></p>')
+    parts.append("<h2>Checks</h2><ul>" + "".join(f"<li>{esc(line)}</li>"
+                                                    for line in check_lines(name, verification, review)) + "</ul>")
+    parts.append("<h2>Marked in the paper</h2>")
+    if marks:
+        items = []
+        for mark in marks:
+            pages = sorted({region["page"] for region in mark["regions"]})
+            where = f"page {pages[0]}" if pages else "not located"
+            items.append(f'<li><a href="../index.html#m{mark["number"]}">Passage {mark["number"]}</a>, {where} '
+                         f'({esc(mark["file"])}, lines {mark["begin_line"]}–{mark["end_line"]})</li>')
+        parts.append("<ul>" + "".join(items) + "</ul>")
+    else:
+        parts.append("<p>No passage of the paper is marked with this name.</p>")
+    return frame(f"{name} · Lean companion", "\n".join(parts), meta=meta, depth=2, current="lean",
+                 styles=["code.css"])
+
+
+def lean_index(positions: dict, infos: dict, code: dict[str, str], meta: dict, verification: dict | None,
+               review: dict) -> str:
+    marks = positions["marks"]
+    data = {
+        "pdf": "../paper.pdf",
+        "pages": positions["page_sizes"],
+        "marks": [{"number": m["number"], "name": m["name"], "regions": m["regions"]} for m in marks],
+    }
+    island = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    cards = "\n".join(card(m, infos.get(m["name"], {}), code, meta, verification, review) for m in marks)
+    body = (
+        f'<p class="kind">Lean companion</p><h1>{esc(meta["title"])}</h1>\n'
+        f'<p class="facts">{positions["pages"]} pages · {len(marks)} marked passages · '
+        f'<a href="../paper.pdf">PDF</a></p>\n'
+        f'<p class="meaning">{esc(MEANING)} Each card says what was checked; '
+        f'<a href="../about.html#checked">what the checks mean</a>.</p>\n'
+        '<p class="note nojs-only">This page draws the paper with JavaScript. Without it, the list below '
+        'gives every marked passage with its page and a link into the PDF.</p>\n'
+        '<p class="viewer-status" id="viewer-status" role="status"></p>\n'
+        '<div class="viewer" id="viewer" hidden><div class="pages" id="pages"></div>'
+        '<ol class="rail" id="rail" aria-label="Lean cards"></ol></div>\n'
+        f'<ol class="cards" id="cards" aria-label="Marked passages">\n{cards}\n</ol>\n'
+        f'<script type="application/json" id="companion-data">{island}</script>'
+    )
+    return frame(f"Lean companion · {meta['title']}", body, meta=meta, depth=1, current="lean",
+                 scripts=["lean-view.mjs"], styles=["code.css"])
+
+
+def home_page(positions: dict, meta: dict, verification: dict | None) -> str:
+    theorems = (verification or {}).get("theorems", [])
+    accepted = sum(1 for t in theorems if any(c["check"] == "comparator" and c["result"] == "accepted"
+                                              for c in t["checks"]))
+    if verification is None:
+        summary = "No verification record was given to this build, so no check result is shown."
+    else:
+        run = verification["run"]
+        where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
+        summary = (f"{len(theorems)} main theorems; the comparator accepted {accepted} of {len(theorems)} on "
+                   f"{where} at commit {run['commit'][:12]}.")
+    facts = [esc(meta["authors"])] if meta.get("authors") else []
+    if meta.get("arxiv_id"):
+        facts.append(f'<a href="https://arxiv.org/abs/{esc(meta["arxiv_id"])}">arXiv:{esc(meta["arxiv_id"])}</a>')
+    body = (
+        f'<p class="kind">Paper companion</p><h1>{esc(meta["title"])}</h1>\n'
+        f'<p class="facts">{" · ".join(facts)}</p>\n'
+        f'<p>{esc(summary)} {esc(MEANING)} <a href="about.html#checked">What was checked</a>.</p>\n'
+        '<ul><li><a href="lean/index.html">The paper with its Lean cards</a>: '
+        f'{positions["pages"]} pages, {len(positions["marks"])} marked passages.</li></ul>'
+    )
+    return frame(meta["title"], body, meta=meta, depth=0, current="home")
+
+
+def about_page(meta: dict) -> str:
+    body = (
+        '<h1>About this site</h1>\n<h2 id="checked">What was checked</h2>\n'
+        "<p>Each main theorem's card lists the checks that ran: whether the Lean library builds, whether "
+        "it contains <code>sorry</code>, which axioms the theorem uses, and whether the comparator "
+        "accepted the library against the frozen statement in <code>audit/</code>. A check that did not run "
+        "says <em>not run</em> with its reason; it is never shown as passed or rejected. "
+        f"{esc(MEANING)} Whether a statement means what the paper says is recorded by a person in "
+        "CORRESPONDENCE.md.</p>\n"
+        "<h2>Credits and licences</h2>\n"
+        f"<p>{CREDITS.replace('LEAN/', 'lean/')}</p>\n"
+        "<p>The paper is licensed as stated in <code>paper/LICENSE</code> and the Lean code as stated in "
+        "<code>LICENSE</code> of the repository. The JavaScript libraries shipped with these pages keep "
+        "their own licences: see <code>assets/pdfjs/LICENSE</code> and <code>THIRD_PARTY_LICENSES.txt</code>.</p>"
+    )
+    return frame(f"About · {meta['title']}", body, meta=meta, depth=0, current="about")
+
+
+def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict[str, str],
+               meta: dict, verification: dict | None, review: dict, pdfjs: Path) -> list[str]:
+    """Write every page and asset under ``out`` and return the written paths, relative to ``out``."""
+    code, code_css = classed_code(code)
+    written = []
+
+    def put(relative: str, text: str) -> None:
+        target = out / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        written.append(relative)
+
+    put("index.html", home_page(positions, meta, verification))
+    put("about.html", about_page(meta))
+    put("lean/index.html", lean_index(positions, infos, code, meta, verification, review))
+    by_name: dict[str, list[dict]] = {}
+    for mark in positions["marks"]:
+        by_name.setdefault(mark["name"], []).append(mark)
+    pages_for = {name: info for name, info in infos.items() if info.get("kind") not in ("module", "missing")}
+    for info in infos.values():
+        for decl in info.get("declarations", []):
+            pages_for.setdefault(decl["name"], decl)
+    for name, info in sorted(pages_for.items()):
+        put(f"lean/decl/{page_file(name)}", declaration_page(name, info, by_name.get(name, []), code, meta,
+                                                             verification, review))
+    put("assets/site.css", (ASSETS / "site.css").read_text(encoding="utf-8"))
+    put("assets/code.css", "/* Colours of Shiki's github-light theme (MIT), moved out of the markup. */\n" + code_css + "\n")
+    put("assets/lean-view.mjs", (ASSETS / "lean-view.mjs").read_text(encoding="utf-8"))
+    for name in ("pdf.min.mjs", "pdf.worker.min.mjs"):
+        (out / "assets" / "pdfjs").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(pdfjs / "build" / name, out / "assets" / "pdfjs" / name)
+        written.append(f"assets/pdfjs/{name}")
+    shutil.copyfile(pdfjs / "LICENSE", out / "assets" / "pdfjs" / "LICENSE")
+    written.append("assets/pdfjs/LICENSE")
+    # lean-view.mjs imports ./pdfjs/ next to itself.
+    shutil.copyfile(pdf, out / "paper.pdf")
+    written.append("paper.pdf")
+    return written
+
+
+def built_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
