@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -691,6 +692,193 @@ def git_source(repo: Path) -> tuple[str, str]:
     return (f"https://github.com/{match.group(1)}" if match else ""), (commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "")
 
 
+# The Lean content a check result belongs to: the .lean files and the version pins, each with its sha256,
+# as `sha256sum` prints them, hashed once more. Results are tied to this content, not to a commit, so a
+# commit that changes only the paper or the README keeps the results of the Lean it did not change.
+FINGERPRINT_PINS = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
+FACTS_SCHEMA = "paper-companion.facts.v1"
+VERIFICATION_SCHEMA = "paper-companion.verification.v1"
+
+
+def content_files(repo: Path) -> list[str]:
+    """The tracked .lean files and pins; in a repository without commits, the same files on disk."""
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "--", "*.lean", *FINGERPRINT_PINS],
+                            capture_output=True, timeout=120)
+    files = [p for p in listed.stdout.decode("utf-8").split("\0") if p] if listed.returncode == 0 else []
+    if not files:
+        files = [p.relative_to(repo).as_posix() for p in repo.rglob("*.lean")
+                 if not {".lake", ".git"} & set(p.relative_to(repo).parts)]
+        files += [name for name in FINGERPRINT_PINS if (repo / name).is_file()]
+    return sorted(set(files))
+
+
+def content_fingerprint(repo: Path) -> str:
+    lines = "".join(f"{hashlib.sha256((repo / rel).read_bytes()).hexdigest()}  {rel}\n" for rel in content_files(repo))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def marked_names(paper: Path) -> list[str]:
+    """The Lean names of every `% lax begin <name>` marker in paper/."""
+    sys.path.insert(0, str(HERE))
+    import site_lean
+    names = set()
+    for tex in sorted(paper.rglob("*.tex")):
+        for line in tex.read_text(encoding="utf-8").split("\n"):
+            match = site_lean.MARKER.match(line)
+            if match and match.group("name"):
+                names.add(match.group("name"))
+    return sorted(names)
+
+
+def cmd_fingerprint(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("fingerprint", f"{args.repo} is not a directory")
+    emit(Report("fingerprint", "pass", [Check("fingerprint", "pass", content_fingerprint(repo))]))
+    return 0
+
+
+def cmd_facts(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("facts", f"{args.repo} is not a directory")
+    out, lean_bin = Path(args.out).absolute(), Path(args.lean_bin)
+    if out.exists() or out.is_symlink():
+        return usage_error("facts", f"{out} exists; give a new file")
+    if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
+        return usage_error("facts", f"{lean_bin} has no lake and lean")
+    data, problems = read_correspondence(repo)
+    if data is None:
+        return usage_error("facts", "; ".join(problems))
+    names = sorted(set(marked_names(repo / "paper")) | {t["lean_name"] for t in data["theorems"]})
+    try:
+        facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        emit(Report("facts", "fail", [Check("lean_facts", "fail", str(error))]))
+        return 1
+    missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x", encoding="utf-8") as handle:
+        json.dump({"schema_version": FACTS_SCHEMA, "fingerprint": content_fingerprint(repo), "names": names,
+                   "facts": facts}, handle, ensure_ascii=False)
+    check = Check("lean_facts", "fail" if missing else "pass",
+                  f"names not found in the built library: {missing}" if missing else f"{len(names)} names found")
+    emit(Report("facts", check.status, [check]))
+    return 1 if missing else 0
+
+
+def _run_record(directory: Path | None, fingerprint: str, workflow: str) -> tuple[dict | None, str]:
+    """The run.json of a workflow's results when it belongs to this Lean content, or None and why."""
+    if directory is None:
+        return None, f"no {workflow} result was given"
+    try:
+        run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError) as error:
+        return None, f"{workflow}: no readable run.json ({error})"
+    if run.get("content_fingerprint") != fingerprint:
+        return None, f"{workflow}: the results belong to other Lean content"
+    return run, ""
+
+
+def _comparator_check(directory: Path, name: str) -> dict:
+    """The bounded comparator result of one theorem from the comparator workflow's files."""
+    rows = (directory / "theorems.tsv").read_text(encoding="utf-8").splitlines() if (directory / "theorems.tsv").is_file() else []
+    index = next((i for i, row in enumerate(rows, start=1) if row.split("\t")[0] == name), None)
+    path = directory / f"{index}-comparator.json" if index else None
+    text = path.read_text(encoding="utf-8").strip() if path and path.is_file() else ""
+    try:
+        record = json.loads(text) if text else {}
+    except ValueError:
+        record = {}
+    status = record.get("comparator_status")
+    if status in ("accepted", "rejected"):
+        check = {"check": "comparator", "result": status}
+        if status == "rejected":
+            check["reason"] = str(record.get("comparator_detail") or "")[:300]
+            if record.get("comparator_rejection_kind"):
+                check["rejection_kind"] = str(record["comparator_rejection_kind"])
+        return check
+    if not record:
+        return {"check": "comparator", "result": "missing", "reason": "the comparator run has no result for it"}
+    reason = record.get("reason") or record.get("comparator_detail") or f"comparator status {status}"
+    return {"check": "comparator", "result": "not run", "reason": str(reason)[:300]}
+
+
+def cmd_verification(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("verification", f"{args.repo} is not a directory")
+    out = Path(args.out).absolute()
+    if out.exists() or out.is_symlink():
+        return usage_error("verification", f"{out} exists; give a new file")
+    data, problems = read_correspondence(repo)
+    if data is None or problems:
+        return usage_error("verification", "; ".join(problems))
+    fingerprint = content_fingerprint(repo)
+    lean_dir = Path(args.verify_lean) if args.verify_lean else None
+    cmp_dir = Path(args.comparator) if args.comparator else None
+    lean_run, lean_why = _run_record(lean_dir, fingerprint, "verify-lean")
+    cmp_run, cmp_why = _run_record(cmp_dir, fingerprint, "comparator")
+    lean = {}
+    if lean_run is not None:
+        try:
+            lean = json.loads((lean_dir / "verify-lean.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError) as error:
+            lean_run, lean_why = None, f"verify-lean: no readable verify-lean.json ({error})"
+    theorems = []
+    for theorem in data["theorems"]:
+        name, checks = theorem["lean_name"], []
+        if lean_run is None:
+            checks += [{"check": c, "result": "missing", "reason": lean_why} for c in ("build", "sorry", "axioms")]
+        else:
+            for c in ("build", "sorry"):
+                entry = lean.get(c) or {"result": "missing", "reason": "not recorded"}
+                checks.append({"check": c, **{k: v for k, v in entry.items() if k in ("result", "reason")}})
+            entry = (lean.get("axioms") or {}).get(name) or {"result": "missing", "reason": "not recorded"}
+            checks.append({"check": "axioms", **{k: v for k, v in entry.items() if k in ("result", "reason")}})
+        if theorem.get("challenge") is None:
+            checks.append({"check": "comparator", "result": "no frozen statement"})
+        elif cmp_run is None:
+            checks.append({"check": "comparator", "result": "missing", "reason": cmp_why})
+        else:
+            checks.append(_comparator_check(cmp_dir, name))
+        record = {"lean_name": name, "checks": checks, "review_status": theorem["review"]["status"]}
+        axioms = ((lean.get("axioms") or {}).get(name) or {}).get("axioms")
+        if isinstance(axioms, list):
+            record["axioms"] = axioms
+        theorems.append(record)
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, encoding="utf-8",
+                                    timeout=60).stdout.strip()
+    env = os.environ
+    if env.get("GITHUB_ACTIONS") == "true":
+        run = {"where": "github-actions", "repository": env.get("GITHUB_REPOSITORY", ""), "commit": env.get("GITHUB_SHA", ""),
+               "event": env.get("GITHUB_EVENT_NAME", ""), "workflow": env.get("GITHUB_WORKFLOW_REF", ""),
+               "run_id": env.get("GITHUB_RUN_ID", ""), "run_attempt": env.get("GITHUB_RUN_ATTEMPT", "")}
+    else:
+        run = {"where": "author-machine", "repository": git("remote", "get-url", "origin"),
+               "commit": git("rev-parse", "--verify", "-q", "HEAD")}
+    if not re.fullmatch(r"[0-9a-f]{40}", run["commit"]):
+        return usage_error("verification", "the repository has no commit to describe")
+    manifest = json.loads((repo / "lake-manifest.json").read_text(encoding="utf-8")) if (repo / "lake-manifest.json").is_file() else {}
+    mathlib = next((p.get("rev", "") for p in manifest.get("packages", []) if p.get("name") == "mathlib"), "")
+    content = {"fingerprint": fingerprint,
+               "challenges": {t["challenge"]["path"]: t["challenge"]["sha256"] for t in data["theorems"] if t.get("challenge")},
+               "lean_toolchain": (repo / "lean-toolchain").read_text(encoding="utf-8").strip(),
+               "mathlib_commit": mathlib, "aas_commit": (lean_run or cmp_run or {}).get("aas_commit", "")}
+    sources = [{k: str(r.get(k, "")) for k in ("workflow", "run_id", "run_attempt", "commit", "event", "runner")}
+               for r in (lean_run, cmp_run) if r is not None]
+    main = {t["lean_name"] for t in data["theorems"]}
+    record = {"schema_version": VERIFICATION_SCHEMA, "run": run, "content": content, "sources": sources,
+              "theorems": theorems, "unchecked_declarations": [n for n in marked_names(repo / "paper") if n not in main]}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "x", encoding="utf-8") as handle:
+        json.dump(record, handle, indent=1, ensure_ascii=False)
+    checks = [Check("verify_lean_results", "pass" if lean_run else "warn", lean_why or f"run {lean_run.get('run_id', '')}"),
+              Check("comparator_results", "pass" if cmp_run else "warn", cmp_why or f"run {cmp_run.get('run_id', '')}")]
+    emit(Report("verification", overall(checks), checks))
+    return 0
+
+
 def cmd_preview(args: argparse.Namespace) -> int:
     repo = existing_repo(args.repo)
     if repo is None:
@@ -698,8 +886,18 @@ def cmd_preview(args: argparse.Namespace) -> int:
     out = Path(args.out).absolute()
     if out.exists() or out.is_symlink():
         return usage_error("preview", f"{out} exists; give a new directory")
-    lean_bin, node_modules = Path(args.lean_bin), Path(args.node_modules)
-    if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
+    lean_bin, node_modules = (Path(args.lean_bin) if args.lean_bin else None), Path(args.node_modules)
+    facts_file = None
+    if args.facts:
+        try:
+            facts_file = json.loads(Path(args.facts).read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError) as error:
+            return usage_error("preview", f"the facts file cannot be read: {error}")
+        if not isinstance(facts_file, dict) or facts_file.get("schema_version") != FACTS_SCHEMA:
+            return usage_error("preview", f"the facts file is not {FACTS_SCHEMA}")
+    elif lean_bin is None:
+        return usage_error("preview", "give --lean-bin, or --facts with the file the verify-lean workflow saved")
+    if lean_bin is not None and (not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file()):
         return usage_error("preview", f"{lean_bin} has no lake and lean")
     if not all((node_modules / name).is_dir() for name in ("shiki", "pdfjs-dist", "katex")):
         return usage_error("preview", f"{node_modules} lacks shiki, pdfjs-dist or katex")
@@ -711,8 +909,10 @@ def cmd_preview(args: argparse.Namespace) -> int:
     verification = None
     if args.verification:
         verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
-        if verification.get("schema_version") != "paper-companion.verification.v1":
-            return usage_error("preview", "the verification record is not paper-companion.verification.v1")
+        if verification.get("schema_version") != VERIFICATION_SCHEMA:
+            return usage_error("preview", f"the verification record is not {VERIFICATION_SCHEMA}")
+        if verification.get("content", {}).get("fingerprint") != content_fingerprint(repo):
+            return usage_error("preview", "the verification record belongs to other Lean content")
     data, problems = read_correspondence(repo)
     if data is None:
         return usage_error("preview", "; ".join(problems))
@@ -801,7 +1001,12 @@ def cmd_preview(args: argparse.Namespace) -> int:
         checks.append(Check("visual_graph", "pass", f"{len(arrows)} arrows taken from \\ref commands, not checked"))
         names = sorted({m["name"] for m in positions["marks"]} | {t["lean_name"] for t in data["theorems"]})
         try:
-            facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
+            if facts_file is not None:
+                if facts_file.get("fingerprint") != content_fingerprint(repo):
+                    raise ValueError("the facts file belongs to other Lean content")
+                facts = facts_file.get("facts") or {}
+            else:
+                facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
             code = highlight(attach_sources(repo, facts), node_modules, work, args.timeout)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             checks.append(Check("lean_facts", "fail", str(error)))
@@ -844,7 +1049,8 @@ def parser() -> argparse.ArgumentParser:
     preview = sub.add_parser("preview", help="build the site into a new directory")
     preview.add_argument("--repo", required=True)
     preview.add_argument("--out", required=True, help="a directory that does not exist yet")
-    preview.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
+    preview.add_argument("--lean-bin", help="the bin directory of the pinned Lean toolchain; not needed with --facts")
+    preview.add_argument("--facts", help="the facts of the marked Lean names, saved by the facts command")
     preview.add_argument("--node-modules", required=True,
                          help="node_modules installed from tools/paper-companion/package-lock.json")
     preview.add_argument("--verification", help="a verification.json from the workflows; without it no check is shown")
@@ -852,6 +1058,18 @@ def parser() -> argparse.ArgumentParser:
     preview.add_argument("--commit", default="", help="the commit the pages describe; default: git HEAD")
     preview.add_argument("--work", help="keep the intermediate files in this directory")
     preview.add_argument("--timeout", type=int, default=1800, help="seconds for each Lean or Node step")
+    sub.add_parser("fingerprint", help="the fingerprint of the Lean content that check results belong to"
+                   ).add_argument("--repo", required=True)
+    facts = sub.add_parser("facts", help="save the facts of the marked Lean names for a later preview")
+    facts.add_argument("--repo", required=True)
+    facts.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
+    facts.add_argument("--out", required=True, help="a file that does not exist yet")
+    facts.add_argument("--timeout", type=int, default=1800, help="seconds for the Lean step")
+    verification = sub.add_parser("verification", help="gather the workflows' results into verification.json")
+    verification.add_argument("--repo", required=True)
+    verification.add_argument("--verify-lean", help="the files the verify-lean workflow saved")
+    verification.add_argument("--comparator", help="the files the comparator workflow saved")
+    verification.add_argument("--out", required=True, help="a file that does not exist yet")
     assemble = sub.add_parser("assemble-input", help="the solution directory the comparator gate reads")
     assemble.add_argument("--repo", required=True)
     assemble.add_argument("--store", required=True, help="the trusted Mathlib store whose packages stay out")
@@ -866,6 +1084,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview,
+                "fingerprint": cmd_fingerprint, "facts": cmd_facts, "verification": cmd_verification,
                 "assemble-input": cmd_assemble_input}
     return handlers[args.command](args)
 

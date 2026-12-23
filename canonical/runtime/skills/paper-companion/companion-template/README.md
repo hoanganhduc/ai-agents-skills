@@ -77,14 +77,23 @@ accepts it.
   installs the pinned Lean release, checked against its sha256; builds the
   library and fails on any warning, info message or `sorry`; checks that every
   main theorem in `companion/correspondence.json` appears exactly once in the
-  output of `AxiomsAudit.lean` and uses only the axioms listed for it.
+  output of `AxiomsAudit.lean` and uses only the axioms listed for it. It saves
+  the results, with the fingerprint of the Lean content they belong to and the
+  facts of the marked Lean names that the site's cards show, as the artifact
+  `verify-lean-results`.
 - `comparator.yml`, on every push to `main` and by hand, never on pull requests:
   freezes each Challenge on the runner, where the gate builds and exports it in
   a bubblewrap sandbox, and judges the library's proof against it with the
   gate, with `--paranoid`, in the same sandbox. A theorem without a Challenge is
   reported as "no frozen statement".
-- `site.yml`: by hand only. This version of the template does not build the
-  website yet; the workflow stops with an error.
+- `site.yml`: by hand only, on `main`. It gathers the latest results of
+  `verify-lean` and `comparator` whose Lean content matches this commit,
+  including results that failed, into `verification.json`; builds the PDF, the
+  Lean view and the visual view with the paper-companion lane of
+  ai-agents-skills at the commit in `AAS_COMMIT`; and writes a summary that
+  lists failures first. It publishes to GitHub Pages only when the run is
+  started with "publish" ticked; give the `github-pages` environment a required
+  reviewer so that publishing also waits for the author's approval.
 
 ## Limits of the Lean checks
 
@@ -122,7 +131,11 @@ accepts it.
 
 ## Website build tools
 
-This version of the template builds no website.
+The site is built by `site.yml` with pdfLaTeX, biber, pandoc, poppler and
+Graphviz from Ubuntu, and with pdf.js, Shiki and KaTeX at the versions that
+`tools/paper-companion/package-lock.json` of ai-agents-skills pins at the
+commit in `AAS_COMMIT`. Lean code is coloured and formulas are written when the
+site is built; of these libraries, only pdf.js is published with the pages.
 
 ## Citation and licence
 
@@ -172,9 +185,9 @@ make room for Mathlib on a GitHub runner is inspired by
 LeanAutoformalizationSkills,
 https://github.com/scottnarmstrong/LeanAutoformalizationSkills.
 
-**Third-party software.** This version of the website ships no third-party
-file; when it does, each is listed with its version and licence text in
-[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+**Third-party software.** The website publishes pdf.js (Apache-2.0) with its
+licence text; [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) lists every
+third-party file published with the website.
 
 **Related tools.** Dependency graphs of formalization projects are familiar
 from leanblueprint, https://github.com/PatrickMassot/leanblueprint; this site

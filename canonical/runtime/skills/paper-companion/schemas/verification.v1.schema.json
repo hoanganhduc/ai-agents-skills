@@ -39,6 +39,23 @@
         "bubblewrap": {"type": "string"}
       }
     },
+    "sources": {
+      "type": "array",
+      "description": "the workflow runs whose results this record gathers; run is the run that gathered them",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow", "run_id", "commit"],
+        "properties": {
+          "workflow": {"type": "string"},
+          "run_id": {"type": "string"},
+          "run_attempt": {"type": "string"},
+          "commit": {"type": "string"},
+          "event": {"type": "string"},
+          "runner": {"type": "string"}
+        }
+      }
+    },
     "theorems": {"type": "array", "items": {"$ref": "#/$defs/theorem"}},
     "unchecked_declarations": {
       "type": "array",

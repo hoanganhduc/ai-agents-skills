@@ -199,13 +199,14 @@ jobs:
         if: always()
         run: |
           mkdir -p results
-          fingerprint="$(git -C paper ls-files -z -- '*.lean' lakefile.toml lean-toolchain lake-manifest.json | sort -z | (cd paper && xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
+          if [ -f "$RUNNER_TEMP/theorems.tsv" ]; then cp "$RUNNER_TEMP/theorems.tsv" results/theorems.tsv; fi
+          fingerprint="$(python3 -I -B "$COMPANION" fingerprint --repo paper | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["checks"][0]["detail"])' || true)"
           python3 -I - "$fingerprint" > results/run.json <<'PY'
           import json
           import os
           import sys
           print(json.dumps({
-              "repository": os.environ["GITHUB_REPOSITORY"], "commit": os.environ["GITHUB_SHA"],
+              "where": "github-actions", "repository": os.environ["GITHUB_REPOSITORY"], "commit": os.environ["GITHUB_SHA"],
               "event": os.environ["GITHUB_EVENT_NAME"], "workflow": os.environ["GITHUB_WORKFLOW_REF"],
               "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "runner": f'{os.environ.get("ImageOS", "")} {os.environ.get("ImageVersion", "")} {os.environ["RUNNER_ARCH"]}'.strip(),

@@ -87,6 +87,22 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", comparator)
         self.assertIn("lake build -q", (workflows / "verify-lean.yml").read_text(encoding="utf-8"))
 
+    def test_site_workflow_publishes_only_on_request_without_a_checkout(self):
+        workflows = pc.TEMPLATE_DIR / ".github/workflows"
+        site = (workflows / "site.yml").read_text(encoding="utf-8")
+        self.assertNotIn("push:", site)
+        build, deploy = site.split("\n  deploy:\n")
+        self.assertIn("actions: read", build)
+        self.assertIn("--facts", build)
+        self.assertIn("--verification verification.json", build)
+        self.assertIn("if: ${{ inputs.publish }}", deploy)
+        self.assertIn("pages: write", deploy)
+        self.assertNotIn("checkout", deploy)
+        verify = (workflows / "verify-lean.yml").read_text(encoding="utf-8")
+        for needle in ("name: verify-lean-results", "facts --repo .", "fingerprint --repo ."):
+            self.assertIn(needle, verify)
+        self.assertIn("fingerprint --repo paper", (workflows / "comparator.yml").read_text(encoding="utf-8"))
+
     def test_readme_keeps_the_credit_block(self):
         text = (pc.TEMPLATE_DIR / "README.md").read_text(encoding="utf-8")
         for needle in ("https://laxarchive.org", "https://github.com/amelieloher/math-paper-skills",
@@ -291,6 +307,114 @@ def git(*args: str, cwd: Path) -> str:
     return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=", *args],
                           cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True,
                           timeout=60).stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("git"), "the fingerprint lists tracked files with git")
+class ResultsTests(unittest.TestCase):
+    """The fingerprint of the Lean content, and the workflows' results gathered into verification.json."""
+
+    def test_the_fingerprint_covers_lean_files_and_pins_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Lib").mkdir()
+            (repo / ".lake/build").mkdir(parents=True)
+            for rel, text in (("Lib/A.lean", "def a := 1\n"), ("lakefile.toml", "name = \"x\"\n"), ("README.md", "x\n")):
+                (repo / rel).write_text(text, encoding="utf-8")
+            first = pc.content_fingerprint(repo)
+            (repo / "README.md").write_text("changed\n", encoding="utf-8")
+            (repo / ".lake/build/B.lean").write_text("built\n", encoding="utf-8")
+            self.assertEqual(pc.content_fingerprint(repo), first)
+            (repo / "Lib/A.lean").write_text("def a := 2\n", encoding="utf-8")
+            second = pc.content_fingerprint(repo)
+            self.assertNotEqual(second, first)
+            git("init", "-q", cwd=repo)
+            git("add", "Lib/A.lean", "lakefile.toml", cwd=repo)
+            git("commit", "-q", "-m", "x", cwd=repo)
+            (repo / "Lib/Untracked.lean").write_text("x\n", encoding="utf-8")
+            self.assertEqual(pc.content_fingerprint(repo), second, "with commits, only tracked files count")
+
+    def results(self, root: Path, fingerprint: str, comparator: dict) -> tuple[Path, Path]:
+        lean, judge = root / "verify-lean", root / "comparator"
+        for directory in (lean, judge):
+            directory.mkdir(parents=True)
+            (directory / "run.json").write_text(json.dumps({"workflow": f"{directory.name}.yml", "run_id": "7",
+                                                            "commit": "a" * 40, "content_fingerprint": fingerprint,
+                                                            "aas_commit": "b" * 40}), encoding="utf-8")
+        (lean / "verify-lean.json").write_text(json.dumps({
+            "build": {"result": "passed"}, "sorry": {"result": "passed"},
+            "axioms": {"ExamplePaper.mainTheorem": {"result": "passed", "axioms": ["propext"]}}}), encoding="utf-8")
+        (judge / "theorems.tsv").write_text("ExamplePaper.mainTheorem\taudit/Main\n", encoding="utf-8")
+        (judge / "1-comparator.json").write_text(json.dumps(comparator), encoding="utf-8")
+        return lean, judge
+
+    def test_verification_gathers_the_results_of_this_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checks = CheckTests()
+            repo = checks.make_repo(tmp)
+            checks.add_theorem(repo, "theorem ExamplePaper.mainTheorem : True := sorry\n")
+            git("init", "-q", cwd=repo)
+            git("add", "-A", cwd=repo)
+            git("commit", "-q", "-m", "x", cwd=repo)
+            lean, judge = self.results(Path(tmp) / "results", pc.content_fingerprint(repo),
+                                       {"comparator_status": "rejected", "comparator_detail": "statement_mismatch",
+                                        "comparator_rejection_kind": "statement_mismatch", "receipt": {"path": "/x"}})
+            out = Path(tmp) / "verification.json"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "verification", "--repo", str(repo),
+                                   "--verify-lean", str(lean), "--comparator", str(judge), "--out", str(out)],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            record = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(record["run"]["where"], "author-machine")
+            self.assertEqual(record["content"]["fingerprint"], pc.content_fingerprint(repo))
+            self.assertEqual(record["content"]["challenges"], {"audit/Main": pc.challenge_digest(repo / "audit/Main")})
+            self.assertEqual([s["workflow"] for s in record["sources"]], ["verify-lean.yml", "comparator.yml"])
+            theorem = record["theorems"][0]
+            self.assertEqual([(c["check"], c["result"]) for c in theorem["checks"]],
+                             [("build", "passed"), ("sorry", "passed"), ("axioms", "passed"), ("comparator", "rejected")])
+            self.assertEqual(theorem["checks"][3]["rejection_kind"], "statement_mismatch")
+            self.assertNotIn("receipt", json.dumps(record), "only a bounded summary of the comparator is kept")
+            self.assertEqual((theorem["axioms"], theorem["review_status"]), (["propext"], "pending"))
+            schema = json.loads((RUNTIME / "schemas/verification.v1.schema.json").read_text(encoding="utf-8"))
+            self.assertLessEqual(set(record), set(schema["properties"]))
+            self.assertLessEqual(set(schema["required"]), set(record))
+            # Results of other Lean content are not used.
+            (repo / "Extra.lean").write_text("def extra := 1\n", encoding="utf-8")
+            git("add", "Extra.lean", cwd=repo)
+            git("commit", "-q", "-m", "y", cwd=repo)
+            out.unlink()
+            proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "verification", "--repo", str(repo),
+                                   "--verify-lean", str(lean), "--comparator", str(judge), "--out", str(out)],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+            record = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual({c["result"] for c in record["theorems"][0]["checks"]}, {"missing"})
+            self.assertIn("other Lean content", record["theorems"][0]["checks"][0]["reason"])
+
+    @unittest.skipUnless(shutil.which("pandoc") and shutil.which("dot"), "preview needs pandoc and Graphviz")
+    def test_preview_refuses_records_of_other_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = CheckTests().make_repo(tmp)
+            modules = Path(tmp) / "node_modules"
+            for name in ("shiki", "pdfjs-dist", "katex"):
+                (modules / name).mkdir(parents=True)
+            facts = Path(tmp) / "facts.json"
+            facts.write_text(json.dumps({"schema_version": "other"}), encoding="utf-8")
+            code, out = run("preview", "--repo", str(repo), "--out", str(Path(tmp) / "o"), "--node-modules",
+                            str(modules), "--facts", str(facts))
+            self.assertEqual((code, out["status"]), (2, "usage_error"))
+            self.assertIn("is not paper-companion.facts.v1", out["checks"][0]["detail"])
+            code, out = run("preview", "--repo", str(repo), "--out", str(Path(tmp) / "o"), "--node-modules", str(modules))
+            self.assertIn("give --lean-bin, or --facts", out["checks"][0]["detail"])
+            facts.write_text(json.dumps({"schema_version": "paper-companion.facts.v1", "fingerprint": "0" * 64,
+                                         "facts": {}}), encoding="utf-8")
+            record = Path(tmp) / "verification.json"
+            record.write_text(json.dumps({"schema_version": "paper-companion.verification.v1",
+                                          "content": {"fingerprint": "0" * 64}}), encoding="utf-8")
+            code, out = run("preview", "--repo", str(repo), "--out", str(Path(tmp) / "o"), "--node-modules",
+                            str(modules), "--facts", str(facts), "--verification", str(record))
+            self.assertEqual((code, out["status"]), (2, "usage_error"))
+            self.assertIn("belongs to other Lean content", out["checks"][0]["detail"])
+            self.assertFalse((Path(tmp) / "o").exists())
 
 
 @unittest.skipUnless(shutil.which("git"), "assemble-input copies pinned git dependencies")

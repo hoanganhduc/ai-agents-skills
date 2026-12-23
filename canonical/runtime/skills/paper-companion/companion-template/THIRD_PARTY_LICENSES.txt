@@ -1,5 +1,11 @@
 Third-party files published with the website
 
-This version of the template publishes no third-party file with the website.
-When the website ships one (for example pdf.js, KaTeX or a font), list it here
-with its version, where it came from, and the full text of its licence.
+- pdf.js, files assets/pdfjs/pdf.min.mjs and assets/pdfjs/pdf.worker.min.mjs,
+  from the npm package pdfjs-dist at the version that
+  tools/paper-companion/package-lock.json of ai-agents-skills pins at the commit
+  in the repository variable AAS_COMMIT; https://mozilla.github.io/pdf.js/.
+  Licence: Apache License 2.0. Its full text is published with the files as
+  assets/pdfjs/LICENSE.
+
+Lean code is coloured with Shiki (MIT) and formulas are written with KaTeX (MIT)
+when the site is built; no file of either is published with the website.

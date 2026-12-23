@@ -75,8 +75,10 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 ```
 
 Commands: `init --repo R [values] [--apply]`, `check --repo R`,
-`ready --repo R`, `preview --repo R --out DIR --lean-bin BIN --node-modules NM
-[--verification FILE] [--repository-url URL] [--commit SHA] [--work DIR]`, and
+`ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE)
+--node-modules NM [--verification FILE] [--repository-url URL] [--commit SHA]
+[--work DIR]`, `fingerprint --repo R`, `facts --repo R --lean-bin BIN --out FILE`,
+`verification --repo R [--verify-lean DIR] [--comparator DIR] --out FILE`, and
 `assemble-input --repo R --store S --out DIR --module M [--fetch]`, which
 writes the solution directory the comparator gate reads: the import closure of
 the modules M over the paper and the sources of each dependency the trusted
@@ -85,6 +87,19 @@ store does not hold, at the commit `lake-manifest.json` pins (from
 means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
 usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.
+
+Check results belong to Lean content, not to a commit. `fingerprint` hashes the
+tracked `.lean` files and `lakefile.toml`, `lean-toolchain` and
+`lake-manifest.json` (in a repository without commits, the same files on disk),
+so a commit that changes only the paper or the README keeps the results of the
+Lean it did not change. `facts` reads the marked Lean names from the built
+library (`site/companion_info.lean`) into a file tied to that fingerprint, so
+that a later `preview --facts` needs no Lean toolchain. `verification` gathers
+the files saved by the `verify-lean` and `comparator` workflows into
+`verification.json`: it uses only results of the current fingerprint, keeps a
+bounded summary of each comparator result, and records a check without a result
+as `missing`. `preview` refuses facts or a verification record of other Lean
+content.
 
 `preview` builds the site into a new directory DIR: the home page, an About
 page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
@@ -133,7 +148,13 @@ built with the toolchain whose `bin` is BIN. In order, it:
   that says what was checked.
 
 Without `--verification`, the cards of the main theorems say that the checks
-did not run, and the visual labels say `Lean, partial`. Without JavaScript, the
+did not run, and the visual labels say `Lean, partial`.
+
+The template's `site` workflow runs by hand on `main`: it finds the latest runs
+of `verify-lean` and `comparator` whose saved fingerprint matches the commit,
+runs `verification` and `preview --facts`, writes a summary with failures first,
+and publishes to GitHub Pages only when started with "publish" ticked, in a job
+that has no checkout and only the Pages permissions. Without JavaScript, the
 `/lean/` page is a list of cards, each with its page and a link into the PDF;
 the `/visual/` pages need no JavaScript.
 
@@ -144,8 +165,7 @@ matches only when the repository holds the filtered text.
 This version does not run the Lean checks or take screenshots, and the visual
 paper has no explanations yet: `check` reports the Lean steps as `not_run` and
 `ready` cannot report `ready`. The repository template, the three workflows and
-the JSON schemas (`schemas/`) are in their first version; the template's `site`
-workflow does not yet call `preview`.
+the JSON schemas (`schemas/`) are in their first version.
 
 ## Credits
 

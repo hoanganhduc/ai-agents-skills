@@ -3,7 +3,10 @@ name: verify-lean
 
 # First version of the paper-companion template. It builds the library with the
 # pinned Lean release, fails on any warning, info message or `sorry`, and checks
-# the axioms of every main theorem listed in companion/correspondence.json.
+# the axioms of every main theorem listed in companion/correspondence.json. It
+# saves the results, with the fingerprint of the Lean content they belong to and
+# the facts of the marked Lean names that the site's cards show, as the artifact
+# verify-lean-results; the site workflow gathers it.
 # The scan before the build, and the gate's axiom-audit and kernel-check of the
 # other declarations, come in a later version of the template.
 
@@ -21,6 +24,7 @@ defaults:
     shell: bash
 
 env:
+  AAS_COMMIT: ${{ vars.AAS_COMMIT }}
   LEAN_TOOLCHAIN: "{{LEAN_TOOLCHAIN}}"
   LEAN_SHA256: "{{LEAN_SHA256}}"
 
@@ -31,6 +35,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Fetch the companion lane at the pinned commit
+        run: |
+          if ! [[ "$AAS_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "set the repository variable AAS_COMMIT to a full commit of ai-agents-skills" >&2
+            exit 1
+          fi
+          git init -q "$RUNNER_TEMP/aas"
+          git -C "$RUNNER_TEMP/aas" fetch -q --depth 1 https://github.com/hoanganhduc/ai-agents-skills "$AAS_COMMIT"
+          git -C "$RUNNER_TEMP/aas" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/aas" rev-parse HEAD)" = "$AAS_COMMIT"
+          echo "COMPANION=$RUNNER_TEMP/aas/canonical/runtime/skills/paper-companion/paper_companion.py" >> "$GITHUB_ENV"
 
       - name: Install the pinned Lean release without elan
         run: |
@@ -47,18 +63,42 @@ jobs:
         run: lake exe cache get
 
       - name: Build with no warning, info message or sorry
+        id: build
         run: |
           set -o pipefail
-          lake build -q 2>&1 | tee "$RUNNER_TEMP/build.log"
-          if grep -E "warning:|info:|declaration uses 'sorry'" "$RUNNER_TEMP/build.log"; then
-            echo "the build printed a warning, an info message or a sorry" >&2
+          mkdir -p results
+          status=0
+          lake build -q 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
+          python3 -I - "$RUNNER_TEMP/build.log" "$status" > results/build.json <<'PY'
+          import json
+          import re
+          import sys
+
+          log, status = open(sys.argv[1], encoding="utf-8", errors="replace").read(), int(sys.argv[2])
+          noisy = re.search(r"warning:|info:", log) is not None
+          if status:
+              build = {"result": "failed", "reason": "lake build failed"}
+          elif noisy:
+              build = {"result": "failed", "reason": "the build printed a warning or an info message"}
+          else:
+              build = {"result": "passed"}
+          if "declaration uses 'sorry'" in log:
+              sorry = {"result": "failed", "reason": "a declaration uses sorry"}
+          else:
+              sorry = {"result": "not run", "reason": "the build failed"} if status else {"result": "passed"}
+          print(json.dumps({"build": build, "sorry": sorry}))
+          PY
+          if [ "$status" -ne 0 ] || grep -E "warning:|info:|declaration uses 'sorry'" "$RUNNER_TEMP/build.log"; then
+            echo "the build failed, or printed a warning, an info message or a sorry" >&2
             exit 1
           fi
 
       - name: Check the axioms of the main theorems
+        id: axioms
+        if: steps.build.outcome == 'success'
         run: |
           lake env lean "{{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean" > "$RUNNER_TEMP/axioms.txt"
-          python3 -I - "$RUNNER_TEMP/axioms.txt" companion/correspondence.json <<'PY'
+          python3 -I - "$RUNNER_TEMP/axioms.txt" companion/correspondence.json results/axioms.json <<'PY'
           import json
           import re
           import sys
@@ -72,16 +112,62 @@ jobs:
           failed = not theorems
           if not theorems:
               print("companion/correspondence.json lists no main theorem")
+          results = {}
           for t in theorems:
               name, allowed = t["lean_name"], set(t["allowed_axioms"])
               seen = found.get(name, [])
               if len(seen) != 1:
-                  print(f"{name}: printed {len(seen)} times, expected once")
+                  reason = f"printed {len(seen)} times, expected once"
+                  results[name] = {"result": "failed", "reason": reason}
                   failed = True
               elif not seen[0] <= allowed:
-                  print(f"{name}: uses {sorted(seen[0] - allowed)} beyond {sorted(allowed)}")
+                  reason = f"uses {sorted(seen[0] - allowed)} beyond {sorted(allowed)}"
+                  results[name] = {"result": "failed", "reason": reason, "axioms": sorted(seen[0])}
                   failed = True
               else:
-                  print(f"{name}: axioms {sorted(seen[0])}")
+                  reason = f"axioms {sorted(seen[0])}"
+                  results[name] = {"result": "passed", "axioms": sorted(seen[0])}
+              print(f"{name}: {reason}")
+          json.dump(results, open(sys.argv[3], "w", encoding="utf-8"), indent=1)
           sys.exit(1 if failed else 0)
           PY
+
+      - name: Save the facts of the marked Lean names for the site
+        if: steps.build.outcome == 'success'
+        run: python3 -I -B "$COMPANION" facts --repo . --lean-bin "$RUNNER_TEMP/lean/bin" --out results/facts.json
+
+      - name: Record the results
+        if: always()
+        run: |
+          mkdir -p results
+          fingerprint="$(python3 -I -B "$COMPANION" fingerprint --repo . | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["checks"][0]["detail"])' || true)"
+          python3 -I - "$fingerprint" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          results = Path("results")
+          missing = {"result": "not run", "reason": "the build step did not run"}
+          lean = json.loads((results / "build.json").read_text()) if (results / "build.json").is_file() else {
+              "build": missing, "sorry": missing}
+          axioms = json.loads((results / "axioms.json").read_text()) if (results / "axioms.json").is_file() else {}
+          theorems = json.load(open("companion/correspondence.json", encoding="utf-8"))["theorems"]
+          lean["axioms"] = {t["lean_name"]: axioms.get(t["lean_name"], {"result": "not run",
+                                                                       "reason": "the axiom check did not run"})
+                            for t in theorems}
+          (results / "verify-lean.json").write_text(json.dumps(lean, indent=1))
+          (results / "run.json").write_text(json.dumps({
+              "where": "github-actions", "repository": os.environ["GITHUB_REPOSITORY"], "commit": os.environ["GITHUB_SHA"],
+              "event": os.environ["GITHUB_EVENT_NAME"], "workflow": os.environ["GITHUB_WORKFLOW_REF"],
+              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "runner": f'{os.environ.get("ImageOS", "")} {os.environ.get("ImageVersion", "")} {os.environ["RUNNER_ARCH"]}'.strip(),
+              "content_fingerprint": sys.argv[1], "aas_commit": os.environ.get("AAS_COMMIT", ""),
+          }, indent=1))
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: verify-lean-results
+          path: results/
