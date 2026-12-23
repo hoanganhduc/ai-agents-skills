@@ -43,6 +43,8 @@ INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 NEWTHEOREM = re.compile(r"\\newtheorem\{(\w+)\}(?:\[\w+\])?\{([^{}]+)\}")
 MACRO_LINE = re.compile(r"^\s*\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator\*?)\b")
 OPTIONAL = r"\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?"
+# thmtools' restatable prints a theorem once where it stands and again wherever \macro* is used.
+RESTATABLE = re.compile(r"\\begin\{restatable\}" + OPTIONAL + r"\s*\{(\w+)\}\s*\{(\w+)\}")
 SECTION = re.compile(r"\\section\s*(?:\[[^\]]*\])?\s*\{")
 LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
 REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref)\*?\s*\{([^{}]+)\}")
@@ -136,13 +138,17 @@ def _close(lines, start: int, env: str) -> int:
     raise ValueError(f"{lines[start][0]}:{lines[start][1]}: \\begin{{{env}}} is never closed")
 
 
-def _span(lines, first: int, last: int, env: str) -> dict:
-    """File, lines, digest and source of an environment, with its optional argument and its body."""
+def _span(lines, first: int, last: int, env: str, opening: re.Pattern | None = None) -> dict:
+    """File, lines, digest and source of an environment, with its optional argument and its body.
+
+    ``opening`` matches the environment's opening up to its body, with the optional argument as group 1;
+    by default ``\\begin{env}`` followed by the optional argument.
+    """
     if lines[first][0] != lines[last][0]:
         raise ValueError(f"{lines[first][0]}:{lines[first][1]}: \\begin{{{env}}} ends in another file")
     raw = [lines[i][2] for i in range(first, last + 1)]
     code = "\n".join(site_lean.code_part(line) for line in raw)
-    opening = re.compile(r"\\begin\{" + re.escape(env) + r"\}" + OPTIONAL).search(code)
+    opening = (opening or re.compile(r"\\begin\{" + re.escape(env) + r"\}" + OPTIONAL)).search(code)
     closing = code.rfind("\\end{" + env + "}")
     return {"file": lines[first][0], "begin": lines[first][1], "end": lines[last][1],
             "title": opening.group(1) or "", "tex": code[opening.end():closing],
@@ -194,7 +200,9 @@ def _refs(*texts: str) -> list[str]:
 def extract(paper: Path, root: str) -> dict:
     """The numbered results of the paper, their proofs and sections, the macro table and the problems.
 
-    ``paper`` is the filtered copy: line numbers and digests refer to the public text.
+    ``paper`` is the filtered copy: line numbers and digests refer to the public text. A theorem that
+    thmtools' ``restatable`` prints twice is the environment it names, where it stands; the second print,
+    ``\\macro*``, is not another result.
     """
     lines = ordered_lines(paper, root)
     start = next((i for i, l in enumerate(lines) if "\\begin{document}" in site_lean.code_part(l[2])), None)
@@ -225,13 +233,17 @@ def extract(paper: Path, root: str) -> dict:
             following = "\n".join([code] + [site_lean.code_part(l[2]) for l in lines[i + 1:i + 6]])
             section_titles.append((_braced(following, match.end() - 1) or "").strip())
         match = begin.search(code) if begin else None
-        if not match:
+        restated = None if match or not envs else RESTATABLE.search(code)
+        if restated and restated.group(2) not in envs:
+            restated = None
+        if not match and not restated:
             i += 1
             continue
-        env = match.group(1)
+        env = match.group(1) if match else restated.group(2)
+        outer = env if match else "restatable"
         try:
-            last = _close(lines, i, env)
-            statement = _span(lines, i, last, env)
+            last = _close(lines, i, outer)
+            statement = _span(lines, i, last, outer, None if match else RESTATABLE)
         except ValueError as error:
             problems.append(str(error))
             i += 1

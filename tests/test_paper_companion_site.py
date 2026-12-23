@@ -326,6 +326,28 @@ class VisualTests(unittest.TestCase):
         # The digest is that of the whole lines, as sed prints them.
         self.assertEqual(items["thm:main"].sha256, site_visual.span_digest(VISUAL_MAIN.split("\n")[10:13]))
 
+    def test_a_theorem_printed_twice_with_restatable_is_one_result(self):
+        main = VISUAL_MAIN.replace("\\usepackage{amsthm}\n", "\\usepackage{amsthm,thmtools}\n").replace(
+            "\\input{more}\n",
+            "% lax begin Paper.again\n\\begin{restatable}[Again]{theorem}{again}\\label{thm:again}\n"
+            "Restated $x$.\n\\end{restatable}\n% lax end\n\\begin{restatable}{note}{other}\nNot a result.\n"
+            "\\end{restatable}\n\\again*\n\\begin{proof}[Proof of \\cref{thm:again}]\nBy \\cref{lem:parity}.\n"
+            "\\end{proof}\n\\input{more}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = self.paper(tmp)
+            (paper / "main.tex").write_text(main, encoding="utf-8")
+            found = site_visual.extract(paper, "main.tex")
+        items = {item.id: item for item in found["items"]}
+        self.assertEqual(list(items), ["thm:main", "lem:parity", "thm:again", "def:x", "lemma-5"])
+        again = items["thm:again"]
+        self.assertEqual((again.environment, again.kind, again.title_tex), ("theorem", "Theorem", "Again"))
+        self.assertEqual(again.tex, "\\label{thm:again}\nRestated $x$.\n")
+        self.assertEqual((again.begin, again.end), (25, 27))
+        self.assertEqual(again.lean_names, ["Paper.again"])
+        self.assertEqual(again.proof["begin"], 33, "the proof that names the restated theorem")
+        self.assertEqual(again.refs, ["lem:parity"])
+        self.assertEqual(found["problems"], [])
+
     def test_records_show_what_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             paper = self.paper(tmp)
