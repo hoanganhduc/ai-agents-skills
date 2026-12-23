@@ -42,7 +42,10 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
    approves each Challenge and its sha256, and compares each Lean statement
    with the paper; only the user sets the comparison status to `accepted`.
 5. Run `check` until nothing fails, then `ready`. A step that did not run is
-   `not_run`, never `pass`. When the paper changes, `check` names every result
+   `not_run`, never `pass`. The TeX filter stops at its first refusal; `check`
+   and `preview` call it again with each refused line blanked, so they list
+   every refusal as `file:line: reason` (a refusal after the first can be a
+   consequence of an earlier one). When the paper changes, `check` names every result
    whose source lines changed; after the user reviews the change, remove the
    changed record files and run `init --apply` to write them again.
 6. Publication, each step only after the user approves it: push the AAS commit
@@ -111,7 +114,8 @@ cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
 `npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's library
 built with the toolchain whose `bin` is BIN. In order, it:
 
-- filters `paper/*.tex` with the lax-formalization TeX filter, unchanged;
+- filters `paper/*.tex` with the lax-formalization TeX filter, unchanged, and
+  lists every refusal with its line;
 - compiles the filtered paper twice with the annotated-review compile, once
   with each marker replaced by a zero-size zref position
   (`site/companionpos.sty`), and reports every page whose image at 50 dpi or

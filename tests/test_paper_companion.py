@@ -243,6 +243,27 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(reason, checks_by_name(out)["tex_filter"]["detail"])
 
+    def test_every_refusal_is_listed_with_its_line(self):
+        tex_filter = pc.load_tex_filter()
+        text = ("\\documentclass{article}\n\\newif\\ifdraft\n\\begin{document}\n% Copyright 2026 Someone\n"
+                "Text with \\todo{fix}.\n% lax begin A\nx\n% lax end\n% lax end\n\\verb\n"
+                "\\begin{verbatim}\n\\if\n\\end{verbatim}\n\\end{document}\n")
+        self.assertEqual(pc.tex_refusals(tex_filter, text), ([
+            (2, "tex-command-needs-review"), (4, "tex-license-comment-needs-review"),
+            (5, "tex-command-needs-review"), (9, "tex-unbalanced-lax-marker"), (10, "tex-invalid-verbatim")], True))
+        self.assertEqual(pc.tex_refusals(tex_filter, "% lax begin A\nx\n"), ([(None, "tex-unbalanced-lax-marker")], True))
+        self.assertEqual(pc.tex_refusals(tex_filter, "a\nb ^^M c\n\\if x\n"),
+                         ([(2, "tex-unsupported-token-encoding"), (3, "tex-command-needs-review")], True))
+        self.assertEqual(pc.tex_refusals(tex_filter, TEX), ([], True))
+        self.assertEqual(pc.tex_refusal_lines(tex_filter, "a.tex", "\\fi\n% lax begin A\n"),
+                         ["a.tex:1: tex-command-needs-review", "a.tex: end of file: tex-unbalanced-lax-marker"])
+        tex = TEX.replace("Every", "\\iffalse Every").replace("\\end{document}", "% licensed under MIT\n\\end{document}")
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run("check", "--repo", str(self.make_repo(tmp, tex)))
+        self.assertEqual(code, 1)
+        self.assertEqual(checks_by_name(out)["tex_filter"]["detail"],
+                         "main.tex:6: tex-command-needs-review; main.tex:8: tex-license-comment-needs-review")
+
     def test_missing_lax_filter_is_not_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp)

@@ -273,6 +273,78 @@ def challenge_digest(directory: Path) -> str | None:
     return gate.files_digest(files)
 
 
+class _ReadPosition(str):
+    """A file's text that remembers the furthest position the TeX filter has read, by index or by slice.
+
+    The filter scans the text from the start and stops at its first refusal without saying where; the
+    position it had reached when it stopped is the place."""
+
+    def __new__(cls, value: str):
+        text = super().__new__(cls, value)
+        text.furthest = -1
+        return text
+
+    def __getitem__(self, key):
+        start = key.start if isinstance(key, slice) else key
+        if isinstance(start, int) and start >= 0:
+            self.furthest = max(self.furthest, start)
+        return super().__getitem__(key)
+
+
+END_MARKER = re.compile(r"\s*%\s*lax end\s*")
+
+
+def tex_refusals(tex_filter, text: str) -> tuple[list[tuple[int | None, str]], bool]:
+    """Every place where the lax-formalization TeX filter refuses ``text``, as (line, reason), and whether
+    the list is complete. Line None is the end of the file.
+
+    The filter is not changed: it stops at its first refusal, so this layer calls it again with each refused
+    line blanked. A refusal after the first can therefore be a consequence of an earlier one."""
+    lines = text.split("\n")
+    found: list[tuple[int | None, str]] = []
+    while True:
+        plain = "\n".join(lines)
+        traced = _ReadPosition(plain)
+        try:
+            tex_filter.sanitize_tex(traced)
+            return found, True
+        except ValueError as error:
+            reason = str(error)
+        if reason == "tex-unsupported-token-encoding":
+            # Refused before the scan starts, for a ^^ or a NUL anywhere in the file.
+            bad = [n for n, line in enumerate(lines) if "^^" in line or "\0" in line]
+            if not bad:
+                found.append((None, reason))
+                return found, False
+            for n in bad:
+                found.append((n + 1, reason))
+                lines[n] = ""
+            continue
+        if traced.furthest < 0:
+            found.append((None, reason))
+            return found, False
+        index = plain.count("\n", 0, traced.furthest)
+        if reason == "tex-unbalanced-lax-marker" and not END_MARKER.fullmatch(lines[index]):
+            # The scan reached the end with a marker that was opened above and never closed.
+            found.append((None, reason))
+            return found, True
+        if not lines[index].strip():
+            # Blanking would change nothing: the place is not where this layer thinks it is.
+            found.append((index + 1, reason))
+            return found, False
+        found.append((index + 1, reason))
+        lines[index] = ""
+
+
+def tex_refusal_lines(tex_filter, name: str, text: str) -> list[str]:
+    """The refusals of one file as "name:line: reason" for a report."""
+    found, complete = tex_refusals(tex_filter, text)
+    described = [f"{name}:{line}: {reason}" if line else f"{name}: end of file: {reason}" for line, reason in found]
+    if not complete:
+        described.append(f"{name}: the filter stops here; later refusals are not listed")
+    return described
+
+
 def check_tex(paper: Path) -> Check:
     sources = sorted(p for p in paper.rglob("*.tex") if p.is_file()) if paper.is_dir() else []
     if not sources:
@@ -282,10 +354,11 @@ def check_tex(paper: Path) -> Check:
         return Check("tex_filter", "not_run", "the lax-formalization runtime (tex_sanitize.py) is not installed")
     refused = []
     for tex in sources:
+        name = tex.relative_to(paper).as_posix()
         try:
-            tex_filter.sanitize_tex(tex.read_text(encoding="utf-8"))
-        except (ValueError, UnicodeDecodeError) as error:
-            refused.append(f"{tex.relative_to(paper).as_posix()}: {error}")
+            refused += tex_refusal_lines(tex_filter, name, tex.read_text(encoding="utf-8"))
+        except UnicodeDecodeError as error:
+            refused.append(f"{name}: {error}")
     if refused:
         return Check("tex_filter", "fail", "; ".join(refused))
     return Check("tex_filter", "pass", f"{len(sources)} files accepted by the lax-formalization TeX filter")
@@ -658,10 +731,16 @@ def public_paper(paper: Path, target: Path) -> list[str]:
     shutil.copytree(paper, target, symlinks=False)
     refused = []
     for tex in sorted(target.rglob("*.tex")):
+        name = tex.relative_to(target).as_posix()
         try:
-            tex.write_text(tex_filter.sanitize_tex(tex.read_text(encoding="utf-8"))["text"], encoding="utf-8")
-        except (ValueError, UnicodeDecodeError) as error:
-            refused.append(f"{tex.relative_to(target).as_posix()}: {error}")
+            text = tex.read_text(encoding="utf-8")
+        except UnicodeDecodeError as error:
+            refused.append(f"{name}: {error}")
+            continue
+        try:
+            tex.write_text(tex_filter.sanitize_tex(text)["text"], encoding="utf-8")
+        except ValueError:
+            refused += tex_refusal_lines(tex_filter, name, text)
     return refused
 
 
