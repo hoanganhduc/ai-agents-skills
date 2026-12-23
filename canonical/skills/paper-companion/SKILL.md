@@ -1,0 +1,76 @@
+---
+name: paper-companion
+description: Build a companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code, GitHub Actions that check the Lean, and a GitHub Pages site with a paper-and-Lean view and a visual paper. Use when the user asks for a companion repository or website of a paper; Lax submissions use lax-formalization instead.
+---
+
+# Paper companion
+
+One repository per paper holds the LaTeX source in `paper/`, an ordinary Lean
+4 project, three GitHub Actions workflows and the source of a two-part website:
+`/lean/`, the paper beside its Lean statements (inspired by the Lax archive,
+https://laxarchive.org, and credited as such), and `/visual/`, an explained
+version of the paper. This lane is separate from `lax-formalization`: it never
+edits a file of that lane, and it calls that lane's TeX filter unchanged.
+
+## Steps
+
+1. Agree with the user which paper, which Lean project and which main theorems.
+   The original paper and the research repository are never edited; the
+   companion repository holds copies.
+2. On the user's request, run `init` on the paper repository. Show the plan;
+   files are added only with `--apply` after the user approves the list. An
+   existing file is never overwritten.
+3. Prepare the Lean project. In `lakefile.toml`, keep `allowNonModules = true`:
+   with Lake 4.37, every file without a `module` header that imports Mathlib
+   repeats a warning for every job, which filled 11 GB of log in one trial.
+   Write `lake-manifest.json` before the first build, build with `lake build -q`,
+   and do not keep the full Lake output on disk. Check free disk and memory
+   first (`get-available-resources`); call Lean tools by the absolute path of
+   the pinned toolchain, not through elan.
+4. For each main theorem: wrap its passage in `paper/` between
+   `% lax begin <Lean name>` and `% lax end`; write
+   `Audit/<Theorem>/Challenge.lean` (Mathlib only, ends in `sorry`) and
+   `Solution.lean`; record it in `companion/correspondence.json`. The user
+   approves each Challenge and its sha256, and compares each Lean statement
+   with the paper; only the user sets the comparison status to `accepted`.
+5. Run `check` until nothing fails, then `ready`. A step that did not run is
+   `not_run`, never `pass`.
+6. Publication, each step only after the user approves it: push the AAS commit
+   that the workflows use; review the TeX edits and the privacy list; make the
+   first commit; create the GitHub repository and set the variables
+   `AAS_COMMIT`, `COMPARATOR_TIMEOUT`, `COMPARATOR_MEMORY` and
+   `COMPARATOR_MIN_FREE_DISK` (the user chooses the limits after a measured
+   run); push; configure Pages and publish.
+
+## Ask the user before
+
+- `init --apply`, every commit, and every edit of the copied TeX;
+- creating a repository, pushing, changing repository settings or variables,
+  enabling Pages and every publication;
+- installing a tool, and every Challenge, sha256 or comparison status;
+- sending unpublished paper text or Lean code to another agent or service.
+
+## Runtime
+
+```bash
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
+  skills/paper-companion/run_paper_companion.sh check --repo <paper repository>
+```
+
+Commands: `init --repo R [values] [--apply]`, `check --repo R`,
+`ready --repo R` and `preview --repo R`. Output is one JSON object; exit 0
+means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
+usage error, 3 a command this version does not implement. `init` lists the
+template values it still needs in `missing_values`.
+
+This first version does not run the Lean checks, build the PDF or the site, or
+take screenshots: `check` reports those steps as `not_run`, `ready` cannot
+report `ready`, and `preview` is not implemented. The repository template, the
+three workflows and the JSON schemas (`schemas/`) are in their first version.
+
+## Credits
+
+The template's README carries the credit block for the Lax archive (paper and
+Lean view), math-paper-skills (visual paper method, CC BY 4.0),
+HighContrastHomogenization (README and Challenge layout, Apache-2.0) and
+LeanAutoformalizationSkills (freeing disk on GitHub runners). Keep it whole.

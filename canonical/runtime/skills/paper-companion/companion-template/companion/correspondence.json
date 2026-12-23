@@ -1,0 +1,8 @@
+{
+  "schema_version": "paper-companion.correspondence.v1",
+  "paper": {
+    "title": "{{PAPER_TITLE}}",
+    "arxiv_id": "{{ARXIV_ID}}"
+  },
+  "theorems": []
+}

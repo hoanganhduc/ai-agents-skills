@@ -1961,6 +1961,38 @@
         "agent-visible",
         "offline-smoke"
       ]
+    },
+    "paper-companion": {
+      "description": "Build a companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code, GitHub Actions that check the Lean, and a GitHub Pages site with a paper-and-Lean view and a visual paper. Use when the user asks for a companion repository or website of a paper; Lax submissions use lax-formalization instead.",
+      "profiles": [
+        "formal-research",
+        "formal-research-remote",
+        "full-research"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "opencode",
+        "antigravity"
+      ],
+      "required_dependencies": [
+        "python-runtime"
+      ],
+      "optional_dependencies": [
+        "lean-cli",
+        "lake-cli",
+        "mathlib-cache"
+      ],
+      "recommended_templates": [
+        "paper-companion-workflow"
+      ],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible",
+        "offline-smoke"
+      ]
     }
   },
   "legacy_aliases": {

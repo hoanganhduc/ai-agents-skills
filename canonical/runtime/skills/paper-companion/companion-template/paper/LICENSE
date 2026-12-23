@@ -1,0 +1,5 @@
+The paper text in this directory (paper/) is licensed under {{PAPER_LICENSE}}:
+https://spdx.org/licenses/{{PAPER_LICENSE}}.html
+
+The rest of this repository is licensed under the Apache License, Version 2.0;
+see LICENSE at the top of the repository.

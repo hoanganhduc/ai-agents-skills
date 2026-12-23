@@ -55,6 +55,7 @@ Some older local skill names are accepted as migration aliases. For example, `de
 | `model-router` | Choose an appropriate model, reasoning level, and role for subagents or multi-agent research work. | `workflow-tools`, `multi-agent`, `serious-research`, `full-research` |
 | `open-math-os` | Stdlib-only client for the open math models of Open Math OS, with a fixed origin, outbound secret and email screening, client-side budgets and a metadata-only send log; answers are untrusted and never count as independent verification. | `full-research` |
 | `opengauss` | Optional inert readiness helper for Math Inc. OpenGauss Lean prove/formalize workflows; live install is manual-native. | `formal-research`, `formal-research-remote`, `full-research` |
+| `paper-companion` | Build a companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code, GitHub Actions that check the Lean, and a GitHub Pages site with a paper-and-Lean view and a visual paper. Use when the user asks for a companion repository or website of a paper; Lax submissions use lax-formalization instead. | `formal-research`, `formal-research-remote`, `full-research` |
 | `paper-lookup` | External paper metadata and discovery fallback. | `library`, `serious-research`, `full-research` |
 | `paper-review` | Single-agent paper review workflow. | `serious-research`, `full-research` |
 | `prose` | Structured reproducible research and workflow orchestration. | `multi-agent`, `serious-research`, `full-research` |

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Replace each <...> before the first commit.
+cff-version: 1.2.0
+message: "If you use this repository, please cite the paper."
+type: software
+title: "Companion repository of the paper {{PAPER_TITLE}}"
+license: Apache-2.0
+authors:
+  - family-names: "<FAMILY-NAME>"
+    given-names: "<GIVEN-NAMES>"
+preferred-citation:
+  type: article
+  title: "{{PAPER_TITLE}}"
+  authors:
+    - family-names: "<FAMILY-NAME>"
+      given-names: "<GIVEN-NAMES>"
+  url: "https://arxiv.org/abs/{{ARXIV_ID}}"
+  identifiers:
+    - type: other
+      value: "arXiv:{{ARXIV_ID}}"

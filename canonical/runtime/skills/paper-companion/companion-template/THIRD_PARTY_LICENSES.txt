@@ -1,0 +1,5 @@
+Third-party files published with the website
+
+This version of the template publishes no third-party file with the website.
+When the website ships one (for example pdf.js, KaTeX or a font), list it here
+with its version, where it came from, and the full text of its licence.

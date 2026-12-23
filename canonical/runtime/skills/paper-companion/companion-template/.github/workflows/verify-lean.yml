@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+name: verify-lean
+
+# First version of the paper-companion template. It builds the library with the
+# pinned Lean release, fails on any warning, info message or `sorry`, and checks
+# the axioms of every main theorem listed in companion/correspondence.json.
+# The scan before the build, and the gate's axiom-audit and kernel-check of the
+# other declarations, come in a later version of the template.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LEAN_TOOLCHAIN: "{{LEAN_TOOLCHAIN}}"
+  LEAN_SHA256: "{{LEAN_SHA256}}"
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Lean release without elan
+        run: |
+          test "$(tr -d '[:space:]' < lean-toolchain)" = "$LEAN_TOOLCHAIN"
+          version="${LEAN_TOOLCHAIN#leanprover/lean4:v}"
+          curl -fsSL -o "$RUNNER_TEMP/lean.tar.zst" "https://github.com/leanprover/lean4/releases/download/v$version/lean-$version-linux.tar.zst"
+          echo "$LEAN_SHA256  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean" --strip-components=1
+          rm "$RUNNER_TEMP/lean.tar.zst"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the prebuilt Mathlib files
+        run: lake exe cache get
+
+      - name: Build with no warning, info message or sorry
+        run: |
+          set -o pipefail
+          lake build -q 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if grep -E "warning:|info:|declaration uses 'sorry'" "$RUNNER_TEMP/build.log"; then
+            echo "the build printed a warning, an info message or a sorry" >&2
+            exit 1
+          fi
+
+      - name: Check the axioms of the main theorems
+        run: |
+          lake env lean "{{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean" > "$RUNNER_TEMP/axioms.txt"
+          python3 -I - "$RUNNER_TEMP/axioms.txt" companion/correspondence.json <<'PY'
+          import json
+          import re
+          import sys
+
+          output = open(sys.argv[1], encoding="utf-8").read()
+          theorems = json.load(open(sys.argv[2], encoding="utf-8"))["theorems"]
+          found = {}
+          for m in re.finditer(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", output):
+              axioms = {a.strip() for a in (m.group(2) or "").replace("\n", " ").split(",") if a.strip()}
+              found.setdefault(m.group(1), []).append(axioms)
+          failed = not theorems
+          if not theorems:
+              print("companion/correspondence.json lists no main theorem")
+          for t in theorems:
+              name, allowed = t["lean_name"], set(t["allowed_axioms"])
+              seen = found.get(name, [])
+              if len(seen) != 1:
+                  print(f"{name}: printed {len(seen)} times, expected once")
+                  failed = True
+              elif not seen[0] <= allowed:
+                  print(f"{name}: uses {sorted(seen[0] - allowed)} beyond {sorted(allowed)}")
+                  failed = True
+              else:
+                  print(f"{name}: axioms {sorted(seen[0])}")
+          sys.exit(1 if failed else 0)
+          PY

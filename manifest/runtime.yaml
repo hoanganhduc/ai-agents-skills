@@ -8484,6 +8484,319 @@
           ]
         }
       }
+    },
+    "paper-companion": {
+      "files": [
+        {
+          "source": "skills/paper-companion/companion-template/.github/workflows/comparator.yml",
+          "target": "workspace/skills/paper-companion/companion-template/.github/workflows/comparator.yml",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/.github/workflows/site.yml",
+          "target": "workspace/skills/paper-companion/companion-template/.github/workflows/site.yml",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/.github/workflows/verify-lean.yml",
+          "target": "workspace/skills/paper-companion/companion-template/.github/workflows/verify-lean.yml",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/.gitignore",
+          "target": "workspace/skills/paper-companion/companion-template/.gitignore",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/CITATION.cff",
+          "target": "workspace/skills/paper-companion/companion-template/CITATION.cff",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/CORRESPONDENCE.md",
+          "target": "workspace/skills/paper-companion/companion-template/CORRESPONDENCE.md",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/LICENSE",
+          "target": "workspace/skills/paper-companion/companion-template/LICENSE",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/README.md",
+          "target": "workspace/skills/paper-companion/companion-template/README.md",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/THIRD_PARTY_LICENSES.txt",
+          "target": "workspace/skills/paper-companion/companion-template/THIRD_PARTY_LICENSES.txt",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/__LEAN_PACKAGE__/Meta/AxiomsAudit.lean",
+          "target": "workspace/skills/paper-companion/companion-template/__LEAN_PACKAGE__/Meta/AxiomsAudit.lean",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/companion/correspondence.json",
+          "target": "workspace/skills/paper-companion/companion-template/companion/correspondence.json",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/lakefile.toml",
+          "target": "workspace/skills/paper-companion/companion-template/lakefile.toml",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/lean-toolchain",
+          "target": "workspace/skills/paper-companion/companion-template/lean-toolchain",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/companion-template/paper/LICENSE",
+          "target": "workspace/skills/paper-companion/companion-template/paper/LICENSE",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/paper_companion.py",
+          "target": "workspace/skills/paper-companion/paper_companion.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/run_paper_companion.ps1",
+          "target": "workspace/skills/paper-companion/run_paper_companion.ps1",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/run_paper_companion.sh",
+          "target": "workspace/skills/paper-companion/run_paper_companion.sh",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0755"
+        },
+        {
+          "source": "skills/paper-companion/schemas/correspondence.v1.schema.json",
+          "target": "workspace/skills/paper-companion/schemas/correspondence.v1.schema.json",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/schemas/verification.v1.schema.json",
+          "target": "workspace/skills/paper-companion/schemas/verification.v1.schema.json",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/paper-companion/schemas/visual-records.v1.schema.json",
+          "target": "workspace/skills/paper-companion/schemas/visual-records.v1.schema.json",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        }
+      ],
+      "runtime_dir": "paper-companion",
+      "runtime_requires": [
+        "lax-formalization"
+      ],
+      "smoke": {
+        "schema": "runtime-smoke.v1",
+        "mode": "offline",
+        "command": {
+          "linux": "workspace/skills/paper-companion/run_paper_companion.sh",
+          "macos": "workspace/skills/paper-companion/run_paper_companion.sh",
+          "wsl": "workspace/skills/paper-companion/run_paper_companion.sh",
+          "windows": "workspace/skills/paper-companion/run_paper_companion.ps1",
+          "windows_ps1": "workspace/skills/paper-companion/run_paper_companion.ps1"
+        },
+        "args": [
+          "init",
+          "--repo",
+          "{smoke_dir}/paper-companion"
+        ],
+        "timeout_seconds": 20,
+        "writes": [
+          "home"
+        ],
+        "safety": {
+          "network": "forbidden",
+          "live_api": "forbidden",
+          "package_install": "forbidden",
+          "server_start": "forbidden",
+          "config_write": "forbidden",
+          "real_secrets": "forbidden"
+        },
+        "expect": {
+          "exit_code": 0,
+          "stdout_json": [
+            {
+              "path": "status",
+              "equals": "planned"
+            },
+            {
+              "path": "schema_version",
+              "equals": "paper-companion.report.v1"
+            }
+          ]
+        }
+      },
+      "smoke_coverage": {
+        "status": "offline-smoke",
+        "reason": "Offline plan of the repository template only; no file write, network, build or publication."
+      }
     }
   }
 }

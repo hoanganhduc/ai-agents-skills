@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+name: site
+
+# First version of the paper-companion template: the website builder is not
+# part of this version, so the workflow stops before building or publishing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop
+        run: |
+          echo "This version of the paper-companion template does not build the website." >&2
+          exit 1

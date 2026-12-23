@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "{{LEAN_PACKAGE}}"
+defaultTargets = ["{{LEAN_PACKAGE}}"]
+# Lake 4.37 warns, for every job, about each import of Mathlib (a module-system package) from a
+# file without a `module` header; the repeated warnings fill the build log and the .trace files.
+allowNonModules = true
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "{{MATHLIB_REV}}"
+
+[[lean_lib]]
+name = "{{LEAN_PACKAGE}}"
+
+# Mathlib-only Challenge and Solution pairs, one folder per main theorem; not built by default.
+[[lean_lib]]
+name = "Audit"
+globs = ["Audit.+"]

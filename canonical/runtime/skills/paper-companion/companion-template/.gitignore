@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# Build files stay out of the repository; lake-manifest.json is committed.
+**/.lake/

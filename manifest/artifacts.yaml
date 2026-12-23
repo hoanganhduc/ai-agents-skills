@@ -34,6 +34,7 @@
         "instruction-doc:autonomous-loop-formal-policy",
         "template:lax-paper-artifact",
         "template:lax-paper-workflow",
+        "template:paper-companion-workflow",
         "template:research-job-presets"
       ]
     },
@@ -234,6 +235,7 @@
         "instruction-doc:autonomous-loop-formal-policy",
         "template:lax-paper-artifact",
         "template:lax-paper-workflow",
+        "template:paper-companion-workflow",
         "template:research-job-presets"
       ]
     }
@@ -776,6 +778,23 @@
           "deep-research-workflow",
           "lean-formalization-intake",
           "lean-strict-verification-gate"
+        ]
+      },
+      "paper-companion-workflow": {
+        "description": "Paper companion repository and website workflow: template, markers, Challenges, checks and publication steps with the user's approvals.",
+        "source": "paper-companion-workflow.md",
+        "supported_agents": [
+          "codex",
+          "claude",
+          "deepseek",
+          "opencode",
+          "antigravity"
+        ],
+        "depends_on_skills": [
+          "paper-companion",
+          "lax-formalization",
+          "lean-strict-verification-gate",
+          "get-available-resources"
         ]
       }
     },

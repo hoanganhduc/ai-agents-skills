@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/paper-companion/verification.v1.schema.json",
+  "title": "Paper companion: results of the Lean checks for one checked content",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run", "content", "theorems", "unchecked_declarations"],
+  "properties": {
+    "schema_version": {"const": "paper-companion.verification.v1"},
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["where", "repository", "commit"],
+      "properties": {
+        "where": {"enum": ["github-actions", "author-machine"]},
+        "repository": {"type": "string"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "event": {"type": "string"},
+        "workflow": {"type": "string"},
+        "run_id": {"type": "string"},
+        "run_attempt": {"type": "string"},
+        "runner": {"type": "string"}
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fingerprint", "lean_toolchain", "mathlib_commit", "aas_commit"],
+      "properties": {
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the library, Audit/ and the version-pin files"},
+        "challenges": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "description": "sha256 of each Challenge, by path"
+        },
+        "lean_toolchain": {"type": "string"},
+        "mathlib_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "aas_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "bubblewrap": {"type": "string"}
+      }
+    },
+    "theorems": {"type": "array", "items": {"$ref": "#/$defs/theorem"}},
+    "unchecked_declarations": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "declarations that were not checked individually"
+    }
+  },
+  "$defs": {
+    "result": {"enum": ["passed", "failed", "accepted", "rejected", "not run", "missing", "no frozen statement", "not checked individually"]},
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check", "result"],
+      "properties": {
+        "check": {"enum": ["build", "sorry", "axioms", "axiom-audit", "kernel-check", "comparator"]},
+        "result": {"$ref": "#/$defs/result"},
+        "reason": {"type": "string", "description": "why the check failed, was rejected or did not run"},
+        "rejection_kind": {"type": "string"}
+      }
+    },
+    "theorem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lean_name", "checks", "review_status"],
+      "properties": {
+        "lean_name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
+        "axioms": {"type": "array", "items": {"type": "string"}},
+        "review_status": {"enum": ["pending", "accepted", "rejected"], "description": "copied from companion/correspondence.json; never raised by CI"}
+      }
+    }
+  }
+}
