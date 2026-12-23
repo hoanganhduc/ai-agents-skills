@@ -12,6 +12,10 @@ Pages site. This first version has four commands:
 - ``ready``: the checklist before publication. It reports ``ready`` only when
   every item passes; items this version cannot check are ``not_run``.
 - ``preview``: not implemented in this version; it says so.
+- ``assemble-input``: the solution directory the comparator gate reads: the
+  paper's .lean files with the sources of every pinned dependency that the
+  trusted Mathlib store does not hold, each at the commit lake-manifest.json
+  pins, under its module path.
 
 Every command prints one JSON object. Exit codes: 0 when nothing failed (and,
 for ``ready``, when every item passed), 1 otherwise, 2 for a usage error, 3 for
@@ -25,7 +29,10 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -350,6 +357,142 @@ def cmd_ready(args: argparse.Namespace) -> int:
     return 0 if ready else 1
 
 
+# Directories never copied into a comparator input: build output, git, and the paper's frozen
+# statements, whose modules share names with the library they copy.
+INPUT_SKIPPED_DIRS = {".lake", ".git", "audit"}
+
+
+def manifest_packages(path: Path) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    packages = data.get("packages")
+    if not isinstance(packages, list):
+        raise ValueError(f"{path}: no packages list")
+    return packages
+
+
+def package_name(entry: dict) -> str:
+    """A manifest name without Lake's «» escape."""
+    return str(entry.get("name", "")).strip("«»")
+
+
+def git_output(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                          check=True, timeout=600).stdout.strip()
+
+
+def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
+    """The source tree of a pinned git dependency at its pinned commit; raise ValueError otherwise.
+
+    .lake/packages/<name> is used when it is a clean git work tree at the pinned
+    commit. Otherwise, with ``fetch_root``, the commit is fetched there, shallow.
+    """
+    rev, url, name = entry.get("rev", ""), entry.get("url", ""), package_name(entry)
+    if entry.get("type") != "git" or not re.fullmatch(r"[0-9a-f]{40}", str(rev)):
+        raise ValueError(f"{name}: only a git dependency pinned to a full commit can be copied")
+    local = repo / ".lake" / "packages" / name
+    if local.is_dir():
+        try:
+            if git_output("rev-parse", "HEAD", cwd=local) == rev and not git_output(
+                "status", "--porcelain", "--untracked-files=no", cwd=local
+            ):
+                return local
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if fetch_root is None:
+        raise ValueError(f"{name}: .lake/packages/{name} is not a clean checkout of {rev}; use --fetch")
+    target = fetch_root / name
+    target.mkdir(parents=True)
+    git_output("init", "-q", cwd=target)
+    git_output("fetch", "-q", "--depth", "1", url, rev, cwd=target)
+    git_output("checkout", "-q", "FETCH_HEAD", cwd=target)
+    if git_output("rev-parse", "HEAD", cwd=target) != rev:
+        raise ValueError(f"{name}: the fetched commit is not {rev}")
+    return target
+
+
+CORE_ROOTS = ("Init", "Lake", "Lean", "Std")
+
+
+def store_roots(store: Path) -> set[str]:
+    """The module roots the trusted store's packages build, read from their build directories."""
+    roots = set()
+    for library in (store / ".lake" / "packages").glob("*/.lake/build/lib/lean"):
+        roots |= {path.stem for path in library.glob("*.olean")}
+    return roots
+
+
+def module_file(root: Path, module: str, skipped: set[str]) -> Path | None:
+    """The source file of ``module`` below ``root``, or None; never through a symlink below root."""
+    parts = module.split(".")
+    if parts[0] in skipped or parts[0] == "lakefile":
+        return None
+    path = root.joinpath(*parts[:-1], parts[-1] + ".lean")
+    walked = root
+    for part in [*parts[:-1], parts[-1] + ".lean"]:
+        walked = walked / part
+        if walked.is_symlink():
+            raise ValueError(f"{module}: {walked} is a symlink")
+    return path if path.is_file() else None
+
+
+def cmd_assemble_input(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    store = existing_repo(args.store)
+    out = Path(args.out).absolute()
+    if repo is None or store is None:
+        return usage_error("assemble-input", "--repo and --store must be directories")
+    if out.exists() or out.is_symlink():
+        return usage_error("assemble-input", f"{out} must not exist")
+    gate = load_module(LEAN_GATE, "_paper_companion_lean_gate")
+    if gate is None:
+        return usage_error("assemble-input", "the lean-strict-verification-gate runtime is not installed")
+    checks: list[Check] = []
+    try:
+        stored = {package_name(entry) for entry in manifest_packages(store / "lake-manifest.json")}
+        imported = [entry for entry in manifest_packages(repo / "lake-manifest.json")
+                    if package_name(entry) not in stored]
+        external = set(CORE_ROOTS) | store_roots(store)
+        with tempfile.TemporaryDirectory(prefix="paper-companion-fetch-") as fetched:
+            sources: list[tuple[str, Path, set[str]]] = [("paper", repo, INPUT_SKIPPED_DIRS)]
+            for entry in imported:
+                root = package_source(repo, entry, Path(fetched) if args.fetch else None)
+                sources.append((package_name(entry), root, {".lake", ".git"}))
+                checks.append(Check(f"package {package_name(entry)}", "pass", entry["rev"]))
+            closure: dict[str, tuple[str, Path]] = {}
+            todo = list(dict.fromkeys(args.module))
+            while todo:
+                module = todo.pop()
+                if module in closure or module.split(".")[0] in external:
+                    continue
+                found = [(origin, path) for origin, root, skipped in sources
+                         if (path := module_file(root, module, skipped)) is not None]
+                if not found:
+                    raise ValueError(f"{module} is neither in the paper, nor in a pinned dependency, "
+                                     "nor under a root of the trusted store")
+                if len(found) > 1:
+                    raise ValueError(f"{module} is in both {found[0][0]} and {found[1][0]}")
+                closure[module] = found[0]
+                stripped, _ = gate._strip_comments_and_strings(found[0][1].read_text(encoding="utf-8"))
+                todo.extend(gate.imported_modules(stripped))
+            out.mkdir(parents=True)
+            for module, (_, path) in closure.items():
+                target = out.joinpath(*module.split(".")[:-1], module.split(".")[-1] + ".lean")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if out.exists():
+            shutil.rmtree(out)
+        checks.append(Check("assemble", "fail", str(error)))
+        emit(Report("assemble-input", "fail", checks))
+        return 1
+    counts: dict[str, int] = {}
+    for origin, _ in closure.values():
+        counts[origin] = counts.get(origin, 0) + 1
+    checks.insert(0, Check("closure", "pass", ", ".join(f"{origin}: {n}" for origin, n in sorted(counts.items()))))
+    emit(Report("assemble-input", "pass", checks))
+    return 0
+
+
 def cmd_preview(args: argparse.Namespace) -> int:
     emit(Report(args.command, "not_implemented", [Check(args.command, "not_run", NOT_IMPLEMENTED)]))
     return 3
@@ -367,12 +510,21 @@ def parser() -> argparse.ArgumentParser:
                        ("ready", "the checklist before publication"),
                        ("preview", NOT_IMPLEMENTED)):
         sub.add_parser(name, help=text).add_argument("--repo", required=True)
+    assemble = sub.add_parser("assemble-input", help="the solution directory the comparator gate reads")
+    assemble.add_argument("--repo", required=True)
+    assemble.add_argument("--store", required=True, help="the trusted Mathlib store whose packages stay out")
+    assemble.add_argument("--out", required=True, help="a directory that does not exist yet")
+    assemble.add_argument("--module", action="append", required=True,
+                          help="a solution module whose import closure the directory holds; repeatable")
+    assemble.add_argument("--fetch", action="store_true",
+                          help="fetch a dependency at its pinned commit when .lake/packages has no clean checkout")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview}
+    handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview,
+                "assemble-input": cmd_assemble_input}
     return handlers[args.command](args)
 
 

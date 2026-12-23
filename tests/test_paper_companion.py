@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 sys.dont_write_bytecode = True
@@ -253,6 +254,95 @@ class CheckTests(unittest.TestCase):
             for command in ("check", "ready"):
                 code, out = run(command, "--repo", str(Path(tmp) / "absent"))
                 self.assertEqual((code, out["status"]), (2, "usage_error"))
+
+
+def git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+                          cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True,
+                          timeout=60).stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("git"), "assemble-input copies pinned git dependencies")
+class AssembleInputTests(unittest.TestCase):
+    """The solution directory: the import closure over the paper and its pinned dependencies."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.store = base / "store"
+        (self.store / ".lake/packages/mathlib/.lake/build/lib/lean").mkdir(parents=True)
+        (self.store / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean").write_bytes(b"")
+        (self.store / "lake-manifest.json").write_text(json.dumps({"packages": [{"name": "mathlib"}]}), encoding="utf-8")
+        self.dep = base / "dep-origin"
+        (self.dep / "Dep").mkdir(parents=True)
+        (self.dep / "Dep/Core.lean").write_text("import Mathlib.Logic.Basic\ndef core := 1\n", encoding="utf-8")
+        (self.dep / "scripts").mkdir()
+        (self.dep / "scripts/Tool.lean").write_text("def tool := 1\n", encoding="utf-8")
+        git("init", "-q", cwd=self.dep)
+        git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.dep)
+        git("add", "-A", cwd=self.dep)
+        git("commit", "-q", "-m", "dep", cwd=self.dep)
+        self.rev = git("rev-parse", "HEAD", cwd=self.dep)
+        self.repo = base / "repo"
+        (self.repo / "Paper").mkdir(parents=True)
+        (self.repo / "Paper/Main.lean").write_text("import Dep.Core\nimport Init\ntheorem t : True := trivial\n", encoding="utf-8")
+        (self.repo / "audit/Main/Paper").mkdir(parents=True)
+        (self.repo / "audit/Main/Paper/Main.lean").write_text("-- a frozen copy\n", encoding="utf-8")
+        self._manifest(self.rev)
+        self.out = base / "input"
+
+    def _manifest(self, rev: str) -> None:
+        packages = [{"name": "mathlib", "type": "git", "url": "x", "rev": "0" * 40},
+                    {"name": "«dep»", "type": "git", "url": str(self.dep), "rev": rev}]
+        (self.repo / "lake-manifest.json").write_text(json.dumps({"packages": packages}), encoding="utf-8")
+
+    def _assemble(self, *extra: str) -> tuple[int, dict]:
+        return run("assemble-input", "--repo", str(self.repo), "--store", str(self.store),
+                   "--out", str(self.out), "--module", "Paper.Main", *extra)
+
+    def _files(self) -> list[str]:
+        return sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file())
+
+    def test_local_checkout_and_fetch(self) -> None:
+        local = self.repo / ".lake/packages/dep"
+        local.parent.mkdir(parents=True)
+        shutil.copytree(self.dep, local)
+        code, out = self._assemble()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
+        self.assertEqual((self.out / "Paper/Main.lean").read_text(encoding="utf-8"),
+                         (self.repo / "Paper/Main.lean").read_text(encoding="utf-8"))
+        shutil.rmtree(self.out)
+        shutil.rmtree(local)
+        # Without a clean checkout at the pinned commit, only --fetch gets the dependency.
+        code, out = self._assemble()
+        self.assertEqual(code, 1)
+        self.assertIn("--fetch", out["checks"][-1]["detail"])
+        self.assertFalse(self.out.exists())
+        code, out = self._assemble("--fetch")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
+
+    def test_refusals(self) -> None:
+        local = self.repo / ".lake/packages/dep"
+        local.parent.mkdir(parents=True)
+        shutil.copytree(self.dep, local)
+        (self.repo / "Dep").mkdir()
+        (self.repo / "Dep/Core.lean").write_text("def core := 2\n", encoding="utf-8")
+        code, out = self._assemble()
+        self.assertEqual(code, 1)
+        self.assertIn("Dep.Core is in both paper and dep", out["checks"][-1]["detail"])
+        shutil.rmtree(self.repo / "Dep")
+        (self.repo / "Paper/Main.lean").write_text("import Other.Thing\n", encoding="utf-8")
+        code, out = self._assemble()
+        self.assertEqual(code, 1)
+        self.assertIn("Other.Thing is neither", out["checks"][-1]["detail"])
+        self._manifest("1" * 40)
+        (self.repo / "Paper/Main.lean").write_text("import Dep.Core\n", encoding="utf-8")
+        code, out = self._assemble()
+        self.assertEqual(code, 1)
+        self.assertFalse(self.out.exists())
 
 
 class SchemaTests(unittest.TestCase):

@@ -69,7 +69,11 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 ```
 
 Commands: `init --repo R [values] [--apply]`, `check --repo R`,
-`ready --repo R` and `preview --repo R`. Output is one JSON object; exit 0
+`ready --repo R`, `preview --repo R`, and `assemble-input --repo R --store S
+--out DIR --module M [--fetch]`, which writes the solution directory the
+comparator gate reads: the import closure of the modules M over the paper and
+the sources of each dependency the trusted store does not hold, at the commit
+`lake-manifest.json` pins (from `.lake/packages`, or fetched with git). Output is one JSON object; exit 0
 means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
 usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.

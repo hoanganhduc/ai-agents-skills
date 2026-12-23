@@ -73,6 +73,7 @@ jobs:
           git -C aas checkout -q FETCH_HEAD
           test "$(git -C aas rev-parse HEAD)" = "$AAS_COMMIT"
           echo "GATE=$PWD/aas/canonical/runtime/skills/lean-strict-verification-gate/lean_strict_verification_gate.py" >> "$GITHUB_ENV"
+          echo "COMPANION=$PWD/aas/canonical/runtime/skills/paper-companion/paper_companion.py" >> "$GITHUB_ENV"
 
       - name: Install the pinned Lean release without elan
         run: |
@@ -126,6 +127,16 @@ jobs:
           rm -rf "$HOME/.cache/mathlib"
           echo "STORE=$STORE" >> "$GITHUB_ENV"
 
+      # The gate reads only the files of --input: the paper's own and, under their module paths, the
+      # sources of each dependency the trusted store does not hold, at the commit lake-manifest.json pins.
+      - name: Assemble the solution's files
+        run: |
+          modules=()
+          while read -r module; do modules+=(--module "$module"); done < <(python3 -I -c 'import json, sys; print("\n".join(sorted({t["challenge"]["solution_module"] for t in json.load(open(sys.argv[1]))["theorems"] if t.get("challenge")})))' paper/companion/correspondence.json)
+          if [ "${#modules[@]}" -gt 0 ]; then
+            python3 -I -B "$COMPANION" assemble-input --repo paper --store "$STORE" --out "$RUNNER_TEMP/input" --fetch "${modules[@]}" | tee results/assemble.json
+          fi
+
       - name: Freeze and judge each main theorem
         run: |
           python3 -I - paper/companion/correspondence.json > "$RUNNER_TEMP/theorems.tsv" <<'PY'
@@ -178,7 +189,8 @@ jobs:
           sys.exit(0 if os.getloadavg()[0] <= os.cpu_count() - 1 and avail >= need else 1)
           PY
             then verdict "$name" "not run" "the runner was busy or short of memory" "$i"; continue; fi
-            python3 -I -B "$GATE" comparator --input "$GITHUB_WORKSPACE/paper" --challenge-record "$work/frozen/challenge.json" \
+            if [ ! -d "$RUNNER_TEMP/input" ]; then verdict "$name" "not run" "the solution's files could not be assembled" "$i"; continue; fi
+            python3 -I -B "$GATE" comparator --input "$RUNNER_TEMP/input" --challenge-record "$work/frozen/challenge.json" \
               --challenge-record-sha256 "$record_sha" --solution-module "$solution" --paranoid "${limits[@]}" \
               > "results/$i-comparator.json" 2> "results/$i-comparator.err" || true
           done < "$RUNNER_TEMP/theorems.tsv"
