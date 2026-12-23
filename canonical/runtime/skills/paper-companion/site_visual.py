@@ -687,6 +687,8 @@ def _plural(word: str, count: int) -> str:
 
 def checks_page(found: dict, aux: dict, failed: dict[str, str], meta: dict, verification: dict | None,
                 review: dict) -> str:
+    """The page that says what was checked. The owner approved its fixed sentences on 2026-12-23, as the design
+    asks; a change of wording needs a new approval. Every number and list on it comes from the records."""
     items = found["items"]
     kinds: dict[str, int] = {}
     for item in items:
