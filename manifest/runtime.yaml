@@ -8747,7 +8747,8 @@
       ],
       "runtime_dir": "paper-companion",
       "runtime_requires": [
-        "lax-formalization"
+        "lax-formalization",
+        "lean-strict-verification-gate"
       ],
       "smoke": {
         "schema": "runtime-smoke.v1",

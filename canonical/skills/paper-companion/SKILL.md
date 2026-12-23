@@ -28,9 +28,13 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
    first (`get-available-resources`); call Lean tools by the absolute path of
    the pinned toolchain, not through elan.
 4. For each main theorem: wrap its passage in `paper/` between
-   `% lax begin <Lean name>` and `% lax end`; write
-   `Audit/<Theorem>/Challenge.lean` (Mathlib only, ends in `sorry`) and
-   `Solution.lean`; record it in `companion/correspondence.json`. The user
+   `% lax begin <Lean name>` and `% lax end`; write its Challenge directory
+   `audit/<Theorem>/`: `AASChallenge.lean`, which states the theorem and ends
+   in `sorry`, and copies of the modules its definitions come from, under
+   their own names and with their own import lines (a private name includes
+   its module's name, and other imports change the instances Lean picks);
+   record its path, the gate's files digest and the proving module in
+   `companion/correspondence.json`. The user
    approves each Challenge and its sha256, and compares each Lean statement
    with the paper; only the user sets the comparison status to `accepted`.
 5. Run `check` until nothing fails, then `ready`. A step that did not run is

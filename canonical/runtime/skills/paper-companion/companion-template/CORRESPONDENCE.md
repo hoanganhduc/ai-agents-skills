@@ -12,7 +12,7 @@ the Challenge sets the status back to "pending".
 
 - Printed statement: <the statement, copied from paper/>
 - Lean statement: `<Lean name>` in `<file>`
-- Challenge: `Audit/<Theorem>/Challenge.lean`, sha256 `<as in companion/correspondence.json>`
+- Challenge: `audit/<Theorem>/`, digest `<as in companion/correspondence.json>`
 - Differences from the printed statement: <each difference, or "none">
 - Compared by <name> on <date>; status: pending, accepted or rejected
 -->

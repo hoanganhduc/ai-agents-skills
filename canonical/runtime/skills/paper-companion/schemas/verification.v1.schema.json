@@ -27,7 +27,7 @@
       "additionalProperties": false,
       "required": ["fingerprint", "lean_toolchain", "mathlib_commit", "aas_commit"],
       "properties": {
-        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the library, Audit/ and the version-pin files"},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the library, audit/ and the version-pin files"},
         "challenges": {
           "type": "object",
           "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

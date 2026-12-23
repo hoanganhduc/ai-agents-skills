@@ -13,7 +13,5 @@ rev = "{{MATHLIB_REV}}"
 [[lean_lib]]
 name = "{{LEAN_PACKAGE}}"
 
-# Mathlib-only Challenge and Solution pairs, one folder per main theorem; not built by default.
-[[lean_lib]]
-name = "Audit"
-globs = ["Audit.+"]
+# A main theorem's frozen statement lives in audit/<Theorem>/, outside this Lake project: its modules
+# keep the names of the modules they copy, and the comparator gate builds them in a workspace of its own.

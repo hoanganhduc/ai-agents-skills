@@ -35,18 +35,22 @@ This repository does not yet check that its definitions are non-vacuous. A
 definition copied into a Challenge can be vacuous without the comparator
 noticing, because the Challenge and the proof use the same definition.
 
-## Checks against Mathlib-only statements
+## Checks against frozen statements
 
-<!-- fill: one row per Challenge and Solution pair -->
+<!-- fill: one row per main theorem with a frozen statement -->
 
-| Pair | Main theorem |
-|---|---|
+| Statement | Main theorem | Proved in |
+|---|---|---|
 
-Each `Audit/<Theorem>/Challenge.lean` states a main theorem using only Mathlib
-and ends in `sorry`; `Audit/<Theorem>/Solution.lean` proves the same statement
-from the library. The comparator accepts a pair only if the proof proves exactly
-the frozen statement, uses only the permitted axioms, and every kernel bundled
-with Lean accepts it.
+Each `audit/<Theorem>/` is a frozen statement of a main theorem, called the
+Challenge. Its root file `AASChallenge.lean` states the theorem and ends in
+`sorry`; the other files copy, under the same module names, the declarations
+the statement uses from this library and its dependencies, with the same
+import lines, so that Lean elaborates them as it does here. The Challenge
+imports nothing else outside Mathlib. The comparator accepts the library's
+proof only if it proves exactly the frozen statement, with the same
+definitions, uses only the permitted axioms, and every kernel bundled with Lean
+accepts it.
 
 ## How to build and check
 
@@ -60,11 +64,12 @@ with Lean accepts it.
    `lake env lean {{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`. Each main theorem
    should depend on no axiom, or only on some of `propext`, `Classical.choice`
    and `Quot.sound`.
-5. Judge each pair with the lean-strict-verification-gate of
+5. Judge each main theorem with the lean-strict-verification-gate of
    [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
-   commit stored in the repository variable `AAS_COMMIT`: `challenge-freeze`,
-   then `comparator --paranoid`. `.github/workflows/comparator.yml` shows the
-   exact commands.
+   commit stored in the repository variable `AAS_COMMIT`:
+   `challenge-freeze --source-dir audit/<Theorem>`, which builds and exports
+   the Challenge in a sandbox, then `comparator --paranoid`.
+   `.github/workflows/comparator.yml` shows the exact commands.
 
 ## What GitHub Actions checks
 
@@ -74,8 +79,9 @@ with Lean accepts it.
   main theorem in `companion/correspondence.json` appears exactly once in the
   output of `AxiomsAudit.lean` and uses only the axioms listed for it.
 - `comparator.yml`, on every push to `main` and by hand, never on pull requests:
-  freezes each Challenge on the runner and judges its Solution with the gate,
-  with `--paranoid`, in a bubblewrap sandbox. A theorem without a Challenge is
+  freezes each Challenge on the runner, where the gate builds and exports it in
+  a bubblewrap sandbox, and judges the library's proof against it with the
+  gate, with `--paranoid`, in the same sandbox. A theorem without a Challenge is
   reported as "no frozen statement".
 - `site.yml`: by hand only. This version of the template does not build the
   website yet; the workflow stops with an error.
@@ -107,8 +113,8 @@ with Lean accepts it.
   are wrapped in `% lax begin <Lean name>` and `% lax end`.
 - `{{LEAN_PACKAGE}}/`: the Lean library; `{{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`
   prints the axioms of the main theorems.
-- `Audit/`: Challenge and Solution pairs, a separate Lake library that is not
-  built by default.
+- `audit/`: one frozen statement (Challenge) per main theorem, outside the
+  Lake project; the comparator gate builds each in a workspace of its own.
 - `companion/correspondence.json`: for each main theorem, its label in the
   paper, its Lean name, its Challenge and sha256, its permitted axioms and the
   state of the comparison with the paper.
@@ -161,8 +167,8 @@ licence that grants reuse of those sites' own code, styles, text or images, and
 this site uses none of them.
 
 **Lean checks and README.** The README layout, the correspondence table, the
-axiom-audit module and the layout of the Mathlib-only Challenge and Solution
-pairs are modelled on HighContrastHomogenization,
+axiom-audit module and the frozen Challenge statements that the comparator
+checks the library against are modelled on HighContrastHomogenization,
 https://github.com/scottnarmstrong/HighContrastHomogenization (Armstrong, Kuusi,
 Loher; Apache-2.0). Files adapted from it keep its licence notice and state what
 was changed. The comparator checks run Lean's `lake comparator` through the

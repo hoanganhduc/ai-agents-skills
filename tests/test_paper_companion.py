@@ -63,11 +63,13 @@ class TemplateTests(unittest.TestCase):
             for name in pc.placeholders_of(src):
                 self.assertIn(name, pc.VALUE_RULES, f"{src}: unknown placeholder {name}")
 
-    def test_lakefile_keeps_lake_quiet_and_audit_out_of_default_targets(self):
+    def test_lakefile_keeps_lake_quiet_and_challenges_out_of_the_build(self):
         text = (pc.TEMPLATE_DIR / "lakefile.toml").read_text(encoding="utf-8")
         self.assertRegex(text, r"(?m)^allowNonModules = true$")
         self.assertIn('defaultTargets = ["{{LEAN_PACKAGE}}"]', text)
-        self.assertIn('globs = ["Audit.+"]', text)
+        # A Challenge directory keeps its modules' own names, so no Lake library may build it.
+        self.assertEqual(re.findall(r'(?m)^name = "([^"]+)"', text), ["{{LEAN_PACKAGE}}", "mathlib", "{{LEAN_PACKAGE}}"])
+        self.assertNotIn("Audit", text)
 
     def test_workflows_pin_actions_and_never_judge_pull_requests(self):
         workflows = pc.TEMPLATE_DIR / ".github/workflows"
@@ -172,11 +174,12 @@ class CheckTests(unittest.TestCase):
         entry = {"paper_label": "Theorem 1", "lean_name": "ExamplePaper.mainTheorem", "challenge": None,
                  "allowed_axioms": ["propext", "Classical.choice", "Quot.sound"], "review": {"status": "pending"}}
         if challenge is not None:
-            path = repo / "Audit/Main/Challenge.lean"
-            path.parent.mkdir(parents=True)
-            path.write_text(challenge, encoding="utf-8")
-            entry["challenge"] = {"path": "Audit/Main/Challenge.lean", "sha256": pc.sha256_file(path),
-                                  "solution_module": "Audit.Main.Solution"}
+            directory = repo / "audit/Main"
+            (directory / "ExamplePaper").mkdir(parents=True)
+            (directory / "AASChallenge.lean").write_text(challenge, encoding="utf-8")
+            (directory / "ExamplePaper" / "Defs.lean").write_text("def two : Nat := 2\n", encoding="utf-8")
+            entry["challenge"] = {"path": "audit/Main", "sha256": pc.challenge_digest(directory),
+                                  "solution_module": "ExamplePaper.Theorem"}
         data["theorems"].append(entry)
         (repo / "companion/correspondence.json").write_text(json.dumps(data), encoding="utf-8")
 
@@ -216,16 +219,16 @@ class CheckTests(unittest.TestCase):
             repo = self.make_repo(tmp)
             self.add_theorem(repo, "theorem x : True := sorry\n")
             self.assertEqual(checks_by_name(run("check", "--repo", str(repo))[1])["correspondence"]["status"], "pass")
-            (repo / "Audit/Main/Challenge.lean").write_text("theorem x : False := sorry\n", encoding="utf-8")
+            (repo / "audit/Main/ExamplePaper/Defs.lean").write_text("def two : Nat := 3\n", encoding="utf-8")
             code, out = run("check", "--repo", str(repo))
             self.assertEqual(code, 1)
             self.assertIn("sha256 does not match", checks_by_name(out)["correspondence"]["detail"])
             data = json.loads((repo / "companion/correspondence.json").read_text(encoding="utf-8"))
-            data["theorems"][0]["challenge"]["path"] = "../outside/Challenge.lean"
+            data["theorems"][0]["challenge"]["path"] = "../outside"
             data["theorems"][0]["allowed_axioms"] = ["sorryAx"]
             (repo / "companion/correspondence.json").write_text(json.dumps(data), encoding="utf-8")
             detail = checks_by_name(run("check", "--repo", str(repo))[1])["correspondence"]["detail"]
-            self.assertIn("challenge.path is not a file", detail)
+            self.assertIn("challenge.path is not a directory audit/<name>", detail)
             self.assertIn("allowed_axioms", detail)
 
     def test_ready_is_never_ready_in_this_version(self):
@@ -277,12 +280,13 @@ class SchemaTests(unittest.TestCase):
             data = json.loads((repo / "companion/correspondence.json").read_text(encoding="utf-8"))
         validator.validate(data)
         theorem = {"paper_label": "Theorem 1", "lean_name": "ExamplePaper.mainTheorem",
-                   "challenge": {"path": "Audit/Main/Challenge.lean", "sha256": "0" * 64,
-                                 "solution_module": "Audit.Main.Solution"},
+                   "challenge": {"path": "audit/Main", "sha256": "0" * 64,
+                                 "solution_module": "ExamplePaper.Theorem"},
                    "allowed_axioms": ["propext"], "review": {"status": "accepted", "reviewer": "A. Author"}}
         validator.validate({**data, "theorems": [theorem, {**theorem, "challenge": None}]})
         for bad in ({**theorem, "allowed_axioms": ["sorryAx"]}, {**theorem, "review": {"status": "verified"}},
-                    {**theorem, "challenge": {**theorem["challenge"], "path": "../Challenge.lean"}}):
+                    {**theorem, "challenge": {**theorem["challenge"], "path": "../Challenge"}},
+                    {**theorem, "challenge": {**theorem["challenge"], "path": "Audit/Main/Challenge.lean"}}):
             self.assertTrue(list(validator.iter_errors({**data, "theorems": [bad]})))
 
 

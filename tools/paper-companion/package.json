@@ -1,0 +1,10 @@
+{
+  "name": "aas-paper-companion-site",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "katex": "0.19.1",
+    "pdfjs-dist": "6.5.438",
+    "shiki": "4.7.0"
+  }
+}

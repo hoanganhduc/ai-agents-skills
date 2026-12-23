@@ -25,8 +25,9 @@ Use the runtime `companion-template/`; do not keep a second copy of it here.
    filter needs. *Approval:* the list of TeX edits.
 3. Prepare the Lean project: `allowNonModules = true` in `lakefile.toml`,
    `lake-manifest.json` written before the first build, `lake build -q`.
-4. For each main theorem: markers in `paper/`, `Audit/<Theorem>/Challenge.lean`
-   and `Solution.lean`, an entry in `companion/correspondence.json`.
+4. For each main theorem: markers in `paper/`, a Challenge directory
+   `audit/<Theorem>/` (`AASChallenge.lean` and the copied modules under their
+   own names), an entry in `companion/correspondence.json`.
    *Approval:* each Challenge and its sha256. The user compares each Lean
    statement with the paper and sets its status.
 5. Run `check`, then `ready`. Record every `not_run` with its reason.

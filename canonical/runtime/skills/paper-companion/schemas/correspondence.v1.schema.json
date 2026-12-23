@@ -38,9 +38,21 @@
               "additionalProperties": false,
               "required": ["path", "sha256", "solution_module"],
               "properties": {
-                "path": {"type": "string", "pattern": "^Audit/[^/]+/Challenge\\.lean$"},
-                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-                "solution_module": {"type": "string", "pattern": "^Audit\\.[A-Za-z_][A-Za-z0-9_']*\\.Solution$"}
+                "path": {
+                  "type": "string",
+                  "pattern": "^audit/[A-Za-z0-9_][A-Za-z0-9_-]*$",
+                  "description": "the Challenge directory, with AASChallenge.lean at its top"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "files_digest of the lean-strict-verification-gate over the directory's .lean files"
+                },
+                "solution_module": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_']*(\\.[A-Za-z_][A-Za-z0-9_']*)*$",
+                  "description": "the library module that proves the theorem"
+                }
               }
             }
           ]

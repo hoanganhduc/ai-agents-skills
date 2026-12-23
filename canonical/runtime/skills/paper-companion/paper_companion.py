@@ -34,6 +34,8 @@ CORRESPONDENCE_SCHEMA = "paper-companion.correspondence.v1"
 HERE = Path(__file__).resolve().parent
 TEMPLATE_DIR = HERE / "companion-template"
 LAX_TEX_FILTER = HERE.parent / "lax-formalization" / "tex_sanitize.py"
+LEAN_GATE = HERE.parent / "lean-strict-verification-gate" / "lean_strict_verification_gate.py"
+CHALLENGE_ROOT_FILE = "AASChallenge.lean"
 
 # Template values. `init` fills `{{NAME}}` in file text and a `__NAME__` path segment.
 VALUE_RULES = {
@@ -163,15 +165,37 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def load_tex_filter():
-    if not LAX_TEX_FILTER.is_file():
+def load_module(path: Path, name: str):
+    """Another lane's runtime file as a module, or None when it is not installed."""
+    if not path.is_file():
         return None
-    spec = importlib.util.spec_from_file_location("_paper_companion_lax_tex_filter", LAX_TEX_FILTER)
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_tex_filter():
+    return load_module(LAX_TEX_FILTER, "_paper_companion_lax_tex_filter")
+
+
+def challenge_digest(directory: Path) -> str | None:
+    """The gate's files_digest over a Challenge directory's .lean files, or None without the gate.
+
+    The gate computes the same digest as the challenge_sha256 of the record
+    challenge-freeze --source-dir writes, so the two can be compared.
+    """
+    gate = load_module(LEAN_GATE, "_paper_companion_lean_gate")
+    if gate is None:
+        return None
+    files = {
+        path.relative_to(directory).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(directory.rglob("*.lean"))
+        if path.is_file()
+    }
+    return gate.files_digest(files)
 
 
 def check_tex(paper: Path) -> Check:
@@ -190,10 +214,6 @@ def check_tex(paper: Path) -> Check:
     if refused:
         return Check("tex_filter", "fail", "; ".join(refused))
     return Check("tex_filter", "pass", f"{len(sources)} files accepted by the lax-formalization TeX filter")
-
-
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def read_correspondence(repo: Path) -> tuple[dict | None, list[str]]:
@@ -232,11 +252,26 @@ def read_correspondence(repo: Path) -> tuple[dict | None, list[str]]:
             problems.append(f"{where}.challenge is not an object or null")
             continue
         rel = challenge.get("path")
-        file = repo / rel if isinstance(rel, str) else None
-        if file is None or Path(rel).is_absolute() or ".." in Path(rel).parts or not file.is_file():
-            problems.append(f"{where}.challenge.path is not a file in the repository")
-        elif challenge.get("sha256") != sha256_file(file):
+        directory = repo / rel if isinstance(rel, str) else None
+        if (
+            directory is None
+            or not re.fullmatch(r"audit/[A-Za-z0-9_][A-Za-z0-9_-]*", rel)
+            or directory.is_symlink()
+            or not (directory / CHALLENGE_ROOT_FILE).is_file()
+        ):
+            problems.append(
+                f"{where}.challenge.path is not a directory audit/<name> with {CHALLENGE_ROOT_FILE}"
+            )
+            continue
+        digest = challenge_digest(directory)
+        if digest is None:
+            problems.append(f"{where}.challenge: the lean-strict-verification-gate runtime is not installed")
+        elif challenge.get("sha256") != digest:
             problems.append(f"{where}.challenge.sha256 does not match {rel}")
+        if not isinstance(challenge.get("solution_module"), str) or not LEAN_NAME.fullmatch(
+            challenge["solution_module"]
+        ):
+            problems.append(f"{where}.challenge.solution_module is not a Lean module name")
     return data, problems
 
 
