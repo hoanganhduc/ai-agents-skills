@@ -151,6 +151,25 @@ jobs:
               print("\t".join([t["lean_name"], path, c.get("sha256", ""), c.get("solution_module", ""), " ".join(t["allowed_axioms"])]))
           PY
           verdict() { printf '{"theorem": "%s", "comparator_status": "%s", "reason": "%s"}\n' "$1" "$2" "$3" > "results/$4-comparator.json"; }
+          # A judge starts only when the 1-minute load is at most the number of cores minus 1 and MemAvailable
+          # is at least the memory limit. The freeze before it has just run Lean, so the check is repeated up
+          # to 10 times, 30 seconds apart (numbers chosen by the agent in the first GitHub trial; a template
+          # choice).
+          host_ready() {
+            for attempt in $(seq 1 10); do
+              python3 -I - "$JUDGE_MEMORY" <<'PY' && return 0
+          import os
+          import sys
+          units = {"K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}
+          limit = sys.argv[1]
+          need = int(limit[:-1]) * units[limit[-1]] if limit[-1] in units else int(limit) // 1024
+          avail = int(next(l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemAvailable:")))
+          sys.exit(0 if os.getloadavg()[0] <= os.cpu_count() - 1 and avail >= need else 1)
+          PY
+              sleep 30
+            done
+            return 1
+          }
           limits=(--timeout "$JUDGE_TIMEOUT" --memory-limit "$JUDGE_MEMORY" --min-free-disk "$JUDGE_MIN_FREE_DISK")
           if [ -n "$LEAN_THREADS" ]; then limits+=(--lean-threads "$LEAN_THREADS"); fi
           i=0
@@ -179,16 +198,7 @@ jobs:
           PY
             )"
             if [ -z "$record_sha" ]; then verdict "$name" "not run" "the freeze was refused or its record differs from companion/correspondence.json" "$i"; continue; fi
-            if ! python3 -I - "$JUDGE_MEMORY" <<'PY'
-          import os
-          import sys
-          units = {"K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}
-          limit = sys.argv[1]
-          need = int(limit[:-1]) * units[limit[-1]] if limit[-1] in units else int(limit) // 1024
-          avail = int(next(l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemAvailable:")))
-          sys.exit(0 if os.getloadavg()[0] <= os.cpu_count() - 1 and avail >= need else 1)
-          PY
-            then verdict "$name" "not run" "the runner was busy or short of memory" "$i"; continue; fi
+            if ! host_ready; then verdict "$name" "not run" "the runner stayed busy or short of memory" "$i"; continue; fi
             if [ ! -d "$RUNNER_TEMP/input" ]; then verdict "$name" "not run" "the solution's files could not be assembled" "$i"; continue; fi
             python3 -I -B "$GATE" comparator --input "$RUNNER_TEMP/input" --challenge-record "$work/frozen/challenge.json" \
               --challenge-record-sha256 "$record_sha" --solution-module "$solution" --paranoid "${limits[@]}" \

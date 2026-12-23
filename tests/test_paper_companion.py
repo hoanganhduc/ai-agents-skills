@@ -103,6 +103,12 @@ class TemplateTests(unittest.TestCase):
             self.assertIn(needle, verify)
         self.assertIn("fingerprint --repo paper", (workflows / "comparator.yml").read_text(encoding="utf-8"))
 
+    def test_comparator_waits_for_a_quiet_runner_before_judging(self):
+        comparator = (pc.TEMPLATE_DIR / ".github/workflows/comparator.yml").read_text(encoding="utf-8")
+        self.assertIn("for attempt in $(seq 1 10); do", comparator)
+        self.assertIn("a template\n          # choice", comparator)
+        self.assertIn('if ! host_ready; then verdict "$name" "not run"', comparator)
+
     def test_readme_keeps_the_credit_block(self):
         text = (pc.TEMPLATE_DIR / "README.md").read_text(encoding="utf-8")
         for needle in ("https://laxarchive.org", "https://github.com/amelieloher/math-paper-skills",
