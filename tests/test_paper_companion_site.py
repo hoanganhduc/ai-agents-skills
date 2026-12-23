@@ -197,6 +197,10 @@ class SiteBuildTests(unittest.TestCase):
     def test_names_and_docstrings_are_escaped(self):
         self.assertEqual(site_build.page_file("Foo.bar'"), "Foo.bar~27~.html")
         self.assertEqual(site_build.page_file("Kempe.φ"), "Kempe.~3c6~.html")
+        self.assertEqual(site_build.safe_name("thm:main"), "thm~3a~main")
+        self.assertEqual(site_visual.result_dir("lem:a.b-c_1"), "lem~3a~a.b-c_1")
+        self.assertEqual([site_build.counted(n, "page") for n in (0, 1, 2)], ["0 pages", "1 page", "2 pages"])
+        self.assertEqual(site_build.counted(1, "proof", "proofs"), "1 proof")
         self.assertEqual(site_build.inline_doc("**`a<b`** & c"), "<strong><code>a&lt;b</code></strong> &amp; c")
 
     def test_check_lines_say_what_ran(self):
@@ -401,8 +405,8 @@ class VisualTests(unittest.TestCase):
             found = site_visual.extract(self.paper(tmp), "main.tex")
             aux = site_visual.read_aux(VISUAL_AUX)
             done = {"thm:main/statement": '<p>Every <span class="katex"><math><mi>n</mi></math></span> is fine; see '
-                                          '<a href="../lem:parity/index.html">Lemma 1.2</a>.</p>',
-                    "section-2/title": '<p>Proof of <a href="../thm:main/index.html">Theorem 1.1</a></p>'}
+                                          '<a href="../lem~3a~parity/index.html">Lemma 1.2</a>.</p>',
+                    "section-2/title": '<p>Proof of <a href="../thm~3a~main/index.html">Theorem 1.1</a></p>'}
             failed = {"lem:parity/statement": "pandoc kept LaTeX it does not convert: \\foo"}
             meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
             marks = [{"number": 4, "file": "main.tex", "begin_line": 9, "end_line": 13}]
@@ -410,6 +414,7 @@ class VisualTests(unittest.TestCase):
             written = site_visual.write_pages(out, found=found, aux=aux, done=done, failed=failed, marks=marks,
                                               meta=meta, verification=None, review={})
             self.assertEqual(len(written), 2 + len(found["items"]))
+            self.assertEqual([p for p in written if ":" in p], [], "Windows paths cannot hold ':'")
             pages = {path: (out / path).read_text(encoding="utf-8") for path in written}
         for path, body in pages.items():
             self.assertNotRegex(body, r"\sstyle=", path)
@@ -418,7 +423,7 @@ class VisualTests(unittest.TestCase):
                 target = (Path("/site") / path).parent / link
                 self.assertIn(Path(*Path(str(target.resolve())).parts[2:]).as_posix(), list(pages) + ["index.html",
                               "lean/index.html"], (path, link))
-        main = pages["visual/r/thm:main/index.html"]
+        main = pages["visual/r/thm~3a~main/index.html"]
         self.assertIn("Every <span", main)
         self.assertIn('href="../../../lean/index.html#m4"', main)
         self.assertIn("lines 11–13", main)
@@ -426,12 +431,40 @@ class VisualTests(unittest.TestCase):
         self.assertIn(site_visual.span_digest(VISUAL_MAIN.split("\n")[10:13]), main)
         self.assertIn("Lean, partial", main)
         self.assertIn("a private comment", main, "the TeX source is shown as published")
-        parity = pages["visual/r/lem:parity/index.html"]
+        parity = pages["visual/r/lem~3a~parity/index.html"]
         self.assertIn("could not be shown as HTML", parity)
         self.assertIn('href="../../../paper.pdf#page=2"', parity)
         self.assertIn("lem:parity/statement", pages["visual/checks/index.html"])
-        self.assertIn('href="../visual/r/thm:main/index.html"', pages["visual/index.html"])
+        self.assertIn('href="../visual/r/thm~3a~main/index.html"', pages["visual/index.html"])
+        self.assertIn('href="r/thm~3a~main/index.html"', pages["visual/index.html"])
+        self.assertIn('href="../lem~3a~parity/index.html"', main, "the references of the result")
+        self.assertIn("The paper has 4 numbered results", pages["visual/checks/index.html"])
         self.assertIn("more.tex, line 5", pages["visual/checks/index.html"])
+
+    def test_a_count_of_one_takes_the_singular(self):
+        one = ("\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n"
+               "\\section{Only}\n% lax begin A.b\n\\begin{theorem}\\label{thm:one}\nOne.\n\\end{theorem}\n% lax end\n"
+               "\\end{document}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = Path(tmp) / "paper"
+            paper.mkdir()
+            (paper / "main.tex").write_text(one, encoding="utf-8")
+            found = site_visual.extract(paper, "main.tex")
+        meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+        checks = site_visual.checks_page(found, {}, meta, None, {})
+        self.assertIn("The paper has 1 numbered result: 1 theorem. 0 have a proof right after the statement or a "
+                      "proof that names them; 1 has none. 1 has Lean declarations marked in its statement:", checks)
+        aux = site_visual.read_aux("\\newlabel{thm:one}{{1.1}{1}{}{theorem.1.1}{}}\n")
+        arrows = [("thm:one", "thm:one", "proof")]
+        visual = site_visual.map_page(found, aux, {}, meta, None, {}, "<svg></svg>", arrows)
+        self.assertIn("1 numbered result in 1 section", visual)
+        self.assertIn("The 1 arrow as a list", visual)
+        run = {"where": "github-actions", "commit": "d" * 40}
+        verification = {"run": run, "theorems": [{"checks": [{"check": "comparator", "result": "accepted"}]}]}
+        home = site_build.home_page({"pages": 1, "marks": [{}]}, meta, verification, results=1)
+        self.assertIn("1 main theorem; the comparator accepted 1 of 1 on GitHub Actions", home)
+        self.assertIn("1 statement with its proof", home)
+        self.assertIn("1 page, 1 marked passage.", home)
 
     def test_arrows_come_from_refs_and_the_drawing_links_every_result(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -439,7 +472,7 @@ class VisualTests(unittest.TestCase):
         arrows = site_visual.uses(found)
         self.assertEqual(arrows, [("lem:parity", "thm:main", "proof"), ("def:x", "thm:main", "proof")])
         source = site_visual.graph_dot(found, site_visual.read_aux(VISUAL_AUX), {}, arrows)
-        self.assertIn('"thm:main" [label="Theorem 1.1", URL="r/thm:main/index.html"', source)
+        self.assertIn('"thm:main" [label="Theorem 1.1", URL="r/thm~3a~main/index.html"', source)
         self.assertIn('"lemma-4" [label="Lemma", URL="r/lemma-4/index.html"', source)
         self.assertIn('"lem:parity" -> "thm:main";', source)
         if shutil.which("dot"):

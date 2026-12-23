@@ -546,7 +546,8 @@ def graph_dot(found: dict, aux: dict, done: dict[str, str], arrows: list[tuple[s
         name = f"{item.kind} {number}".strip()
         title = _plain(done.get(f"{item.id}/title"), item.title_tex)
         colour = colours.get(item.environment, "#59636e")
-        lines.append(f"  {_dot_string(item.id)} [label={_dot_string(name)}, URL={_dot_string(f'r/{item.id}/index.html')}, "
+        url = f"r/{result_dir(item.id)}/index.html"
+        lines.append(f"  {_dot_string(item.id)} [label={_dot_string(name)}, URL={_dot_string(url)}, "
                      f"tooltip={_dot_string(f'{name} ({title})' if title else name)}, color={_dot_string(colour)}];")
     for used, user, kind in arrows:
         style = " [style=dashed]" if kind == "statement" else ""
@@ -567,7 +568,15 @@ def graph_svg(source: str, dot: str, timeout: int = 120) -> str:
     return re.sub(r"<!--.*?-->\s*", "", svg, flags=re.S).strip()
 
 
-# Pages. Paths: visual/index.html (map), visual/r/<id>/index.html (a result), visual/checks/index.html.
+# Pages. Paths: visual/index.html (map), visual/r/<result_dir(id)>/index.html (a result),
+# visual/checks/index.html.
+
+
+def result_dir(item_id: str) -> str:
+    """The directory of a result's page under visual/r/: its id written as site_build.safe_name writes the
+    names of the Lean pages, because Windows paths cannot hold the ':' of labels such as thm:main."""
+    return site_build.safe_name(item_id)
+
 
 def convert(found: dict, aux: dict, macros: list[str], pandoc: str, node_modules: Path, work: Path,
             timeout: int) -> tuple[dict[str, str], dict[str, str]]:
@@ -585,7 +594,8 @@ def convert(found: dict, aux: dict, macros: list[str], pandoc: str, node_modules
     converted, failed = {}, {}
     for key, tex in pieces.items():
         # Links are written from a result page (visual/r/<id>/); the map rewrites them for its depth.
-        prepared = prepare(tex, aux, found["envs"], items, lambda label: f"../{label}/index.html",
+        prepared = prepare(tex, aux, found["envs"], items,
+                           lambda label: f"../{result_dir(items[label].id)}/index.html",
                            lambda page: f"../../../paper.pdf#page={page}")
         out, raw = pandoc_html(prepared, macros, pandoc)
         if out is None:
@@ -652,7 +662,8 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
     for item in found["items"]:
         groups.setdefault(item.section, []).append(item)
     parts = [f'<p class="kind">Visual companion</p><h1>{site_build.esc(meta["title"])}</h1>',
-             f'<p class="facts">{len(found["items"])} numbered results in {len(found["section_titles"])} sections · '
+             f'<p class="facts">{site_build.counted(len(found["items"]), "numbered result")} in '
+             f'{site_build.counted(len(found["section_titles"]), "section")} · '
              '<a href="checks/index.html">What was checked</a></p>',
              '<p class="meaning">Statements and proofs on these pages are quoted from the LaTeX source of the '
              'paper; nothing is retyped. This version has no explanations.</p>']
@@ -661,15 +672,16 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
         for item in found["items"]:
             number = aux["labels"].get(item.label, ("", "", 0))[1] if item.label else ""
             names[item.id] = f"{item.kind} {number}".strip()
-        listed = "".join(f'<li><a href="r/{site_build.esc(u)}/index.html">{site_build.esc(names[u])}</a> → '
-                         f'<a href="r/{site_build.esc(v)}/index.html">{site_build.esc(names[v])}</a> '
+        listed = "".join(f'<li><a href="r/{result_dir(u)}/index.html">{site_build.esc(names[u])}</a> → '
+                         f'<a href="r/{result_dir(v)}/index.html">{site_build.esc(names[v])}</a> '
                          f'<span class="note">({"proof" if k == "proof" else "statement"})</span></li>'
                          for u, v, k in arrows)
         parts.append('<figure class="graph"><figcaption>An arrow from A to B means that the proof of B (solid line) '
                      'or its statement (dashed line) refers to A with <code>\\ref</code>. The arrows are taken from '
                      'the source and are not checked: a reference is not always a use.</figcaption>'
                      f'<div class="graph-scroll">{svg}</div>'
-                     f'<details><summary>The {len(arrows)} arrows as a list</summary><ul>{listed}</ul></details>'
+                     f'<details><summary>The {site_build.counted(len(arrows), "arrow")} as a list</summary>'
+                     f'<ul>{listed}</ul></details>'
                      '</figure>')
     for ordinal in sorted(groups):
         if ordinal == 0:
@@ -685,7 +697,7 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
             badge_html = f' <span class="badge lean">{site_build.esc(badge)}</span>' if badge else ""
             heading_html = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", _heading(item, aux, done))
             boxes.append(f'<li><a class="result env-{site_build.esc(item.environment)}" '
-                         f'href="r/{site_build.esc(item.id)}/index.html">{heading_html}{badge_html}</a></li>')
+                         f'href="r/{result_dir(item.id)}/index.html">{heading_html}{badge_html}</a></li>')
         parts.append(f'<section class="map-section"><h2>{heading}</h2><ol class="map">{"".join(boxes)}</ol></section>')
     return site_build.frame(f"Visual companion · {meta['title']}", "\n".join(parts), meta=meta, depth=1,
                             current="visual")
@@ -752,7 +764,7 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
         for target in item.refs:
             text = site_build.esc(ref_text(target, aux, found["envs"], items))
             if target in items:
-                entries.append(f'<li><a href="../{site_build.esc(items[target].id)}/index.html">{text}</a></li>')
+                entries.append(f'<li><a href="../{result_dir(items[target].id)}/index.html">{text}</a></li>')
             else:
                 ref_page = aux["labels"].get(target, ("", "", 0))[2]
                 entries.append(f'<li><a href="{up}paper.pdf#page={ref_page}">{text}</a>, page {ref_page}</li>'
@@ -766,6 +778,11 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
                             current="visual")
 
 
+def _agree(count: int, one: str, many: str) -> str:
+    """The words that agree with a count: ``one`` for 1, ``many`` otherwise."""
+    return one if count == 1 else many
+
+
 def _plural(word: str, count: int) -> str:
     if count == 1:
         return word
@@ -775,7 +792,8 @@ def _plural(word: str, count: int) -> str:
 def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: dict | None,
                 review: dict) -> str:
     """The page that says what was checked. The owner approved its fixed sentences on 2026-12-23, as the design
-    asks; a change of wording needs a new approval. Every number and list on it comes from the records."""
+    asks, and on 2026-12-24 that a count of 1 takes the singular; a change of wording needs a new approval.
+    Every number and list on it comes from the records."""
     items = found["items"]
     kinds: dict[str, int] = {}
     for item in items:
@@ -788,6 +806,11 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
         if badge:
             labels[badge] = labels.get(badge, 0) + 1
     badge_text = ", ".join(f"{labels.get(b, 0)} labelled “{b}”" for b in ("Lean", "Lean, partial", "Lean, check failed"))
+    without, marked = len(items) - with_proof, sum(labels.values())
+    proof_phrase = _agree(with_proof, "has a proof right after the statement or a proof that names it",
+                          "have a proof right after the statement or a proof that names them")
+    marked_phrase = _agree(marked, "has Lean declarations marked in its statement",
+                           "have Lean declarations marked in their statement")
     commit = meta.get("commit")
     source = (f"its LaTeX source at commit {site_build.esc(commit)}" if commit
               else "the LaTeX source of a working copy that is not published")
@@ -799,9 +822,9 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
         f"<p>These pages quote the statements and proofs of the paper from {source}. Nothing is "
         "retyped: each passage is read from the source when the site is built, and its page shows the file, the "
         "lines and the sha256 of those lines.</p>",
-        f"<p>The paper has {len(items)} numbered results: {site_build.esc(by_kind)}. {with_proof} have a proof right "
-        f"after the statement or a proof that names them; {len(items) - with_proof} have none. "
-        f"{sum(labels.values())} have Lean declarations marked in their statement: {badge_text}.</p>",
+        f"<p>The paper has {site_build.counted(len(items), 'numbered result')}: {site_build.esc(by_kind)}. "
+        f"{with_proof} {proof_phrase}; {without} {_agree(without, 'has', 'have')} none. "
+        f"{marked} {marked_phrase}: {badge_text}.</p>",
         "<h2>Checks made when this site was built</h2><ul>",
         "<li>Every quoted statement and proof matched its record in <code>companion/visual/</code>: the same "
         "lines give the same sha256.</li>",
@@ -843,6 +866,7 @@ def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], fail
 
     put("visual/index.html", map_page(found, aux, done, meta, verification, review, svg, arrows))
     for item in found["items"]:
-        put(f"visual/r/{item.id}/index.html", item_page(item, found, aux, done, failed, marks, meta, verification, review))
+        put(f"visual/r/{result_dir(item.id)}/index.html",
+            item_page(item, found, aux, done, failed, marks, meta, verification, review))
     put("visual/checks/index.html", checks_page(found, failed, meta, verification, review))
     return written

@@ -54,9 +54,20 @@ def esc(text: object) -> str:
     return html.escape(str(text), quote=True)
 
 
+def safe_name(name: str) -> str:
+    """A name usable for a file or a directory on every system and in a URL: characters outside A-Z, a-z,
+    0-9, '.', '_' and '-' become ~hex~ (Windows paths cannot hold the ':' of a label such as thm:main)."""
+    return re.sub(r"[^A-Za-z0-9._-]", lambda m: f"~{ord(m.group()):x}~", name)
+
+
 def page_file(name: str) -> str:
-    """A file name for a Lean name: characters outside A-Z, a-z, 0-9, '.', '_' and '-' become ~hex~."""
-    return re.sub(r"[^A-Za-z0-9._-]", lambda m: f"~{ord(m.group()):x}~", name) + ".html"
+    """A file name for a Lean name: its ``safe_name`` followed by .html."""
+    return safe_name(name) + ".html"
+
+
+def counted(number: int, singular: str, plural: str | None = None) -> str:
+    """A number with the noun that agrees with it: "1 page", "2 pages"."""
+    return f"{number} {singular if number == 1 else (plural or singular + 's')}"
 
 
 def inline_doc(text: str | None) -> str:
@@ -240,7 +251,7 @@ def lean_index(positions: dict, infos: dict, code: dict[str, str], meta: dict, v
     cards = "\n".join(card(m, infos.get(m["name"], {}), code, meta, verification, review) for m in marks)
     body = (
         f'<p class="kind">Lean companion</p><h1>{esc(meta["title"])}</h1>\n'
-        f'<p class="facts">{positions["pages"]} pages · {len(marks)} marked passages · '
+        f'<p class="facts">{counted(positions["pages"], "page")} · {counted(len(marks), "marked passage")} · '
         f'<a href="../paper.pdf">PDF</a></p>\n'
         f'<p class="meaning">{esc(MEANING)} Each card says what was checked; '
         f'<a href="../about.html#checked">what the checks mean</a>.</p>\n'
@@ -265,8 +276,8 @@ def home_page(positions: dict, meta: dict, verification: dict | None, results: i
     else:
         run = verification["run"]
         where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
-        summary = (f"{len(theorems)} main theorems; the comparator accepted {accepted} of {len(theorems)} on "
-                   f"{where} at commit {run['commit'][:12]}.")
+        summary = (f"{counted(len(theorems), 'main theorem')}; the comparator accepted {accepted} of {len(theorems)} "
+                   f"on {where} at commit {run['commit'][:12]}.")
     facts = [esc(meta["authors"])] if meta.get("authors") else []
     if meta.get("arxiv_id"):
         facts.append(f'<a href="https://arxiv.org/abs/{esc(meta["arxiv_id"])}">arXiv:{esc(meta["arxiv_id"])}</a>')
@@ -274,10 +285,11 @@ def home_page(positions: dict, meta: dict, verification: dict | None, results: i
         f'<p class="kind">Paper companion</p><h1>{esc(meta["title"])}</h1>\n'
         f'<p class="facts">{" · ".join(facts)}</p>\n'
         f'<p>{esc(summary)} {esc(MEANING)} <a href="about.html#checked">What was checked</a>.</p>\n'
-        + (f'<ul><li><a href="visual/index.html">The numbered results</a>: {results} statements with their '
-           'proofs, quoted from the LaTeX source.</li>' if results is not None else "<ul>")
+        + (f'<ul><li><a href="visual/index.html">The numbered results</a>: {counted(results, "statement")} with '
+           f'{"its proof" if results == 1 else "their proofs"}, quoted from the LaTeX source.</li>'
+           if results is not None else "<ul>")
         + '<li><a href="lean/index.html">The paper with its Lean cards</a>: '
-        f'{positions["pages"]} pages, {len(positions["marks"])} marked passages.</li></ul>'
+        f'{counted(positions["pages"], "page")}, {counted(len(positions["marks"]), "marked passage")}.</li></ul>'
     )
     return frame(meta["title"], body, meta=meta, depth=0, current="home")
 
