@@ -45,7 +45,7 @@ TEX = r"""\documentclass{article}
 
 def run(*args: str) -> tuple[int, dict]:
     proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     return proc.returncode, json.loads(proc.stdout)
 
 

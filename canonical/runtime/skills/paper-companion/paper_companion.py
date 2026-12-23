@@ -316,7 +316,7 @@ def cmd_ready(args: argparse.Namespace) -> int:
 
 
 def cmd_preview(args: argparse.Namespace) -> int:
-    emit(Report("preview", "not_implemented", [Check("preview", "not_run", NOT_IMPLEMENTED)]))
+    emit(Report(args.command, "not_implemented", [Check(args.command, "not_run", NOT_IMPLEMENTED)]))
     return 3
 
 

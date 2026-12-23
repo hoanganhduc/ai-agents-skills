@@ -21,6 +21,7 @@
         "formal-skeleton-helper",
         "lean-formalization-intake",
         "lax-formalization",
+        "paper-companion",
         "zenodo-artifact",
         "lean-explore-mcp",
         "lean-strict-verification-gate",
@@ -8791,6 +8792,9 @@
               "equals": "paper-companion.report.v1"
             }
           ]
+        },
+        "env_canaries": {
+          "AAS_PAPER_COMPANION_TOKEN": "PAPER-COMPANION-SMOKE-CANARY"
         }
       },
       "smoke_coverage": {
