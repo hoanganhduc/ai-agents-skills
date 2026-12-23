@@ -495,6 +495,66 @@ def lean_label(names: list[str], verification: dict | None, review: dict) -> str
     return "Lean" if complete else "Lean, partial"
 
 
+def uses(found: dict) -> list[tuple[str, str, str]]:
+    """Arrows from \\ref commands as (used result, using result, "proof" or "statement"); they are not checked."""
+    by_label = {item.label: item for item in found["items"] if item.label}
+    arrows: list[tuple[str, str, str]] = []
+    for item in found["items"]:
+        for kind, text in (("proof", (item.proof or {}).get("tex", "")), ("statement", item.tex)):
+            for target in _refs(text):
+                used = by_label.get(target)
+                if used is None or used is item or any(a[:2] == (used.id, item.id) for a in arrows):
+                    continue
+                arrows.append((used.id, item.id, kind))
+    return arrows
+
+
+def _dot_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _plain(fragment: str | None, fallback: str) -> str:
+    if not fragment:
+        return fallback
+    fragment = re.sub(r"<annotation\b.*?</annotation>", "", fragment, flags=re.S)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", fragment)).split())
+
+
+def graph_dot(found: dict, aux: dict, done: dict[str, str], arrows: list[tuple[str, str, str]]) -> str:
+    """The Graphviz source of the map: one box per result and the arrows of ``uses``. Sections are not drawn as
+    frames, which crossed many arrows; the list of results below the drawing keeps them."""
+    colours = {"theorem": "#1a7f37", "corollary": "#1a7f37", "definition": "#0b5cad"}
+    lines = ["digraph results {",
+             # Left to right keeps the drawing about as wide as a screen; the spacing is chosen by eye.
+             '  graph [rankdir=LR, nodesep=0.12, ranksep=0.3];',
+             '  node [shape=box, style=rounded, fontname="sans-serif", fontsize=11, height=0.3, color="#59636e"];',
+             '  edge [color="#59636e", arrowsize=0.6];']
+    for item in found["items"]:
+        number = aux["labels"].get(item.label, ("", "", 0))[1] if item.label else ""
+        name = f"{item.kind} {number}".strip()
+        title = _plain(done.get(f"{item.id}/title"), item.title_tex)
+        colour = colours.get(item.environment, "#59636e")
+        lines.append(f"  {_dot_string(item.id)} [label={_dot_string(name)}, URL={_dot_string(f'r/{item.id}/index.html')}, "
+                     f"tooltip={_dot_string(f'{name} ({title})' if title else name)}, color={_dot_string(colour)}];")
+    for used, user, kind in arrows:
+        style = " [style=dashed]" if kind == "statement" else ""
+        lines.append(f"  {_dot_string(used)} -> {_dot_string(user)}{style};")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def graph_svg(source: str, dot: str, timeout: int = 120) -> str:
+    """The SVG that Graphviz draws, without its XML prologue, to be placed inside the page."""
+    result = subprocess.run([dot, "-Tsvg"], input=source, capture_output=True, text=True, encoding="utf-8",
+                            timeout=timeout)
+    if result.returncode != 0:
+        raise ValueError(f"dot failed: {result.stderr[-800:]}")
+    svg = result.stdout[result.stdout.index("<svg"):]
+    if re.search(r"\sstyle=|<script|<foreignObject", svg):
+        raise ValueError("the drawing has inline styles, scripts or foreign objects")
+    return re.sub(r"<!--.*?-->\s*", "", svg, flags=re.S).strip()
+
+
 # Pages. Paths: visual/index.html (map), visual/r/<id>/index.html (a result), visual/checks/index.html.
 
 def convert(found: dict, aux: dict, macros: list[str], pandoc: str, node_modules: Path, work: Path,
@@ -574,7 +634,7 @@ def _mark_for(item: Item, marks: list[dict]) -> int | None:
 
 
 def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verification: dict | None,
-             review: dict) -> str:
+             review: dict, svg: str = "", arrows: list[tuple[str, str, str]] = ()) -> str:
     up = "../"
     groups: dict[int, list[Item]] = {}
     for item in found["items"]:
@@ -584,6 +644,21 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
              '<a href="checks/index.html">What was checked</a></p>',
              '<p class="meaning">Statements and proofs on these pages are quoted from the LaTeX source of the '
              'paper; nothing is retyped. This version has no explanations.</p>']
+    if svg:
+        names = {}
+        for item in found["items"]:
+            number = aux["labels"].get(item.label, ("", "", 0))[1] if item.label else ""
+            names[item.id] = f"{item.kind} {number}".strip()
+        listed = "".join(f'<li><a href="r/{site_build.esc(u)}/index.html">{site_build.esc(names[u])}</a> → '
+                         f'<a href="r/{site_build.esc(v)}/index.html">{site_build.esc(names[v])}</a> '
+                         f'<span class="note">({"proof" if k == "proof" else "statement"})</span></li>'
+                         for u, v, k in arrows)
+        parts.append('<figure class="graph"><figcaption>An arrow from A to B means that the proof of B (solid line) '
+                     'or its statement (dashed line) refers to A with <code>\\ref</code>. The arrows are taken from '
+                     'the source and are not checked: a reference is not always a use.</figcaption>'
+                     f'<div class="graph-scroll">{svg}</div>'
+                     f'<details><summary>The {len(arrows)} arrows as a list</summary><ul>{listed}</ul></details>'
+                     '</figure>')
     for ordinal in sorted(groups):
         if ordinal == 0:
             heading = "Before the first section"
@@ -743,7 +818,8 @@ def checks_page(found: dict, aux: dict, failed: dict[str, str], meta: dict, veri
 
 
 def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], failed: dict[str, str],
-                marks: list[dict], meta: dict, verification: dict | None, review: dict) -> list[str]:
+                marks: list[dict], meta: dict, verification: dict | None, review: dict, svg: str = "",
+                arrows: list[tuple[str, str, str]] = ()) -> list[str]:
     """Write the pages of /visual/ under ``out`` and return their paths, relative to ``out``."""
     written = []
 
@@ -753,7 +829,7 @@ def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], fail
         target.write_text(text, encoding="utf-8")
         written.append(relative)
 
-    put("visual/index.html", map_page(found, aux, done, meta, verification, review))
+    put("visual/index.html", map_page(found, aux, done, meta, verification, review, svg, arrows))
     for item in found["items"]:
         put(f"visual/r/{item.id}/index.html", item_page(item, found, aux, done, failed, marks, meta, verification, review))
     put("visual/checks/index.html", checks_page(found, aux, failed, meta, verification, review))

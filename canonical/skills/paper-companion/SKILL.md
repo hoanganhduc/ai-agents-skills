@@ -91,7 +91,7 @@ page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
 region on every passage between `% lax begin <Lean name>` and `% lax end`, and
 shows the passage's card beside it, with a page for every Lean declaration the
 cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
-`pdftotext` and `pdftoppm`, pandoc, Node.js, the libraries of
+`pdftotext` and `pdftoppm`, pandoc, Graphviz (`dot`), Node.js, the libraries of
 `tools/paper-companion/package-lock.json` installed with
 `npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's library
 built with the toolchain whose `bin` is BIN. In order, it:
@@ -122,8 +122,12 @@ built with the toolchain whose `bin` is BIN. In order, it:
   and the stored macro table, and each formula with KaTeX into MathML, writing
   styled letters as Unicode mathematical characters; a fragment that pandoc or
   KaTeX cannot convert is shown as its LaTeX source with a link to the printed
-  page and is listed (`visual_conversion`). It writes a map of the results by
-  section, one page per result (statement, its TeX source with file, lines and
+  page and is listed (`visual_conversion`). It draws the results with Graphviz,
+  one box per result linking to its page and an arrow from A to B when the
+  proof or statement of B refers to A with `\ref`; the drawing says that these
+  arrows are not checked and lists them as text (`visual_graph`). It writes a
+  map of the results (the drawing, then the results by section), one page per
+  result (statement, its TeX source with file, lines and
   sha256, the Lean names marked in the statement with their checks, the proof,
   and the references taken from `\ref`, marked as not checked), and a page
   that says what was checked.

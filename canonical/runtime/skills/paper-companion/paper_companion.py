@@ -703,9 +703,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
         return usage_error("preview", f"{lean_bin} has no lake and lean")
     if not all((node_modules / name).is_dir() for name in ("shiki", "pdfjs-dist", "katex")):
         return usage_error("preview", f"{node_modules} lacks shiki, pdfjs-dist or katex")
-    pandoc = shutil.which("pandoc")
+    pandoc, dot = shutil.which("pandoc"), shutil.which("dot")
     if pandoc is None:
         return usage_error("preview", "pandoc is not on PATH; the visual view converts LaTeX with it")
+    if dot is None:
+        return usage_error("preview", "Graphviz (dot) is not on PATH; the visual view draws its map with it")
     verification = None
     if args.verification:
         verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
@@ -789,6 +791,14 @@ def cmd_preview(args: argparse.Namespace) -> int:
         checks.append(Check("visual_conversion", "warn" if failed else "pass",
                             "shown as LaTeX source: " + "; ".join(f"{k} ({v})" for k, v in sorted(failed.items()))
                             if failed else f"{len(done)} fragments converted"))
+        arrows = site_visual.uses(found)
+        try:
+            svg = site_visual.graph_svg(site_visual.graph_dot(found, aux, done, arrows), dot, args.timeout)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            checks.append(Check("visual_graph", "fail", str(error)))
+            emit(Report("preview", "fail", checks))
+            return 1
+        checks.append(Check("visual_graph", "pass", f"{len(arrows)} arrows taken from \\ref commands, not checked"))
         names = sorted({m["name"] for m in positions["marks"]} | {t["lean_name"] for t in data["theorems"]})
         try:
             facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
@@ -811,7 +821,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
                                         pdfjs=node_modules / "pdfjs-dist", results=len(found["items"]))
         written += site_visual.write_pages(out, found=found, aux=aux, done=done, failed=failed,
                                            marks=positions["marks"], meta=meta, verification=verification,
-                                           review=review)
+                                           review=review, svg=svg, arrows=arrows)
         checks.append(Check("site", "pass", f"{len(written)} files in {out}"))
         checks.append(Check("verification", "pass" if verification else "warn",
                             "record given" if verification else "no verification record: cards say the checks did not run"))

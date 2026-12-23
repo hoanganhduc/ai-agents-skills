@@ -84,6 +84,11 @@ main h2 { font-size: 1.2rem; margin: 1.8rem 0 0.5rem; }
 math { font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", math; }
 .katex-display { display: block; margin: 0.6rem 0; overflow-x: auto; }
 .map-section h2 { font-size: 1.1rem; }
+.graph { margin: 1rem 0 1.5rem; }
+.graph figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.5rem; max-width: 60rem; }
+.graph-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0.5rem; }
+.graph-scroll svg { display: block; margin: 0 auto; max-width: none; }
+.graph-scroll a:focus { outline: 2px solid var(--accent); }
 .map { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem;
   grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
 .map li { display: flex; }

@@ -411,6 +411,21 @@ class VisualTests(unittest.TestCase):
         self.assertIn('href="../visual/r/thm:main/index.html"', pages["visual/index.html"])
         self.assertIn("more.tex, line 5", pages["visual/checks/index.html"])
 
+    def test_arrows_come_from_refs_and_the_drawing_links_every_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+        arrows = site_visual.uses(found)
+        self.assertEqual(arrows, [("lem:parity", "thm:main", "proof"), ("def:x", "thm:main", "proof")])
+        source = site_visual.graph_dot(found, site_visual.read_aux(VISUAL_AUX), {}, arrows)
+        self.assertIn('"thm:main" [label="Theorem 1.1", URL="r/thm:main/index.html"', source)
+        self.assertIn('"lemma-4" [label="Lemma", URL="r/lemma-4/index.html"', source)
+        self.assertIn('"lem:parity" -> "thm:main";', source)
+        if shutil.which("dot"):
+            svg = site_visual.graph_svg(source, shutil.which("dot"))
+            self.assertTrue(svg.startswith("<svg"))
+            self.assertNotRegex(svg, r"\sstyle=|<script")
+            self.assertEqual(len(re.findall(r'xlink:href="r/[^"]+/index.html"', svg)), len(found["items"]))
+
     def test_formulas_keep_the_text_glued_to_them(self):
         text = 'a <span class="katex"><math><mi>k</mi></math></span>-regular, <span class="katex"><math></math></span> b'
         glued = site_visual.GLUED.sub(lambda m: f'<span class="nobreak">{m.group(0)}</span>' if m.group(1) or m.group(3)
