@@ -120,20 +120,15 @@ accepts it.
   state of the comparison with the paper.
 - `.github/workflows/`: the three workflows above.
 
-## How this repository was made
-
-<!-- fill: who wrote the Lean code and how (for example, AI agents supervised by the author), who reviewed the statements, and the models and tools used -->
-
 ## Website build tools
 
 This version of the template builds no website.
 
-## Citation, licence and contact
+## Citation and licence
 
 - Citation: [CITATION.cff](CITATION.cff).
 - Licence: the code is under the Apache License 2.0 ([LICENSE](LICENSE)); the
   paper text in `paper/` is under {{PAPER_LICENSE}} ([paper/LICENSE](paper/LICENSE)).
-- Contact: <!-- fill -->
 
 ## Credits
 
