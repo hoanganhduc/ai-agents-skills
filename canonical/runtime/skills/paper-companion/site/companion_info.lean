@@ -27,8 +27,8 @@ def runMeta (env : Environment) (x : MetaM α) : IO α := do
   let (a, _) ← (x.run' {} {}).toIO ctx { env }
   return a
 
-/-- Lemmas Lean adds to every structure or inductive type. -/
-def generatedSuffixes : List String := ["inj", "injEq", "sizeOf_spec"]
+/-- Declarations Lean adds to every structure or inductive type. -/
+def generatedSuffixes : List String := ["inj", "injEq", "sizeOf_spec", "noConfusionType", "ctorIdx"]
 
 /-- Declarations a reader would look for: no internal, generated or auxiliary names, and none of
 the reserved names Lean makes on demand (equation lemmas, `congr_simp`). -/

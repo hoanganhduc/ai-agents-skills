@@ -132,6 +132,17 @@ def scan_environments(lines: list[str]) -> tuple[list[tuple[list[str], int | Non
     return open_at, floats
 
 
+def _blank_after_ends(lines: list[str], index: int) -> int | None:
+    """The blank line that follows the end marker at ``index`` and any end markers right after
+    it, or None. The empty string after a file's last newline is no blank line."""
+    following = index + 1
+    while following < len(lines) and (match := MARKER.match(lines[following])) and not match.group("name"):
+        following += 1
+    if following < len(lines) - 1 and not lines[following].strip():
+        return following
+    return None
+
+
 def mark_source(text: str, file: str, start: int) -> tuple[str, list[Mark]]:
     """Replace the markers of ``text`` by \\CompanionMark calls, following the rules above.
 
@@ -185,9 +196,10 @@ def mark_source(text: str, file: str, start: int) -> tuple[str, list[Mark]]:
                 raise ValueError(f"{where}: the float around this marker has no end in this file")
             row, column = floats[float_id]["end"]
             inserts.setdefault(row, []).append((column, len(marks) + len(inserts.get(row, [])), call))
-        elif index + 1 < len(lines) - 1 and not lines[index + 1].strip():  # a blank line, not the file's end
+        elif _blank_after_ends(lines, index) is not None:
+            # The end markers that close nested passages together all move past the blank line.
             mark.placement = "after-blank-line"
-            after.setdefault(index + 1, []).append(call + "%")
+            after.setdefault(_blank_after_ends(lines, index), []).append(call + "%")
         else:
             output[index] = call + "%"
     if stack:

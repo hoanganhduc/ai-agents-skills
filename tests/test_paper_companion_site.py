@@ -47,6 +47,11 @@ class MarkSourceTests(unittest.TestCase):
         self.assertEqual(lines[3], "")
         self.assertEqual(lines[4], "\\CompanionMark{e}{1}%")
         self.assertEqual(marks[0].placement, "after-blank-line")
+        # End markers that close nested passages together all move.
+        out, marks = self.mark("% lax begin A\n% lax begin B\nText.\n% lax end\n% lax end\n\nNext.\n")
+        lines = out.split("\n")
+        self.assertEqual(lines[3:8], ["%", "%", "", "\\CompanionMark{e}{2}%", "\\CompanionMark{e}{1}%"])
+        self.assertEqual({m.placement for m in marks}, {"after-blank-line"})
         # The end of the file is no blank line.
         out, marks = self.mark("% lax begin A\nText.\n% lax end\n")
         self.assertEqual(out.split("\n")[2], "\\CompanionMark{e}{1}%")
