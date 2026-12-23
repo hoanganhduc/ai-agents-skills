@@ -8687,10 +8687,7 @@
           "source": "skills/paper-companion/run_paper_companion.ps1",
           "target": "workspace/skills/paper-companion/run_paper_companion.ps1",
           "platforms": [
-            "linux",
-            "macos",
-            "windows",
-            "wsl"
+            "windows"
           ],
           "type": "text",
           "newline": "lf",
@@ -8702,7 +8699,6 @@
           "platforms": [
             "linux",
             "macos",
-            "windows",
             "wsl"
           ],
           "type": "text",

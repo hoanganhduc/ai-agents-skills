@@ -57,6 +57,13 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
   skills/paper-companion/run_paper_companion.sh check --repo <paper repository>
 ```
 
+On Windows, the PowerShell entrypoint runs the same offline commands:
+
+```powershell
+$runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOCALAPPDATA\ai-agents-skills\runtime" }
+& "$runtime\run_skill.ps1" "skills/paper-companion/run_paper_companion.ps1" check --repo <paper repository>
+```
+
 Commands: `init --repo R [values] [--apply]`, `check --repo R`,
 `ready --repo R` and `preview --repo R`. Output is one JSON object; exit 0
 means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
