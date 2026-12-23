@@ -36,9 +36,11 @@ VALUES = {
     "--paper-license": "CC-BY-SA-4.0",
 }
 TEX = r"""\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{theorem}{Theorem}
 \begin{document}
 % lax begin ExamplePaper.mainTheorem
-\begin{theorem}Every example works.\end{theorem}
+\begin{theorem}\label{thm:main}Every example works.\end{theorem}
 % lax end
 \end{document}
 """
@@ -168,6 +170,9 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         (repo / "paper/main.tex").write_text(tex, encoding="utf-8")
         (repo / "lake-manifest.json").write_text("{}\n", encoding="utf-8")
+        # A second init writes only what is missing: the records of the visual view.
+        code, out = run("init", "--repo", str(repo), "--apply", *values_args())
+        self.assertEqual(code, 0, out)
         return repo
 
     def add_theorem(self, repo: Path, challenge: str | None) -> None:
@@ -190,11 +195,29 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(out["status"], "incomplete")
             checks = checks_by_name(out)
-            for name in ("required_files", "allow_non_modules", "pinned_toolchain", "tex_filter", "correspondence"):
+            for name in ("required_files", "allow_non_modules", "pinned_toolchain", "tex_filter", "correspondence",
+                         "visual_records"):
                 self.assertEqual(checks[name]["status"], "pass", checks[name])
             for name in ("lean_build", "sorry_and_warnings", "axiom_audit", "comparator", "pdf_and_site"):
                 self.assertEqual(checks[name]["status"], "not_run")
             self.assertNotIn("pass", {checks[n]["status"] for n in ("lean_build", "comparator")})
+
+    def test_init_writes_the_visual_records_and_check_sees_a_changed_statement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.make_repo(tmp)
+            items = json.loads((repo / "companion/visual/items.json").read_text(encoding="utf-8"))
+            self.assertEqual(items["schema_version"], "paper-companion.visual.v1")
+            self.assertEqual([(r["id"], r["lean_names"]) for r in items["records"]],
+                             [("thm:main", ["ExamplePaper.mainTheorem"])])
+            (repo / "paper/main.tex").write_text(TEX.replace("Every example works.", "Every example fails."),
+                                                 encoding="utf-8")
+            code, out = run("check", "--repo", str(repo))
+            self.assertEqual(code, 1)
+            detail = checks_by_name(out)["visual_records"]["detail"]
+            self.assertIn("items: thm:main changed (tex_sha256)", detail)
+            self.assertIn("run init --apply", detail)
+            code, out = run("init", "--repo", str(repo), "--apply", *values_args())
+            self.assertEqual({a["path"]: a["action"] for a in out["actions"]}["companion/visual/items.json"], "keep")
 
     def test_tex_refusals_come_from_the_lax_filter(self):
         for tex, reason in ((TEX.replace("% lax end\n", ""), "tex-unbalanced-lax-marker"),

@@ -133,6 +133,37 @@ def unsafe_target(repo: Path, target: Path) -> bool:
     return False
 
 
+def paper_root(paper: Path) -> tuple[str | None, str]:
+    """The one top-level .tex file of paper/ (the one with \\documentclass), or None and why."""
+    if not paper.is_dir():
+        return None, "there is no paper/ directory"
+    roots = [p.name for p in sorted(paper.glob("*.tex")) if "\\documentclass" in p.read_text(encoding="utf-8")]
+    if len(roots) != 1:
+        return None, f"paper/ needs exactly one top-level .tex file with \\documentclass, found {roots}"
+    return roots[0], ""
+
+
+def visual_extract(repo: Path, work: Path):
+    """The /visual/ extraction of the filtered paper: (found, records) or (None, reason)."""
+    root, why = paper_root(repo / "paper")
+    if root is None:
+        return None, why
+    refused = public_paper(repo / "paper", work)
+    if refused:
+        return None, "the TeX filter refused: " + "; ".join(refused)
+    sys.path.insert(0, str(HERE))
+    import site_visual
+    try:
+        found = site_visual.extract(work, root)
+    except (ValueError, OSError, UnicodeDecodeError) as error:
+        return None, str(error)
+    return found, site_visual.records(found)
+
+
+VISUAL_REFRESH = ("after reviewing the change, remove the changed files of companion/visual/ and run init --apply "
+                  "to write them again")
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     repo = Path(args.repo).absolute()
     if repo.is_symlink() or (repo.exists() and not repo.is_dir()):
@@ -156,6 +187,30 @@ def cmd_init(args: argparse.Namespace) -> int:
         else:
             actions.append({"path": rel.as_posix(), "action": "add" if args.apply else "would_add"})
             plan.append((src, target))
+    visual_files: dict[Path, str] = {}
+    init_checks: list[Check] = []
+    wanted = [repo / "companion" / "visual" / f"{kind}.json" for kind in ("items", "steps", "macros")]
+    if any(not (t.exists() or t.is_symlink()) for t in wanted):
+        with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch:
+            found, made = visual_extract(repo, Path(scratch) / "public")
+        if found is None:
+            init_checks.append(Check("visual_records", "warn", f"not written: {made}"))
+        else:
+            for target in wanted:
+                kind = target.stem
+                visual_files[target] = json.dumps(made[kind], indent=1, ensure_ascii=False) + "\n"
+            notes = found["problems"] + found["notes"]
+            init_checks.append(Check("visual_records", "fail" if found["problems"] else ("warn" if notes else "pass"),
+                                     "; ".join(notes) or f"{len(found['items'])} numbered results"))
+    for target in wanted:
+        rel = target.relative_to(repo)
+        if target.exists() or target.is_symlink():
+            actions.append({"path": rel.as_posix(), "action": "keep", "reason": "exists; never overwritten"})
+        elif target in visual_files and unsafe_target(repo, target):
+            actions.append({"path": rel.as_posix(), "action": "refuse", "reason": "a parent is a symlink or a file"})
+        elif target in visual_files:
+            actions.append({"path": rel.as_posix(), "action": "add" if args.apply else "would_add",
+                            "reason": "written from the filtered paper"})
     missing = sorted({n for src, _ in plan for n in placeholders_of(src) if not values.get(n)})
     refused = [a["path"] for a in actions if a["action"] == "refuse"]
     if args.apply and (missing or refused):
@@ -164,7 +219,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                 a["action"] = "not_written"
         checks = [Check("values", "fail" if missing else "pass", "no value for " + ", ".join(missing) if missing else "all given"),
                   Check("paths", "fail" if refused else "pass", ", ".join(refused) or "all safe")]
-        emit(Report("init", "refused", checks, actions, missing))
+        emit(Report("init", "refused", checks + init_checks, actions, missing))
         return 1
     if args.apply:
         for src, target in plan:
@@ -172,7 +227,13 @@ def cmd_init(args: argparse.Namespace) -> int:
             text = fill_text(src.read_text(encoding="utf-8"), values, src.suffix in QUOTED_SUFFIXES)
             with open(target, "x", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
-    emit(Report("init", "applied" if args.apply else "planned", [], actions, missing))
+        for target, text in visual_files.items():
+            if target.exists() or target.is_symlink() or unsafe_target(repo, target):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "x", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+    emit(Report("init", "applied" if args.apply else "planned", init_checks, actions, missing))
     return 0
 
 
@@ -295,6 +356,22 @@ def check_correspondence(repo: Path) -> Check:
     return Check("correspondence", "pass", f"{len(data['theorems'])} main theorems")
 
 
+def check_visual(repo: Path) -> Check:
+    if load_tex_filter() is None:
+        return Check("visual_records", "not_run", "the lax-formalization runtime (tex_sanitize.py) is not installed")
+    with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch:
+        found, made = visual_extract(repo, Path(scratch) / "public")
+    if found is None:
+        return Check("visual_records", "fail", made)
+    import site_visual
+    problems = found["problems"] + site_visual.compare_records(repo / "companion" / "visual", made)
+    if problems:
+        return Check("visual_records", "fail", "; ".join(problems) + f"; {VISUAL_REFRESH}")
+    notes = "; notes: " + "; ".join(found["notes"]) if found["notes"] else ""
+    return Check("visual_records", "warn" if notes else "pass",
+                 f"{len(found['items'])} numbered results match companion/visual/{notes}")
+
+
 def repo_checks(repo: Path) -> list[Check]:
     checks = []
     missing = [f for f in REQUIRED_FILES if not (repo / f).is_file()]
@@ -313,6 +390,7 @@ def repo_checks(repo: Path) -> list[Check]:
         checks.append(Check("pinned_toolchain", "pass" if TOOLCHAIN.fullmatch(spec) else "fail", spec))
     checks.append(check_tex(repo / "paper"))
     checks.append(check_correspondence(repo))
+    checks.append(check_visual(repo))
     for name in ("lean_build", "sorry_and_warnings", "axiom_audit", "comparator", "pdf_and_site"):
         checks.append(Check(name, "not_run", NOT_IMPLEMENTED))
     return checks
@@ -623,8 +701,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
     lean_bin, node_modules = Path(args.lean_bin), Path(args.node_modules)
     if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
         return usage_error("preview", f"{lean_bin} has no lake and lean")
-    if not (node_modules / "shiki").is_dir() or not (node_modules / "pdfjs-dist").is_dir():
-        return usage_error("preview", f"{node_modules} lacks shiki or pdfjs-dist")
+    if not all((node_modules / name).is_dir() for name in ("shiki", "pdfjs-dist", "katex")):
+        return usage_error("preview", f"{node_modules} lacks shiki, pdfjs-dist or katex")
+    pandoc = shutil.which("pandoc")
+    if pandoc is None:
+        return usage_error("preview", "pandoc is not on PATH; the visual view converts LaTeX with it")
     verification = None
     if args.verification:
         verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
@@ -636,13 +717,15 @@ def cmd_preview(args: argparse.Namespace) -> int:
     sys.path.insert(0, str(HERE))
     import site_build
     import site_lean
+    import site_visual
     compile_tree = site_lean.load_compile_tree()
     if compile_tree is None:
         return usage_error("preview", "the annotated-review runtime (latex_annotator.py) is not installed")
     paper = repo / "paper"
-    roots = [p.name for p in sorted(paper.glob("*.tex")) if "\\documentclass" in p.read_text(encoding="utf-8")]
-    if len(roots) != 1:
-        return usage_error("preview", f"paper/ needs exactly one top-level .tex file with \\documentclass, found {roots}")
+    root, why = paper_root(paper)
+    if root is None:
+        return usage_error("preview", why)
+    roots = [root]
     checks: list[Check] = []
     with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch:
         work = Path(args.work).absolute() if args.work else Path(scratch)
@@ -668,6 +751,44 @@ def cmd_preview(args: argparse.Namespace) -> int:
                             f"pages that differ with marks: {positions['differing_pages'] or 'none'}"))
         checks.append(Check("public_matches_author", "fail" if differing else "pass",
                             f"pages of the public build that differ from the author's: {differing or 'none'}"))
+        try:
+            found = site_visual.extract(work / "public", roots[0])
+        except (ValueError, OSError, UnicodeDecodeError) as error:
+            checks.append(Check("visual_records", "fail", str(error)))
+            emit(Report("preview", "fail", checks))
+            return 1
+        visual_dir = repo / "companion" / "visual"
+        problems = found["problems"] + site_visual.compare_records(visual_dir, site_visual.records(found))
+        if problems:
+            checks.append(Check("visual_records", "fail", "; ".join(problems) + f"; {VISUAL_REFRESH}"))
+            emit(Report("preview", "fail", checks))
+            return 1
+        checks.append(Check("visual_records", "warn" if found["notes"] else "pass",
+                            "; ".join(found["notes"]) or f"{len(found['items'])} numbered results match companion/visual/"))
+        plain = work / "positions" / "plain"
+        bbl = plain / (roots[0][:-4] + ".bbl")
+        aux = site_visual.read_aux((plain / (roots[0][:-4] + ".aux")).read_text(encoding="utf-8", errors="replace"),
+                                   bbl.read_text(encoding="utf-8", errors="replace") if bbl.is_file() else "")
+        unnumbered = [item.label for item in found["items"] if item.label and item.label not in aux["labels"]]
+        sections = (len(found["section_titles"]), len(aux["sections"]))
+        if unnumbered or sections[0] != sections[1]:
+            checks.append(Check("visual_numbers", "fail",
+                                f"labels missing from the .aux file: {unnumbered}; sections in the source and in "
+                                f"the .aux file: {sections[0]} and {sections[1]}"))
+            emit(Report("preview", "fail", checks))
+            return 1
+        checks.append(Check("visual_numbers", "pass", f"numbers and pages of {len(found['items'])} results and "
+                            f"{sections[0]} sections read from the .aux file"))
+        try:
+            done, failed = site_visual.convert(found, aux, site_visual.stored_macros(visual_dir), pandoc,
+                                               node_modules, work, args.timeout)
+        except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+            checks.append(Check("visual_conversion", "fail", str(error)))
+            emit(Report("preview", "fail", checks))
+            return 1
+        checks.append(Check("visual_conversion", "warn" if failed else "pass",
+                            "shown as LaTeX source: " + "; ".join(f"{k} ({v})" for k, v in sorted(failed.items()))
+                            if failed else f"{len(done)} fragments converted"))
         names = sorted({m["name"] for m in positions["marks"]} | {t["lean_name"] for t in data["theorems"]})
         try:
             facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
@@ -687,7 +808,10 @@ def cmd_preview(args: argparse.Namespace) -> int:
         review = {t["lean_name"]: t["review"]["status"] for t in data["theorems"]}
         written = site_build.write_site(out, positions=positions, pdf=Path(positions["pdf"]), infos=facts, code=code,
                                         meta=meta, verification=verification, review=review,
-                                        pdfjs=node_modules / "pdfjs-dist")
+                                        pdfjs=node_modules / "pdfjs-dist", results=len(found["items"]))
+        written += site_visual.write_pages(out, found=found, aux=aux, done=done, failed=failed,
+                                           marks=positions["marks"], meta=meta, verification=verification,
+                                           review=review)
         checks.append(Check("site", "pass", f"{len(written)} files in {out}"))
         checks.append(Check("verification", "pass" if verification else "warn",
                             "record given" if verification else "no verification record: cards say the checks did not run"))

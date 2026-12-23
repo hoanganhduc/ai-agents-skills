@@ -19,7 +19,11 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
    companion repository holds copies.
 2. On the user's request, run `init` on the paper repository. Show the plan;
    files are added only with `--apply` after the user approves the list. An
-   existing file is never overwritten.
+   existing file is never overwritten. When `paper/` holds the paper, `init`
+   also writes the records of the visual paper, `companion/visual/items.json`,
+   `steps.json` and `macros.json`: each numbered result of the filtered paper,
+   its proof, the sha256 of their source lines, and the paper's one-line macro
+   definitions, which form the one macro table of the site.
 3. Prepare the Lean project. In `lakefile.toml`, keep `allowNonModules = true`:
    with Lake 4.37, every file without a `module` header that imports Mathlib
    repeats a warning for every job, which filled 11 GB of log in one trial.
@@ -38,7 +42,9 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
    approves each Challenge and its sha256, and compares each Lean statement
    with the paper; only the user sets the comparison status to `accepted`.
 5. Run `check` until nothing fails, then `ready`. A step that did not run is
-   `not_run`, never `pass`.
+   `not_run`, never `pass`. When the paper changes, `check` names every result
+   whose source lines changed; after the user reviews the change, remove the
+   changed record files and run `init --apply` to write them again.
 6. Publication, each step only after the user approves it: push the AAS commit
    that the workflows use; review the TeX edits and the privacy list; make the
    first commit; create the GitHub repository and set the variables
@@ -81,13 +87,14 @@ usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.
 
 `preview` builds the site into a new directory DIR: the home page, an About
-page, and the `/lean/` part, which draws the paper's pages with pdf.js, puts a
+page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
 region on every passage between `% lax begin <Lean name>` and `% lax end`, and
 shows the passage's card beside it, with a page for every Lean declaration the
-cards name. It needs pdfLaTeX with zref, poppler's `pdftotext` and `pdftoppm`,
-Node.js, the libraries of `tools/paper-companion/package-lock.json` installed
-with `npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's
-library built with the toolchain whose `bin` is BIN. In order, it:
+cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
+`pdftotext` and `pdftoppm`, pandoc, Node.js, the libraries of
+`tools/paper-companion/package-lock.json` installed with
+`npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's library
+built with the toolchain whose `bin` is BIN. In order, it:
 
 - filters `paper/*.tex` with the lax-formalization TeX filter, unchanged;
 - compiles the filtered paper twice with the annotated-review compile, once
@@ -106,16 +113,34 @@ library built with the toolchain whose `bin` is BIN. In order, it:
   docstring and source lines; a module name lists its declarations;
 - colours Lean code with Shiki at build time and moves its colours into a
   stylesheet, so the pages need no inline style or script under their
-  Content-Security-Policy.
+  Content-Security-Policy;
+- builds `/visual/` (`site_visual.py`): it reads each numbered result and its
+  proof from the filtered TeX and fails when they differ from
+  `companion/visual/` (`visual_records`); it reads numbers, pages, sections and
+  citation numbers only from LaTeX's `.aux` (and biblatex's `.bbl`) file
+  (`visual_numbers`); it converts each statement, proof and title with pandoc
+  and the stored macro table, and each formula with KaTeX into MathML, writing
+  styled letters as Unicode mathematical characters; a fragment that pandoc or
+  KaTeX cannot convert is shown as its LaTeX source with a link to the printed
+  page and is listed (`visual_conversion`). It writes a map of the results by
+  section, one page per result (statement, its TeX source with file, lines and
+  sha256, the Lean names marked in the statement with their checks, the proof,
+  and the references taken from `\ref`, marked as not checked), and a page
+  that says what was checked.
 
 Without `--verification`, the cards of the main theorems say that the checks
-did not run. Without JavaScript, the `/lean/` page is a list of cards, each
-with its page and a link into the PDF.
+did not run, and the visual labels say `Lean, partial`. Without JavaScript, the
+`/lean/` page is a list of cards, each with its page and a link into the PDF;
+the `/visual/` pages need no JavaScript.
 
-This version does not run the Lean checks, build the visual paper, or take
-screenshots: `check` reports those steps as `not_run` and `ready` cannot
-report `ready`. The repository template, the three workflows and the JSON
-schemas (`schemas/`) are in their first version; the template's `site`
+The sha256 shown for a quoted passage is that of the filtered lines. The TeX
+filter keeps line numbers, so the lines match the repository; the sha256
+matches only when the repository holds the filtered text.
+
+This version does not run the Lean checks or take screenshots, and the visual
+paper has no explanations yet: `check` reports the Lean steps as `not_run` and
+`ready` cannot report `ready`. The repository template, the three workflows and
+the JSON schemas (`schemas/`) are in their first version; the template's `site`
 workflow does not yet call `preview`.
 
 ## Credits

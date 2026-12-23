@@ -166,6 +166,9 @@ for (const [mark, card] of cards) {
 function followHash() {
   const match = /^#m(\d+)$/.exec(window.location.hash);
   if (match && cards.has(Number(match[1]))) pin(Number(match[1]), { scroll: true });
+  // #p<n> opens a printed page, for links from the visual view to results without a marked passage.
+  const page = /^#p(\d+)$/.exec(window.location.hash);
+  if (page && pages[Number(page[1]) - 1]) pages[Number(page[1]) - 1].box.scrollIntoView({ block: 'start' });
 }
 
 layout();

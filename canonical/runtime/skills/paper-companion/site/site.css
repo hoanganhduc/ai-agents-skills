@@ -76,3 +76,35 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem;
   .rail { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .region.flash { animation: none; } }
+
+/* Visual view: a map of the numbered results, and one page per result. */
+main h2 { font-size: 1.2rem; margin: 1.8rem 0 0.5rem; }
+.smallcaps { font-variant: small-caps; }
+.nobreak { white-space: nowrap; }
+math { font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", math; }
+.katex-display { display: block; margin: 0.6rem 0; overflow-x: auto; }
+.map-section h2 { font-size: 1.1rem; }
+.map { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.map li { display: flex; }
+.result { flex: 1; display: block; border: 1px solid var(--line); border-left: 4px solid var(--muted);
+  border-radius: 6px; padding: 0.45rem 0.6rem; color: var(--ink); background: #fff; text-decoration: none; }
+.result:hover, .result:focus-visible { box-shadow: 0 0 0 2px var(--accent); outline: none; }
+.result.env-theorem, .result.env-corollary { border-left-color: var(--checked); }
+.result.env-definition { border-left-color: var(--accent); }
+.result-title { color: var(--muted); }
+.badges { margin: 1.5rem 0 0; }
+.badge { display: inline-block; font-size: 0.75rem; line-height: 1.5; border: 1px solid var(--line);
+  border-radius: 999px; padding: 0 0.5rem; color: var(--muted); background: var(--paper-bg); }
+.badge.lean { border-color: var(--checked); color: var(--checked); }
+.result .badge { margin-left: 0.3rem; }
+.statement, .proof { max-width: 46rem; font-family: Georgia, "Times New Roman", serif; font-size: 1.05rem; }
+.statement { border-left: 3px solid var(--accent); padding: 0.1rem 1rem; background: var(--paper-bg); margin: 1rem 0; }
+.actions { margin: 0.5rem 0; }
+.tex-source { max-width: 46rem; margin: 0.5rem 0 1rem; }
+.tex-source summary { cursor: pointer; color: var(--accent); }
+.tex-source pre, .fallback pre { overflow: auto; background: var(--paper-bg); border: 1px solid var(--line);
+  border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; white-space: pre-wrap; }
+.lean-cards { list-style: none; padding: 0; max-width: 46rem; }
+.lean-card { border: 1px solid var(--line); border-left: 4px solid var(--checked); border-radius: 6px;
+  padding: 0.4rem 0.6rem; margin-bottom: 0.5rem; font-size: 0.85rem; }

@@ -27,10 +27,26 @@ CSP = ("default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'sel
 MEANING = "A machine check does not show that a Lean statement says what the paper says."
 CREDITS = (
     'The <a href="LEAN/index.html">Lean view</a> is inspired by the paper view of the '
-    '<a href="https://laxarchive.org">Lax archive</a>. Pages are drawn with '
-    '<a href="https://mozilla.github.io/pdf.js/">pdf.js</a> (Apache-2.0) and Lean code is coloured with '
-    '<a href="https://shiki.style">Shiki</a> (MIT). Made with the paper-companion lane of '
+    '<a href="https://laxarchive.org">Lax archive</a>. The <a href="VISUAL/index.html">visual view</a> follows '
+    'the visual-paper method of <a href="https://github.com/amelieloher/math-paper-skills">math-paper-skills</a> '
+    '(CC BY 4.0). Pages are drawn with '
+    '<a href="https://mozilla.github.io/pdf.js/">pdf.js</a> (Apache-2.0), Lean code is coloured with '
+    '<a href="https://shiki.style">Shiki</a> (MIT) and formulas are written by '
+    '<a href="https://katex.org">KaTeX</a> (MIT). Made with the paper-companion lane of '
     '<a href="https://github.com/hoanganhduc/ai-agents-skills">ai-agents-skills</a>.'
+)
+VISUAL_CREDIT = (
+    'The visual view follows the visual-paper method in <a href="https://github.com/amelieloher/math-paper-skills">'
+    'math-paper-skills</a>, skill <code>visual-paper</code>, commit fb1899d. Copyright (c) 2026 Scott Armstrong '
+    'and Amélie Loher. Licensed under the <a href="https://creativecommons.org/licenses/by/4.0/">Creative Commons '
+    'Attribution 4.0 International License</a>. We restated the method in our own words and changed it: the site '
+    'is built from the paper\'s own repository, prepared locally and published after the author\'s review; pages '
+    'are static, one per statement; Lean status comes from this repository\'s own verification records. The '
+    'design is also inspired by two visual companions, <a href="https://scottnarmstrong.github.io/hcp-visual-paper/">'
+    'hcp-visual-paper</a> and <a href="https://amelieloher.github.io/DF-visual-paper/">DF-visual-paper</a>. We '
+    'found no licence that grants reuse of those sites\' own code, styles, text or images, and this site uses none '
+    'of them. Text is converted from LaTeX with <a href="https://pandoc.org">pandoc</a> when the site is built; '
+    'no part of pandoc is shipped with the pages.'
 )
 
 
@@ -118,9 +134,8 @@ def frame(title: str, body: str, *, meta: dict, depth: int, current: str, script
           styles: list[str] = ()) -> str:
     """A whole page: head, navigation, body and the footer with credits and the source link."""
     up = "../" * depth
-    # The visual paper is not built by this version; its link appears once it is.
-    nav = [("Home", f"{up}index.html", "home"), ("Lean", f"{up}lean/index.html", "lean"),
-           ("About", f"{up}about.html", "about")]
+    nav = [("Home", f"{up}index.html", "home"), ("Visual", f"{up}visual/index.html", "visual"),
+           ("Lean", f"{up}lean/index.html", "lean"), ("About", f"{up}about.html", "about")]
     current_mark = ' aria-current="page"'
     links = "".join(f'<a href="{href}"{current_mark if key == current else ""}>{label}</a>'
                     for label, href, key in nav)
@@ -133,7 +148,7 @@ def frame(title: str, body: str, *, meta: dict, depth: int, current: str, script
         source = "Source: this preview was built from a working copy that is not published."
     head_extra = "".join(f'<link rel="stylesheet" href="{up}assets/{s}">' for s in ("site.css", *styles))
     head_extra += "".join(f'<script type="module" src="{up}assets/{s}"></script>' for s in scripts)
-    credits = CREDITS.replace("LEAN/", f"{up}lean/")
+    credits = CREDITS.replace("LEAN/", f"{up}lean/").replace("VISUAL/", f"{up}visual/")
     return (
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -241,7 +256,7 @@ def lean_index(positions: dict, infos: dict, code: dict[str, str], meta: dict, v
                  scripts=["lean-view.mjs"], styles=["code.css"])
 
 
-def home_page(positions: dict, meta: dict, verification: dict | None) -> str:
+def home_page(positions: dict, meta: dict, verification: dict | None, results: int | None = None) -> str:
     theorems = (verification or {}).get("theorems", [])
     accepted = sum(1 for t in theorems if any(c["check"] == "comparator" and c["result"] == "accepted"
                                               for c in t["checks"]))
@@ -259,7 +274,9 @@ def home_page(positions: dict, meta: dict, verification: dict | None) -> str:
         f'<p class="kind">Paper companion</p><h1>{esc(meta["title"])}</h1>\n'
         f'<p class="facts">{" · ".join(facts)}</p>\n'
         f'<p>{esc(summary)} {esc(MEANING)} <a href="about.html#checked">What was checked</a>.</p>\n'
-        '<ul><li><a href="lean/index.html">The paper with its Lean cards</a>: '
+        + (f'<ul><li><a href="visual/index.html">The numbered results</a>: {results} statements with their '
+           'proofs, quoted from the LaTeX source.</li>' if results is not None else "<ul>")
+        + '<li><a href="lean/index.html">The paper with its Lean cards</a>: '
         f'{positions["pages"]} pages, {len(positions["marks"])} marked passages.</li></ul>'
     )
     return frame(meta["title"], body, meta=meta, depth=0, current="home")
@@ -274,8 +291,10 @@ def about_page(meta: dict) -> str:
         "says <em>not run</em> with its reason; it is never shown as passed or rejected. "
         f"{esc(MEANING)} Whether a statement means what the paper says is recorded by a person in "
         "CORRESPONDENCE.md.</p>\n"
+        '<p>The visual view lists what it checked on <a href="visual/checks/index.html">its own page</a>.</p>\n'
         "<h2>Credits and licences</h2>\n"
-        f"<p>{CREDITS.replace('LEAN/', 'lean/')}</p>\n"
+        f"<p>{CREDITS.replace('LEAN/', 'lean/').replace('VISUAL/', 'visual/')}</p>\n"
+        f"<p>{VISUAL_CREDIT}</p>\n"
         "<p>The paper is licensed as stated in <code>paper/LICENSE</code> and the Lean code as stated in "
         "<code>LICENSE</code> of the repository. The JavaScript libraries shipped with these pages keep "
         "their own licences: see <code>assets/pdfjs/LICENSE</code> and <code>THIRD_PARTY_LICENSES.txt</code>.</p>"
@@ -284,7 +303,8 @@ def about_page(meta: dict) -> str:
 
 
 def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict[str, str],
-               meta: dict, verification: dict | None, review: dict, pdfjs: Path) -> list[str]:
+               meta: dict, verification: dict | None, review: dict, pdfjs: Path,
+               results: int | None = None) -> list[str]:
     """Write every page and asset under ``out`` and return the written paths, relative to ``out``."""
     code, code_css = classed_code(code)
     written = []
@@ -295,7 +315,7 @@ def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict
         target.write_text(text, encoding="utf-8")
         written.append(relative)
 
-    put("index.html", home_page(positions, meta, verification))
+    put("index.html", home_page(positions, meta, verification, results))
     put("about.html", about_page(meta))
     put("lean/index.html", lean_index(positions, infos, code, meta, verification, review))
     by_name: dict[str, list[dict]] = {}

@@ -27,6 +27,7 @@ def load(name: str):
 
 site_lean = load("site_lean")
 site_build = load("site_build")
+site_visual = load("site_visual")
 
 
 class MarkSourceTests(unittest.TestCase):
@@ -244,6 +245,189 @@ class SiteBuildTests(unittest.TestCase):
             self.assertIn('<span class="card-name">No.such</span>', page)
             self.assertIn("&lt;b&gt;", page)
             self.assertNotIn("T </script>", page)
+
+
+VISUAL_MAIN = r"""\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{definition}[theorem]{Definition}
+\newcommand{\Zed}{\mathbb{Z}}
+\newcommand{\broken}{\mathrm{x
+\begin{document}
+\section{Results}
+% lax begin Paper.main
+\begin{theorem}\label{thm:main}
+Every $n \in \Zed$ is fine; see \cref{lem:parity}. % a private comment
+\end{theorem}
+% lax end
+
+\begin{lemma}[Parity Lemma]\label{lem:parity}
+Odd and even.
+\end{lemma}
+% lax begin Paper.inner
+\begin{proof}
+Count; this uses~\cite{Key}.
+\end{proof}
+% lax end
+\input{more}
+\end{document}
+"""
+VISUAL_MORE = r"""\section{Proof of \cref{thm:main}}
+\begin{definition}\label{def:x}
+A definition.
+\end{definition}
+\begin{lemma}
+Unlabelled.
+\end{lemma}
+\begin{proof}[Proof of \cref{thm:main}]
+By \cref{lem:parity,def:x}.
+\end{proof}
+"""
+VISUAL_AUX = r"""\newlabel{thm:main}{{1.1}{2}{}{theorem.1.1}{}}
+\newlabel{thm:main@cref}{{[theorem][1][1]1.1}{[1][2][]2}}
+\newlabel{lem:parity}{{1.2}{2}{Parity Lemma}{theorem.1.2}{}}
+\newlabel{lem:parity@cref}{{[lemma][2][1]1.2}{[1][2][]2}}
+\newlabel{def:x}{{2.1}{3}{}{theorem.2.1}{}}
+\bibcite{Key}{7}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Results}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Proof of \cref  {thm:main}}{3}{section.2}\protected@file@percent }
+"""
+
+
+class VisualTests(unittest.TestCase):
+    def paper(self, tmp: str) -> Path:
+        paper = Path(tmp) / "paper"
+        paper.mkdir()
+        (paper / "main.tex").write_text(VISUAL_MAIN, encoding="utf-8")
+        (paper / "more.tex").write_text(VISUAL_MORE, encoding="utf-8")
+        return paper
+
+    def test_results_proofs_sections_and_marks_are_read_from_the_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+        items = {item.id: item for item in found["items"]}
+        self.assertEqual(list(items), ["thm:main", "lem:parity", "def:x", "lemma-4"])
+        self.assertEqual(found["section_titles"], ["Results", "Proof of \\cref{thm:main}"])
+        self.assertEqual([items[i].section for i in items], [1, 1, 2, 2])
+        self.assertEqual((items["thm:main"].file, items["thm:main"].begin, items["thm:main"].end), ("main.tex", 11, 13))
+        self.assertIn("a private comment", items["thm:main"].source)
+        self.assertNotIn("private", items["thm:main"].tex)
+        self.assertEqual(items["thm:main"].lean_names, ["Paper.main"])
+        self.assertEqual(items["lem:parity"].lean_names, [], "a mark inside the proof gives no Lean name")
+        self.assertEqual(items["lem:parity"].title_tex, "Parity Lemma")
+        self.assertEqual(items["lem:parity"].proof["begin"], 20)
+        self.assertEqual(items["thm:main"].proof["file"], "more.tex", "a proof that names its result")
+        self.assertIsNone(items["def:x"].proof)
+        self.assertEqual(items["thm:main"].refs, ["lem:parity", "def:x"])
+        self.assertEqual(found["problems"], [])
+        self.assertEqual(found["notes"], ["more.tex:5: a lemma without \\label"])
+        self.assertEqual(found["macros"], ["\\newcommand{\\Zed}{\\mathbb{Z}}"])
+        # The digest is that of the whole lines, as sed prints them.
+        self.assertEqual(items["thm:main"].sha256, site_visual.span_digest(VISUAL_MAIN.split("\n")[10:13]))
+
+    def test_records_show_what_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = self.paper(tmp)
+            directory = Path(tmp) / "visual"
+            directory.mkdir()
+            for kind, data in site_visual.records(site_visual.extract(paper, "main.tex")).items():
+                (directory / f"{kind}.json").write_text(json.dumps(data), encoding="utf-8")
+            (paper / "more.tex").write_text(VISUAL_MORE.replace("A definition.", "Another definition.")
+                                            .replace("Unlabelled.\n", "Unlabelled.\n\\label{lem:new}\n"),
+                                            encoding="utf-8")
+            problems = site_visual.compare_records(directory, site_visual.records(site_visual.extract(paper, "main.tex")))
+        self.assertEqual(problems, ["items: def:x changed (tex_sha256)", "items: lem:new is new in the paper",
+                                    "items: lemma-4 is no longer in the paper"])
+
+    def test_numbers_pages_citations_and_sections_come_from_latex_files(self):
+        aux = site_visual.read_aux(VISUAL_AUX)
+        self.assertEqual(aux["labels"]["thm:main"], ("theorem", "1.1", 2))
+        self.assertEqual(aux["labels"]["def:x"], ("theorem", "2.1", 3))
+        self.assertEqual(aux["cites"], {"Key": "7"})
+        self.assertEqual(aux["sections"], [("1", 1), ("2", 3)])
+        bbl = "\\refsection{0}\n  \\datalist[entry]{nyt/global//global/global}\n    \\entry{B}{article}{}\n    \\entry{A}{book}{}\n"
+        self.assertEqual(site_visual.read_aux("", bbl)["cites"], {"B": "1", "A": "2"})
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+        items = {item.label: item for item in found["items"] if item.label}
+        text = site_visual.prepare("See \\cref{lem:parity}, \\ref{def:x} and \\cite[p.~2]{Key,None}.", aux,
+                                   found["envs"], items, lambda label: f"../{label}/index.html", lambda page: f"#p{page}")
+        self.assertEqual(text, "See \\href{../lem:parity/index.html}{Lemma 1.2}, \\href{../def:x/index.html}{2.1} "
+                               "and [7, None, p.~2].")
+
+    def test_styled_letters_become_characters_and_others_fall_back(self):
+        out, missing = site_visual.styled_letters(
+            '<mi mathvariant="script">C</mi><mi mathvariant="double-struck">R</mi><mi mathvariant="sans-serif">P</mi>'
+            '<mi mathvariant="normal">dist</mi>')
+        self.assertEqual(out, "<mi>\U0001d49e</mi><mi>\u211d</mi><mi>\U0001d5af</mi><mi mathvariant=\"normal\">dist</mi>")
+        self.assertEqual(missing, [])
+        self.assertEqual(site_visual.styled_letters('<mi mathvariant="bold-italic">\u03b1</mi>')[1], ["bold-italic '\u03b1'"])
+
+    def test_lean_labels_say_what_was_recorded(self):
+        record = {"theorems": [{"lean_name": "A", "checks": [{"check": "comparator", "result": "accepted"}]},
+                               {"lean_name": "B", "checks": [{"check": "comparator", "result": "rejected"}]}]}
+        self.assertEqual(site_visual.lean_label([], record, {}), "")
+        self.assertEqual(site_visual.lean_label(["A"], record, {"A": "accepted"}), "Lean")
+        self.assertEqual(site_visual.lean_label(["A"], record, {"A": "pending"}), "Lean, partial")
+        self.assertEqual(site_visual.lean_label(["A", "C"], record, {"A": "accepted"}), "Lean, partial")
+        self.assertEqual(site_visual.lean_label(["A", "B"], record, {"A": "accepted"}), "Lean, check failed")
+        self.assertEqual(site_visual.lean_label(["A"], None, {"A": "accepted"}), "Lean, partial")
+
+    def test_pages_link_every_result_quote_the_source_and_list_fallbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+            aux = site_visual.read_aux(VISUAL_AUX)
+            done = {"thm:main/statement": '<p>Every <span class="katex"><math><mi>n</mi></math></span> is fine; see '
+                                          '<a href="../lem:parity/index.html">Lemma 1.2</a>.</p>',
+                    "section-2/title": '<p>Proof of <a href="../thm:main/index.html">Theorem 1.1</a></p>'}
+            failed = {"lem:parity/statement": "pandoc kept LaTeX it does not convert: \\foo"}
+            meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+            marks = [{"number": 4, "file": "main.tex", "begin_line": 9, "end_line": 13}]
+            out = Path(tmp) / "site"
+            written = site_visual.write_pages(out, found=found, aux=aux, done=done, failed=failed, marks=marks,
+                                              meta=meta, verification=None, review={})
+            self.assertEqual(len(written), 2 + len(found["items"]))
+            pages = {path: (out / path).read_text(encoding="utf-8") for path in written}
+        for path, body in pages.items():
+            self.assertNotRegex(body, r"\sstyle=", path)
+            self.assertNotRegex(body, r"<script(?![^>]*\bsrc=)", path)
+            for link in re.findall(r'href="([^"#:]+(?:/[^"#]*)?index\.html)"', body):
+                target = (Path("/site") / path).parent / link
+                self.assertIn(Path(*Path(str(target.resolve())).parts[2:]).as_posix(), list(pages) + ["index.html",
+                              "lean/index.html"], (path, link))
+        main = pages["visual/r/thm:main/index.html"]
+        self.assertIn("Every <span", main)
+        self.assertIn('href="../../../lean/index.html#m4"', main)
+        self.assertIn("lines 11–13", main)
+        self.assertIn('href="https://github.com/o/r/blob/' + "c" * 40 + '/paper/main.tex#L11-L13"', main)
+        self.assertIn(site_visual.span_digest(VISUAL_MAIN.split("\n")[10:13]), main)
+        self.assertIn("Lean, partial", main)
+        self.assertIn("a private comment", main, "the TeX source is shown as published")
+        parity = pages["visual/r/lem:parity/index.html"]
+        self.assertIn("could not be shown as HTML", parity)
+        self.assertIn('href="../../../paper.pdf#page=2"', parity)
+        self.assertIn("lem:parity/statement", pages["visual/checks/index.html"])
+        self.assertIn('href="../visual/r/thm:main/index.html"', pages["visual/index.html"])
+        self.assertIn("more.tex, line 5", pages["visual/checks/index.html"])
+
+    def test_formulas_keep_the_text_glued_to_them(self):
+        text = 'a <span class="katex"><math><mi>k</mi></math></span>-regular, <span class="katex"><math></math></span> b'
+        glued = site_visual.GLUED.sub(lambda m: f'<span class="nobreak">{m.group(0)}</span>' if m.group(1) or m.group(3)
+                                      else m.group(0), text)
+        self.assertIn('<span class="nobreak"><span class="katex"><math><mi>k</mi></math></span>-regular,</span>', glued)
+        self.assertIn(' <span class="katex"><math></math></span> b', glued)
+
+    @unittest.skipUnless(shutil.which("pandoc"), "needs pandoc")
+    def test_pandoc_converts_text_and_refuses_what_it_keeps_raw(self):
+        out, raw = site_visual.pandoc_html("Let $x \\in \\Zed$ be \\emph{odd}.", ["\\newcommand{\\Zed}{\\mathbb{Z}}"],
+                                           shutil.which("pandoc"))
+        self.assertEqual(raw, [])
+        self.assertIn('<span class="math inline">\\(x \\in \\mathbb{Z}\\)</span>', out)
+        self.assertIn("<em>odd</em>", out)
+        out, raw = site_visual.pandoc_html("Text \\unknowncommand{x}.", [], shutil.which("pandoc"))
+        self.assertIsNone(out)
+        self.assertEqual(raw, ["\\unknowncommand{x}"])
 
 
 TOOLS = all(shutil.which(tool) for tool in ("pdflatex", "pdftotext", "pdftoppm", "kpsewhich"))
