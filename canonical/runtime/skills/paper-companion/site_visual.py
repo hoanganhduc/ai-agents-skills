@@ -772,7 +772,7 @@ def _plural(word: str, count: int) -> str:
     return word[:-1] + "ies" if word.endswith("y") and word[-2:-1] not in "aeiou" else word + "s"
 
 
-def checks_page(found: dict, aux: dict, failed: dict[str, str], meta: dict, verification: dict | None,
+def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: dict | None,
                 review: dict) -> str:
     """The page that says what was checked. The owner approved its fixed sentences on 2026-12-23, as the design
     asks; a change of wording needs a new approval. Every number and list on it comes from the records."""
@@ -844,5 +844,5 @@ def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], fail
     put("visual/index.html", map_page(found, aux, done, meta, verification, review, svg, arrows))
     for item in found["items"]:
         put(f"visual/r/{item.id}/index.html", item_page(item, found, aux, done, failed, marks, meta, verification, review))
-    put("visual/checks/index.html", checks_page(found, aux, failed, meta, verification, review))
+    put("visual/checks/index.html", checks_page(found, failed, meta, verification, review))
     return written

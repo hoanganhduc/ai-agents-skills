@@ -510,6 +510,10 @@ class AssembleInputTests(unittest.TestCase):
         self.assertEqual((self.out / "Paper/Main.lean").read_text(encoding="utf-8"),
                          (self.repo / "Paper/Main.lean").read_text(encoding="utf-8"))
         shutil.rmtree(self.out)
+        # Git writes its objects read-only, which Windows will not delete.
+        for item in local.rglob("*"):
+            if item.is_file():
+                item.chmod(0o600)
         shutil.rmtree(local)
         # Without a clean checkout at the pinned commit, only --fetch gets the dependency.
         code, out = self._assemble()

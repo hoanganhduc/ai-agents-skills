@@ -60,7 +60,8 @@ def _source(root: Path, files: dict[str, str]) -> Path:
     for relative, text in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        # newline="\n": the digests below are of these bytes, and Windows would write CRLF.
+        path.write_text(text, encoding="utf-8", newline="\n")
     return root
 
 
