@@ -66,7 +66,7 @@ jobs:
           output = open(sys.argv[1], encoding="utf-8").read()
           theorems = json.load(open(sys.argv[2], encoding="utf-8"))["theorems"]
           found = {}
-          for m in re.finditer(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", output):
+          for m in re.finditer(r"'([^\n]+?)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", output):
               axioms = {a.strip() for a in (m.group(2) or "").replace("\n", " ").split(",") if a.strip()}
               found.setdefault(m.group(1), []).append(axioms)
           failed = not theorems
