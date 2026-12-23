@@ -344,6 +344,10 @@ class ComparatorCliTests(unittest.TestCase):
             )
         for value in ("0", "20", "-5", "x"):
             usage_errors.append((f"nice {value!r}", [*self._argv(), "--nice", value], "--nice"))
+        for value in ("0", "-2", "x", "1.5"):
+            usage_errors.append(
+                (f"lean threads {value!r}", [*self._argv(), "--lean-threads", value], "--lean-threads")
+            )
         for label, argv, flag in usage_errors:
             with self.subTest(case=label):
                 code, emitted, stderr = self._main(*argv)
@@ -364,6 +368,9 @@ class ComparatorCliTests(unittest.TestCase):
         for value in ("1", "19"):
             with self.subTest(nice=value):
                 self.assertEqual(gate.nice_argument(value), int(value))
+        for value in ("1", "2", "64"):
+            with self.subTest(lean_threads=value):
+                self.assertEqual(gate.lean_threads_argument(value), int(value))
         for function, value in (
             (gate.sha256_argument, "F" * 64),
             (gate.memory_limit_argument, "0M"),
@@ -392,6 +399,7 @@ class ComparatorCliTests(unittest.TestCase):
                 "memory_limit": "off",
                 "min_free_disk": None,
                 "nice": None,
+                "lean_threads": None,
             },
         )
         with mock.patch.object(gate, "comparator_payload", return_value=accepted) as payload:
@@ -407,13 +415,21 @@ class ComparatorCliTests(unittest.TestCase):
                 "3G",
                 "--nice",
                 "10",
+                "--lean-threads",
+                "2",
             )
         self.assertEqual(code, 0)
         self.assertEqual(
             {
                 key: payload.call_args.kwargs[key]
                 for key in (
-                    "timeout", "paranoid", "keep_workspace", "memory_limit", "min_free_disk", "nice"
+                    "timeout",
+                    "paranoid",
+                    "keep_workspace",
+                    "memory_limit",
+                    "min_free_disk",
+                    "nice",
+                    "lean_threads",
                 )
             },
             {
@@ -423,6 +439,7 @@ class ComparatorCliTests(unittest.TestCase):
                 "memory_limit": "512M",
                 "min_free_disk": 3 * 1024**3,
                 "nice": 10,
+                "lean_threads": 2,
             },
         )
         for result in (
@@ -990,14 +1007,15 @@ class ComparatorClosureTests(unittest.TestCase):
         return gate.solution_closure(root, modules, list(CORE_ROOTS))
 
     def test_solution_file_limit(self) -> None:
-        files = {f"Sol/M{i}.lean": "-- leaf\n" for i in range(480)}
+        limit = gate.COMPARATOR_SOLUTION_MAX_FILES
+        files = {f"Sol/M{i}.lean": "-- leaf\n" for i in range(limit)}
         root = self._input(files)
         main = root / "Sol" / "Main.lean"
-        for count in (241, 480, 481):
+        for count in (241, limit, limit + 1):
             with self.subTest(count=count):
                 imports = "".join(f"import Sol.M{i}\n" for i in range(count - 1))
                 main.write_text(imports, encoding="utf-8")
-                if count <= 480:
+                if count <= limit:
                     self.assertEqual(len(self._closure(root, ["Sol.Main"])), count)
                 else:
                     _assert_refused(
@@ -1005,7 +1023,7 @@ class ComparatorClosureTests(unittest.TestCase):
                         lambda: self._closure(root, ["Sol.Main"]),
                         "not_run",
                         "solution_too_large",
-                        "more than 480 files",
+                        f"more than {limit} files",
                     )
 
     def test_walk_and_snapshot(self) -> None:
@@ -1206,6 +1224,7 @@ class ComparatorGeneratorTests(unittest.TestCase):
         header = (
             'name = "aas_comparator"\n'
             'version = "0.1.0"\n'
+            "allowNonModules = true\n"
             "\n"
             "[[lean_lib]]\n"
             'name = "AASChallenge"\n'
@@ -1247,6 +1266,7 @@ class ComparatorGeneratorTests(unittest.TestCase):
             ),
             'name = "aas_lean_store"\n'
             'version = "0.1.0"\n'
+            "allowNonModules = true\n"
             "\n"
             "[[require]]\n"
             'name = "mathlib"\n'
@@ -1260,6 +1280,19 @@ class ComparatorGeneratorTests(unittest.TestCase):
             'name = "AASSolution"\n'
             'roots = ["AASSolution", "Solution"]\n'
             'globs = ["AASSolution", "Solution"]\n',
+        )
+        # A multi-file challenge's build has one library: AASChallenge, with the
+        # roots of its modules and every module by name.
+        self.assertEqual(
+            gate.challenge_files_lakefile(["Dep.Defs", "Dep.Defs", "Other"]),
+            'name = "aas_comparator"\n'
+            'version = "0.1.0"\n'
+            "allowNonModules = true\n"
+            "\n"
+            "[[lean_lib]]\n"
+            'name = "AASChallenge"\n'
+            'roots = ["AASChallenge", "Dep", "Other"]\n'
+            'globs = ["AASChallenge", "Dep.Defs", "Other"]\n',
         )
         self.assertEqual(
             gate.comparator_solution_source(["Sol.Main", "Sol.Lemmas", "Sol.Main"]),
@@ -2010,7 +2043,11 @@ class ComparatorPayloadTests(unittest.TestCase):
                 gate.COMPARATOR_SOLUTION_MAX_TOTAL_BYTES,
                 gate.COMPARATOR_SOLUTION_MAX_FILE_BYTES,
             ),
-            (480, 30 * 1024 * 1024, 16 * 1024 * 1024),
+            (2048, 30 * 1024 * 1024, 16 * 1024 * 1024),
+        )
+        # A multi-file challenge directory: the user's numbers of 2026-12-23.
+        self.assertEqual(
+            (gate.CHALLENGE_DIR_MAX_FILES, gate.CHALLENGE_DIR_MAX_TOTAL_BYTES), (1024, 1024 * 1024)
         )
         # The run tests patch these, so their own values are pinned here too.
         self.assertEqual(
@@ -3894,6 +3931,12 @@ def main():
             for line in lines:
                 key, _, value = line.partition(" ")
                 handle.write(f"{key} {int(value) + kills}\n" if key == "oom_kill" else line + "\n")
+    # What the step prints, when the scenario says: lake env's search path, or
+    # an export, which a challenge freeze reads from the step's stdout.
+    output = PLAN.get("outputs", {}).get(step, "")
+    if output:
+        sys.stdout.write(output)
+        sys.stdout.flush()
     return PLAN.get("rcs", {}).get(step, 0)
 
 

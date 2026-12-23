@@ -455,6 +455,61 @@ challenge and the solution. For compiler trust this means:
 `--allow-compiler-trust` therefore really admits compiler trust, and the
 statement review must see it.
 
+### Multi-file challenges
+
+A statement whose definitions come from a project whose files import
+different parts of Mathlib, or use the module system, can elaborate
+differently when its definitions are copied into one file: Lean may pick
+other instances, and the auxiliary proofs inside definitions change. The
+comparator then rejects the solution with `constant_mismatch` although the
+definitions read the same (observed with a cslib statement, 2026-12-23).
+`challenge-freeze --source-dir` freezes such a statement as a directory:
+
+```bash
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
+  skills/lean-strict-verification-gate/run_lean_strict_verification_gate.sh challenge-freeze \
+  --source-dir formal/challenge/files \
+  --theorem main_claim \
+  --workspace "$STORE" \
+  --out formal/challenge/frozen
+```
+
+- The directory holds Lean modules under the names of the project they come
+  from, because a private name, such as that of an auxiliary proof in a
+  module-system file, includes its module's name. The root module
+  `AASChallenge.lean` declares the theorems. Keeping each file's own import
+  lines, in their order, keeps the instances its definitions use.
+- Every file must be a `.lean` file whose path parts are Lean names, reached
+  from `AASChallenge` by imports, and pass the checks a single challenge file
+  passes: each import names a module the toolchain ships, a module the
+  trusted store builds or a file of the directory; no `axiom`, no unsafe
+  construct. A symlink, another file, a reserved module name or an unused
+  file is refused (`challenge_directory_invalid`, `challenge_file_unused`).
+  The directory holds at most 1024 files and 1 MiB in all.
+- Unlike `--source`, this mode runs tools, on Linux only: it builds and
+  exports the challenge in the sandbox, as lake comparator builds and exports
+  a challenge (`lake env`, `lake build AASChallenge`, then `leanexport
+  AASChallenge` with the theorems, the permitted axioms and the kernel's
+  built-in constants), through the comparator's wrapper program, after the
+  comparator's host checks. `--timeout`, `--memory-limit`, `--min-free-disk`,
+  `--nice`, `--lean-threads` and `--keep-workspace` mean what they mean for
+  `comparator` and apply only here; none has a default. A failed step is
+  `challenge_resolve_failed`, `challenge_build_failed`,
+  `challenge_export_failed` or `out_of_memory`, and a changed workspace,
+  toolchain, store or sandbox is `challenge_changed_during_build`.
+- `--out` receives the files under `challenge/`, the export as
+  `challenge.export` and the record `challenge.json`
+  (`aas_lean_challenge_files.v1`): the keys of `aas_lean_challenge.v1`, with
+  `challenge_files` (each file's sha256), `challenge_sha256` (their digest)
+  and `export_sha256`. Each file is `0600` and each directory `0700`.
+
+The comparator admits such a record by checking every file and the export
+against it, and hands the export to lake comparator with
+`--challenge-from-export`, since the challenge's modules share their names
+with the solution's. The statement review reads the files that hold
+declarations; a file that only repeats another file's header is still part of
+the challenge.
+
 ## Comparator
 
 `comparator` judges a solution project with `lake comparator` against a
@@ -472,7 +527,8 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
 
 - `--input`: the solution project, a directory that is not a symlink.
 - `--challenge-record`: the `challenge.json` that `challenge-freeze` wrote,
-  with its `Challenge.lean` beside it, outside `--input`.
+  with its `Challenge.lean` beside it, or for a multi-file record its
+  `challenge/` and `challenge.export`, outside `--input`.
 - `--challenge-record-sha256`: the `record_sha256` that `challenge-freeze`
   reported, as 64 lowercase hex digits. The record must still hash to it.
 - `--solution-module`: a module of `--input` that declares the record's
@@ -493,8 +549,12 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
   taken back. Not checked unless set.
 - `--nice`: run the judge under `nice -n N`, with N from 1 to 19. Not used
   unless set.
+- `--lean-threads`: `LEAN_NUM_THREADS=N` for lake comparator, which passes it
+  to the sandboxed build, so Lake runs at most N Lean processes at a time and
+  a large solution fits the memory limit. Lean's default, one per core,
+  unless set.
 
-None of these four has a default: the user decided on 2026-11-13 that no
+None of these five has a default: the user decided on 2026-11-13 that no
 number the agent chose is a default. Without them a run has no wall limit, no
 memory limit, no disk check and no lowered priority, so a judge that never
 finishes runs until someone stops it. `bwrap --version` still runs through
@@ -575,7 +635,7 @@ the run with its status and finding, and nothing after it runs.
    sandbox cannot build it into the read-only store. Every
    file is a regular file with one link, under directories that are not
    symlinks, in UTF-8 that the scanner's lexer reads to its end
-   (`solution_file_unsafe`). The walk refuses a solution of more than 480
+   (`solution_file_unsafe`). The walk refuses a solution of more than 2048
    files, 30 MiB in total or 16 MiB in one file, and never truncates
    (`solution_too_large`). Only these files reach the run: the gate never
    reads the project's `lakefile*`, `lake-manifest.json`, `lean-toolchain`
@@ -623,7 +683,9 @@ that the toolchain's `lake resolve-deps` writes for them, before any byte of
 the solution arrives (`workspace_setup_failed`, `command_failed`, when that
 fails or writes no manifest). Then come `AASChallenge.lean`, the frozen
 challenge bytes, the solution files exactly as the checks read them, and
-`AASSolution.lean`. The files the gate writes are `0600` and its directories
+`AASSolution.lean`. For a multi-file record the workspace gets no
+`AASChallenge.lean`: the export goes to `challenge.export` in the run
+directory, outside the sandbox, where lake comparator reads it. The files the gate writes are `0600` and its directories
 `0700`. A Mathlib run differs before the solution arrives: `lakefile.toml`
 takes the store's package name and requires `mathlib` as the store's
 manifest records it, `lake-manifest.json` is the store's own, as the
@@ -632,7 +694,11 @@ store's packages. No `lake resolve-deps` runs on the host, where the store is
 writable; the judge resolves inside the sandbox, where the wrapper binds the
 store read-only.
 
-- `lakefile.toml` is TOML, so no configuration code runs. It declares the
+- `lakefile.toml` is TOML, so no configuration code runs. It sets
+  `allowNonModules = true`: Lake 4.37 warns, for every job, about each import
+  of a module-system package such as Mathlib from a file without a `module`
+  header, and a solution of a few hundred files repeats that warning until
+  the log fills the disk. It declares the
   library `AASChallenge` and the library `AASSolution`, whose `roots` name
   `AASSolution` and the first component of each module of the solution's
   closure, and whose `globs` name `AASSolution` and each of those modules.
@@ -652,10 +718,12 @@ store read-only.
   definition holes and no extra kernels.
 
 The judge is `<toolchain>/bin/lake comparator --config <run>/comparator.json`,
-with `--paranoid` for a paranoid run, under `nice -n N` when `--nice` gives
-N, and under `env -i`, so it
+with `--paranoid` for a paranoid run and
+`--challenge-from-export=<run>/challenge.export` for a multi-file record,
+under `nice -n N` when `--nice` gives N, and under `env -i`, so it
 gets only `PATH=<toolchain>/bin:/usr/bin:/bin`, `HOME=<run>/home`,
-`TMPDIR=<run>/tmp`, `LANG=C.UTF-8` and
+`TMPDIR=<run>/tmp`, `LANG=C.UTF-8`, `LEAN_NUM_THREADS=N` when
+`--lean-threads` gives N, and
 `COMPARATOR_BWRAP=<run>/bwrap-wrapper`. lake comparator writes its temporary
 exports and kernel configuration under that `TMPDIR`, inside the run
 directory. `lake resolve-deps` and the judge start with umask `077`, whatever
@@ -715,13 +783,16 @@ comparator exits 0 after exactly the steps of a run, each exiting 0
 (resolving, the build and export of `AASChallenge`, the build and export of
 `AASSolution`, then the five bundled kernels in a paranoid run, then
 `leanchecker`), its last line on standard output is `Your solution is okay!`,
-every check after the run holds, and its receipt is written.
+every check after the run holds, and its receipt is written. For a
+multi-file record lake comparator neither builds nor exports the challenge,
+so those two steps are not part of a run, and a log that holds them is
+`inconsistent_run`.
 
 The run is `rejected` only for one of these last lines of lake comparator,
 written after `error: ` when it exits 1. `comparator_rejection_kind` names
 the kind, and `comparator_detail` is the line without `error: `, at most 500
-characters. The first five kinds count only after the five steps before the
-kernels, each exiting 0:
+characters. The first five kinds count only after the steps before the
+kernels (five, or three for a multi-file record), each exiting 0:
 
 | Kind | Last line |
 |---|---|
@@ -1012,8 +1083,13 @@ where noted. To use other values, change the constants in
   second for its output readers, and a 0.5-second poll while another run
   holds the lock.
 - The judge's output cap is 16 MiB (`COMMAND_OUTPUT_MAX_BYTES`).
-- The comparator accepts up to 480 solution files, 30 MiB in total and
-  16 MiB per file. Remote uploads have separate limits.
+- The comparator accepts up to 30 MiB of solution files in total and 16 MiB
+  per file. Remote uploads have separate limits.
+
+The user chose these on 2026-12-23: up to 2048 solution files
+(`COMPARATOR_SOLUTION_MAX_FILES`; 480 before), and for a multi-file challenge
+up to 1024 files and 1 MiB in all (`CHALLENGE_DIR_MAX_FILES`,
+`CHALLENGE_DIR_MAX_TOTAL_BYTES`).
 
 ## Blocking Policy
 

@@ -161,6 +161,67 @@ CHALLENGE_RECORD_KEYS = frozenset(
         "allowed_import_roots",
     }
 )
+# A multi-file challenge: a directory of Lean modules that keep the module
+# names of the project they come from, because a private name includes its
+# module's name, with the statements in the root module CHALLENGE_MODULE.
+# challenge-freeze --source-dir builds it in the sandbox and exports it with the
+# toolchain's leanexport; the record pins every file and the export, which the
+# comparator hands to lake comparator --challenge-from-export, since the
+# challenge's modules share names with the solution's.
+CHALLENGE_FILES_RECORD_SCHEMA = "aas_lean_challenge_files.v1"
+CHALLENGE_FILES_DIR = "challenge"
+CHALLENGE_EXPORT_FILE = "challenge.export"
+CHALLENGE_FILES_RECORD_KEYS = frozenset(
+    {
+        "schema_version",
+        "challenge_sha256",
+        "challenge_module",
+        "challenge_files",
+        "export_sha256",
+        "theorem_names",
+        "definition_names",
+        "permitted_axioms",
+        "paranoid",
+        "toolchain",
+        "workspace",
+        "allowed_import_roots",
+    }
+)
+# Bounds of a multi-file challenge directory, chosen by the user on 2026-12-23.
+CHALLENGE_DIR_MAX_FILES = 1024
+CHALLENGE_DIR_MAX_TOTAL_BYTES = 1024 * 1024
+# What lake comparator exports besides the theorems and the permitted axioms
+# (Lake's CLI/Check.lean, builtinTargets and primitiveTargets, the same in
+# v4.35.0 and v4.37.0); a challenge export carries the same names.
+COMPARATOR_QUOT_TARGETS = ("Quot", "Quot.mk", "Quot.lift", "Quot.ind")
+COMPARATOR_PRIMITIVE_TARGETS = (
+    "Nat.add",
+    "Nat.sub",
+    "Nat.mul",
+    "Nat.pow",
+    "Nat.gcd",
+    "Nat.div",
+    "Nat.mod",
+    "Nat.beq",
+    "Nat.ble",
+    "Nat.land",
+    "Nat.lor",
+    "Nat.xor",
+    "Nat.shiftLeft",
+    "Nat.shiftRight",
+    "String.ofList",
+    "Char.ofNat",
+    "List",
+    "eagerReduce",
+    "Nat",
+    "String",
+    "String.mk",
+    "Char",
+    "optParam",
+    "autoParam",
+    "semiOutParam",
+    "outParam",
+)
 # A challenge frozen against a trusted Mathlib store (N3 S4): a directory its
 # owner built once with lake update (SKILL.md, "Trusted workspaces"), which
 # the gate never writes to. Its workspace object in a record has exactly
@@ -230,7 +291,9 @@ COMPARATOR_SOLUTION_MODULE = "AASSolution"
 # A solution module may not be one, nor lie below the first two.
 COMPARATOR_RESERVED_MODULES = (CHALLENGE_MODULE, COMPARATOR_SOLUTION_MODULE, "lakefile")
 # Maximum number of distinct solution files copied into the comparator workspace.
-COMPARATOR_SOLUTION_MAX_FILES = 480
+# 2048 was chosen by the user on 2026-12-23 (480 before): a paper's main theorem
+# can pull in about a thousand files of its own and of a pinned dependency.
+COMPARATOR_SOLUTION_MAX_FILES = 2048
 COMPARATOR_SOLUTION_MAX_TOTAL_BYTES = 30 * 1024 * 1024
 COMPARATOR_SOLUTION_MAX_FILE_BYTES = 16 * 1024 * 1024
 # The kernels bundled with Lean that `lake comparator --paranoid` runs, in
@@ -503,7 +566,15 @@ def main(argv: list[str] | None = None) -> int:
         "challenge-freeze",
         help="freeze a reviewed Lean statement as the challenge lake comparator judges against",
     )
-    freeze.add_argument("--source", required=True, help="Lean file holding the reviewed statements")
+    sources = freeze.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--source", help="Lean file holding the reviewed statements")
+    sources.add_argument(
+        "--source-dir",
+        help=(
+            f"directory of Lean modules under their project's names, with the statements in "
+            f"{CHALLENGE_MODULE}.lean; frozen, then built and exported in the sandbox (Linux)"
+        ),
+    )
     freeze.add_argument(
         "--theorem",
         action="append",
@@ -556,6 +627,41 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         required=True,
         help="directory for Challenge.lean and challenge.json: absent under an existing parent, or empty",
+    )
+    freeze.add_argument(
+        "--timeout",
+        type=positive_timeout,
+        default=None,
+        help="with --source-dir: wall limit in seconds for each program the build starts; none unless set",
+    )
+    freeze.add_argument(
+        "--memory-limit",
+        type=memory_limit_argument,
+        default="off",
+        help="with --source-dir: memory limit of each build step, in a systemd user scope; off unless set",
+    )
+    freeze.add_argument(
+        "--min-free-disk",
+        type=size_bytes_argument,
+        default=None,
+        help="with --source-dir: free space the state directory needs before the build",
+    )
+    freeze.add_argument(
+        "--nice",
+        type=nice_argument,
+        default=None,
+        help="with --source-dir: run the build steps under nice -n N, N from 1 to 19",
+    )
+    freeze.add_argument(
+        "--lean-threads",
+        type=lean_threads_argument,
+        default=None,
+        help="with --source-dir: LEAN_NUM_THREADS for the build steps; Lean's default unless set",
+    )
+    freeze.add_argument(
+        "--keep-workspace",
+        action="store_true",
+        help="with --source-dir: keep the build's run directory",
     )
 
     comparator = sub.add_parser(
@@ -626,6 +732,16 @@ def main(argv: list[str] | None = None) -> int:
         type=nice_argument,
         default=None,
         help="run the judge under nice -n N, N from 1 to 19; not used unless set",
+    )
+    comparator.add_argument(
+        "--lean-threads",
+        type=lean_threads_argument,
+        default=None,
+        help=(
+            "LEAN_NUM_THREADS for lake comparator, which passes it to the sandboxed build, so "
+            "Lake runs at most N Lean processes at a time and a large solution fits the memory "
+            "limit; Lean's default (one per core) unless set"
+        ),
     )
 
     args = parser.parse_args(argv)
@@ -791,7 +907,41 @@ def main(argv: list[str] | None = None) -> int:
         if args.strict:
             return 0 if payload["ok"] and payload["kernel_check_status"] == "kernel_checked" else 1
         return 0 if payload["ok"] and payload["kernel_check_status"] != "command_failed" else 1
+    if args.command == "challenge-freeze" and args.source_dir is not None:
+        payload = challenge_files_freeze_payload(
+            Path(args.source_dir),
+            out_dir=Path(args.out),
+            theorems=list(args.theorem),
+            definitions=list(args.definition),
+            permitted_axioms=list(args.permitted_axiom),
+            allow_compiler_trust=bool(args.allow_compiler_trust),
+            paranoid=bool(args.paranoid),
+            toolchain=args.toolchain,
+            workspace=Path(args.workspace) if args.workspace is not None else None,
+            timeout=args.timeout,
+            memory_limit=args.memory_limit,
+            min_free_disk=args.min_free_disk,
+            nice=args.nice,
+            lean_threads=args.lean_threads,
+            keep_workspace=bool(args.keep_workspace),
+        )
+        emit(payload)
+        return 0 if payload["ok"] else 1
     if args.command == "challenge-freeze":
+        build_options = [
+            name
+            for name, value in (
+                ("--timeout", args.timeout),
+                ("--memory-limit", None if args.memory_limit == "off" else args.memory_limit),
+                ("--min-free-disk", args.min_free_disk),
+                ("--nice", args.nice),
+                ("--lean-threads", args.lean_threads),
+                ("--keep-workspace", args.keep_workspace or None),
+            )
+            if value is not None
+        ]
+        if build_options:
+            parser.error(", ".join(build_options) + " applies only with --source-dir")
         payload = challenge_freeze_payload(
             Path(args.source),
             out_dir=Path(args.out),
@@ -817,6 +967,7 @@ def main(argv: list[str] | None = None) -> int:
             memory_limit=args.memory_limit,
             min_free_disk=args.min_free_disk,
             nice=args.nice,
+            lean_threads=args.lean_threads,
         )
         emit(payload)
         # Only accepted is a verdict a caller may build on; rejected and
@@ -2579,7 +2730,8 @@ def run_typecheck(
 
 _AXIOM_DEPENDS_RE = re.compile(r"'(?P<decl>[^']+)' depends on axioms: \[(?P<axioms>[^\]]*)\]", re.S)
 _AXIOM_NONE_RE = re.compile(r"'(?P<decl>[^']+)' does not depend on any axioms")
-_MODIFIERS = r"(?:(?:protected|noncomputable|partial|nonrec|unsafe|scoped)\s+)*"
+# `public` and `meta` are the module system's modifiers (Lean 4.27 and later).
+_MODIFIERS = r"(?:(?:public|meta|protected|noncomputable|partial|nonrec|unsafe|scoped)\s+)*"
 _DECLARATION_RE = re.compile(
     # Any command may be scoped to the next declaration with `... in`, and it
     # may sit on that declaration's own line: `open X in`, `set_option k v in`,
@@ -2604,7 +2756,8 @@ _NAMESPACE_RE = re.compile(r"^\s*namespace\s+(?P<name>[^\s:({\[]+)")
 # enclosing namespace, so every declaration after it was audited under a name
 # that is either unresolvable or, worse, some other declaration's.
 _ANONYMOUS_SCOPE_RE = re.compile(
-    r"^\s*" + _MODIFIERS + r"(?P<kind>section|mutual)\b"
+    # The module system's `@[expose] public section` opens one too.
+    r"^\s*(?:@\[[^\]]*\]\s*)*" + _MODIFIERS + r"(?P<kind>section|mutual)\b"
 )
 _END_RE = re.compile(r"^\s*end\b")
 
@@ -3670,6 +3823,107 @@ def kernel_check_payload(
     return payload
 
 
+def _freeze_option_findings(
+    toolchain: str,
+    *,
+    input_root: Path,
+    permitted_axioms: list[str],
+    allow_compiler_trust: bool,
+    definitions: list[str],
+    theorems: list[str],
+) -> tuple[list[dict[str, str]], str, dict[str, str], list[str], list[str]]:
+    """The checks of a freeze's options, for one source file and for a challenge directory alike.
+
+    Returns the findings, the toolchain directory and its file digests ("" and
+    {} when it is refused), the permitted axioms and the sorted theorem names.
+    The toolchain must lie outside ``input_root``.
+    """
+
+    findings: list[dict[str, str]] = []
+    version = (
+        parse_lean_version(toolchain)
+        if isinstance(toolchain, str) and _LEAN_TOOLCHAIN_SPEC_RE.fullmatch(toolchain)
+        else None
+    )
+    toolchain_dir = ""
+    toolchain_files: dict[str, str] = {}
+    if version is None or version < COMPARATOR_MIN_LEAN_VERSION:
+        findings.append(
+            {
+                "kind": "unsupported_toolchain",
+                "detail": (
+                    f"{toolchain}: lake comparator needs a stable "
+                    "leanprover/lean4:vX.Y.Z release, v4.35.0 or later"
+                ),
+            }
+        )
+    else:
+        # The record pins the bytes of the installed toolchain, which must
+        # not lie in the directory of the source under review.
+        resolved = resolve_comparator_toolchain(toolchain, input_root=input_root)
+        if resolved["status"] != "available":
+            findings.append({"kind": "toolchain_unavailable", "detail": resolved["detail"]})
+        else:
+            digests = toolchain_file_digests(resolved["path"])
+            if digests["status"] != "ok":
+                findings.append({"kind": "toolchain_unavailable", "detail": digests["detail"]})
+            else:
+                toolchain_dir = resolved["path"]
+                toolchain_files = digests["files"]
+
+    axioms = sorted(set(permitted_axioms)) if permitted_axioms else sorted(SANCTIONED_AXIOMS)
+    for axiom in axioms:
+        if axiom in SANCTIONED_AXIOMS:
+            continue
+        if axiom in NEVER_SANCTIONED_AXIOMS:
+            findings.append(
+                {"kind": "never_sanctioned_axiom", "detail": f"{axiom} can never be permitted"}
+            )
+        elif valid_lean_name(axiom) and is_compiler_trust_axiom(axiom):
+            if not allow_compiler_trust:
+                findings.append(
+                    {
+                        "kind": "compiler_trust_not_allowed",
+                        "detail": f"{axiom} trusts the compiler; it needs --allow-compiler-trust",
+                    }
+                )
+        else:
+            findings.append(
+                {"kind": "never_sanctioned_axiom", "detail": f"{axiom} is not a sanctioned axiom"}
+            )
+
+    # A definition hole lets the solution choose the definition itself.
+    for name in sorted(set(definitions)):
+        findings.append(
+            {
+                "kind": "definition_hole_not_allowed",
+                "detail": f"{name}: a challenge names theorems only, never definition holes",
+            }
+        )
+
+    theorem_names = sorted(set(theorems))
+    if not theorem_names:
+        findings.append({"kind": "theorem_not_declared", "detail": "no theorem was named"})
+    for name in theorem_names:
+        if not valid_lean_name(name):
+            findings.append(
+                {"kind": "theorem_not_declared", "detail": f"{name} is not a valid Lean name"}
+            )
+        elif "_root_" in name.split("."):
+            # `theorem _root_.foo` inside `namespace N` declares `foo`, which
+            # the line walk reports as `N._root_.foo`.
+            findings.append(
+                {
+                    "kind": "theorem_not_declared",
+                    "detail": (
+                        f"{name} has a _root_ component; the line walk cannot tell "
+                        "which name Lean declares for it"
+                    ),
+                }
+            )
+    return findings, toolchain_dir, toolchain_files, axioms, theorem_names
+
+
 def challenge_freeze_payload(
     source: Path,
     *,
@@ -3731,87 +3985,17 @@ def challenge_freeze_payload(
     created_dirs: list[Path] = []
     changed_modes: list[tuple[Path, int]] = []
     try:
-        version = (
-            parse_lean_version(toolchain)
-            if isinstance(toolchain, str) and _LEAN_TOOLCHAIN_SPEC_RE.fullmatch(toolchain)
-            else None
+        option_findings, toolchain_dir, toolchain_files, axioms, theorem_names = (
+            _freeze_option_findings(
+                toolchain,
+                input_root=source.parent,
+                permitted_axioms=permitted_axioms,
+                allow_compiler_trust=allow_compiler_trust,
+                definitions=definitions,
+                theorems=theorems,
+            )
         )
-        toolchain_dir = ""
-        toolchain_files: dict[str, str] = {}
-        if version is None or version < COMPARATOR_MIN_LEAN_VERSION:
-            findings.append(
-                {
-                    "kind": "unsupported_toolchain",
-                    "detail": (
-                        f"{toolchain}: lake comparator needs a stable "
-                        "leanprover/lean4:vX.Y.Z release, v4.35.0 or later"
-                    ),
-                }
-            )
-        else:
-            # The record pins the bytes of the installed toolchain, which must
-            # not lie in the directory of the source under review.
-            resolved = resolve_comparator_toolchain(toolchain, input_root=source.parent)
-            if resolved["status"] != "available":
-                findings.append({"kind": "toolchain_unavailable", "detail": resolved["detail"]})
-            else:
-                digests = toolchain_file_digests(resolved["path"])
-                if digests["status"] != "ok":
-                    findings.append({"kind": "toolchain_unavailable", "detail": digests["detail"]})
-                else:
-                    toolchain_dir = resolved["path"]
-                    toolchain_files = digests["files"]
-
-        axioms = sorted(set(permitted_axioms)) if permitted_axioms else sorted(SANCTIONED_AXIOMS)
-        for axiom in axioms:
-            if axiom in SANCTIONED_AXIOMS:
-                continue
-            if axiom in NEVER_SANCTIONED_AXIOMS:
-                findings.append(
-                    {"kind": "never_sanctioned_axiom", "detail": f"{axiom} can never be permitted"}
-                )
-            elif valid_lean_name(axiom) and is_compiler_trust_axiom(axiom):
-                if not allow_compiler_trust:
-                    findings.append(
-                        {
-                            "kind": "compiler_trust_not_allowed",
-                            "detail": f"{axiom} trusts the compiler; it needs --allow-compiler-trust",
-                        }
-                    )
-            else:
-                findings.append(
-                    {"kind": "never_sanctioned_axiom", "detail": f"{axiom} is not a sanctioned axiom"}
-                )
-
-        # A definition hole lets the solution choose the definition itself.
-        for name in sorted(set(definitions)):
-            findings.append(
-                {
-                    "kind": "definition_hole_not_allowed",
-                    "detail": f"{name}: a challenge names theorems only, never definition holes",
-                }
-            )
-
-        theorem_names = sorted(set(theorems))
-        if not theorem_names:
-            findings.append({"kind": "theorem_not_declared", "detail": "no theorem was named"})
-        for name in theorem_names:
-            if not valid_lean_name(name):
-                findings.append(
-                    {"kind": "theorem_not_declared", "detail": f"{name} is not a valid Lean name"}
-                )
-            elif "_root_" in name.split("."):
-                # `theorem _root_.foo` inside `namespace N` declares `foo`, which
-                # the line walk reports as `N._root_.foo`.
-                findings.append(
-                    {
-                        "kind": "theorem_not_declared",
-                        "detail": (
-                            f"{name} has a _root_ component; the line walk cannot tell "
-                            "which name Lean declares for it"
-                        ),
-                    }
-                )
+        findings.extend(option_findings)
 
         source_bytes = b""
         text: str | None = None
@@ -4061,6 +4245,979 @@ def _challenge_output_dir(out_dir: Path) -> tuple[os.stat_result | None, str]:
     except OSError as exc:
         return info, f"--out cannot be listed: {exc}"
     return info, ""
+
+
+def challenge_files_freeze_payload(
+    source_dir: Path,
+    *,
+    out_dir: Path,
+    theorems: list[str],
+    definitions: list[str],
+    permitted_axioms: list[str],
+    allow_compiler_trust: bool,
+    paranoid: bool,
+    toolchain: str,
+    workspace: Path | None = None,
+    timeout: int | None = None,
+    memory_limit: str = "off",
+    min_free_disk: int | None = None,
+    nice: int | None = None,
+    lean_threads: int | None = None,
+    keep_workspace: bool = False,
+) -> dict[str, Any]:
+    """Freeze a reviewed multi-file challenge: pin its files, build and export it in the sandbox.
+
+    ``source_dir`` holds the challenge as Lean modules under the names of the
+    project they come from, since a private name includes its module's name,
+    and the root module CHALLENGE_MODULE, which declares the theorems. Every
+    file must be a .lean file, reached from the root by imports, and pass the
+    checks a single challenge file passes; each import names a module the
+    toolchain ships, a module the trusted store builds, or a file of the
+    directory. At most CHALLENGE_DIR_MAX_FILES files and
+    CHALLENGE_DIR_MAX_TOTAL_BYTES in all.
+
+    The directory is then built and exported in the sandbox, in a run
+    directory of its own (_challenge_files_export), the way lake comparator
+    builds and exports a challenge. ``out_dir`` receives the files under
+    CHALLENGE_FILES_DIR, the export as CHALLENGE_EXPORT_FILE and the
+    aas_lean_challenge_files.v1 record, which pins every file, the export and
+    the toolchain. A refusal is a finding and leaves nothing behind.
+    """
+
+    payload: dict[str, Any] = {
+        "schema_version": "lean-strict-verification-gate.v1",
+        "ok": False,
+        "mode": "challenge-freeze",
+        "input": str(source_dir),
+        "out": str(out_dir),
+        "findings": [],
+        "challenge_record": "",
+        "challenge_file": "",
+        "record_sha256": "",
+        "challenge_sha256": "",
+        "challenge_files": 0,
+        "export_file": "",
+        "export_sha256": "",
+        "build": {"run_id": "", "phases": [], "seconds": 0, "stderr_tail": "", "workspace_kept": ""},
+        "advisory_scan": {},
+        "limitations": [
+            "statement fidelity, whether the challenge states the intended claim, "
+            "still needs a human or different-family review",
+            "the import and construct checks are an advisory preflight; a proof supports a "
+            "claim only when a host-run lake comparator accepts it against this record",
+            "theorem names are found by a line walk over the root module, not by Lean",
+            "the record binds the challenge files, their export, the comparator options and "
+            "the toolchain bytes seen at freeze time; a changed toolchain or store, or one "
+            "on another host or architecture, does not match it and needs a new freeze",
+            "the challenge was built and exported in the sandbox on this host; the export "
+            "is what lake comparator compares the solution with",
+        ],
+        "toolchain_dir": "",
+    }
+    findings: list[dict[str, str]] = payload["findings"]
+    created_files: list[Path] = []
+    created_dirs: list[Path] = []
+    changed_modes: list[tuple[Path, int]] = []
+    try:
+        option_findings, toolchain_dir, toolchain_files, axioms, theorem_names = (
+            _freeze_option_findings(
+                toolchain,
+                input_root=source_dir,
+                permitted_axioms=permitted_axioms,
+                allow_compiler_trust=allow_compiler_trust,
+                definitions=definitions,
+                theorems=theorems,
+            )
+        )
+        findings.extend(option_findings)
+        files, problems = _challenge_directory_files(source_dir)
+        findings.extend(problems)
+
+        store: _StorePins | None = None
+        if workspace is not None:
+            try:
+                store = _store_pins(workspace, toolchain=toolchain, source_dir=source_dir)
+            except WorkspaceRefusal as exc:
+                findings.append({"kind": exc.kind, "detail": exc.detail})
+
+        modules = {relative[: -len(".lean")].replace("/", "."): relative for relative in files}
+        texts: dict[str, str] = {}
+        graph: dict[str, list[str]] = {}
+        for module, relative in modules.items():
+            text = files[relative].decode("utf-8")
+            texts[module] = text
+            stripped, lexical_errors = _strip_comments_and_strings(text)
+            if lexical_errors:
+                findings.append(
+                    {
+                        "kind": "challenge_unsafe_construct",
+                        "detail": f"{relative}: lexical_scan_incomplete: {lexical_errors[0]}",
+                    }
+                )
+            graph[module] = []
+            for imported in imported_modules(stripped):
+                root = imported.split(".", 1)[0]
+                if valid_lean_name(imported) and imported in modules:
+                    graph[module].append(imported)
+                elif valid_lean_name(imported) and root in CORE_IMPORT_ROOTS:
+                    *package, name = imported.split(".")
+                    if toolchain_dir and not _regular_file(
+                        Path(toolchain_dir, "lib", "lean", *package, name + ".olean")
+                    ):
+                        findings.append(
+                            {
+                                "kind": "challenge_import_not_trusted",
+                                "detail": f"{relative}: {imported}: not shipped by {toolchain}",
+                            }
+                        )
+                elif valid_lean_name(imported) and store is not None and root in store.roots:
+                    if not _store_module_built(store.roots[root], imported, store.path):
+                        findings.append(
+                            {
+                                "kind": "challenge_import_not_trusted",
+                                "detail": f"{relative}: {imported}: not built in the trusted store",
+                            }
+                        )
+                elif valid_lean_name(imported) and workspace is not None and store is None:
+                    continue
+                else:
+                    findings.append(
+                        {
+                            "kind": "challenge_import_not_trusted",
+                            "detail": f"{relative}: {imported or '<missing>'}",
+                        }
+                    )
+            for pattern_name, pattern in SAFETY_PATTERNS.items():
+                if pattern.search(stripped):
+                    findings.append(
+                        {"kind": "challenge_unsafe_construct", "detail": f"{relative}: {pattern_name}"}
+                    )
+            if TRUST_BASE_PATTERNS["axiom"].search(stripped):
+                findings.append(
+                    {
+                        "kind": "challenge_unsafe_construct",
+                        "detail": f"{relative}: axiom: a challenge may not declare an axiom",
+                    }
+                )
+            if workspace is None:
+                lemma_lines = [
+                    line.strip()
+                    for line in stripped.splitlines()
+                    if _DECLARATION_RE.match(line)
+                    and _DECLARATION_KEYWORD_RE.findall(line) == ["lemma"]
+                ]
+                if lemma_lines:
+                    findings.append(
+                        {
+                            "kind": "theorem_not_declared",
+                            "detail": (
+                                f"{relative}: lemma is not a core Lean command, so this core "
+                                f"challenge cannot build: {lemma_lines[0]}"
+                            ),
+                        }
+                    )
+
+        if CHALLENGE_MODULE in texts:
+            reached, todo = {CHALLENGE_MODULE}, [CHALLENGE_MODULE]
+            while todo:
+                for imported in graph[todo.pop()]:
+                    if imported not in reached:
+                        reached.add(imported)
+                        todo.append(imported)
+            unused = sorted(modules[module] for module in modules if module not in reached)
+            if unused:
+                findings.append(
+                    {
+                        "kind": "challenge_file_unused",
+                        "detail": (
+                            f"{len(unused)} files are not imported from {CHALLENGE_MODULE}: "
+                            + ", ".join(unused[:5])
+                        ),
+                    }
+                )
+            declarations = scan_declarations(texts[CHALLENGE_MODULE])
+            if declarations.unparsed:
+                findings.append(
+                    {
+                        "kind": "theorem_not_declared",
+                        "detail": (
+                            f"unparsed declaration lines in {CHALLENGE_MODULE}.lean: "
+                            f"{len(declarations.unparsed)}; the first is: {declarations.unparsed[0]}"
+                        ),
+                    }
+                )
+            for name in theorem_names:
+                if valid_lean_name(name) and name not in declarations.names:
+                    findings.append(
+                        {
+                            "kind": "theorem_not_declared",
+                            "detail": (
+                                f"{name} is not declared as a public theorem in "
+                                f"{CHALLENGE_MODULE}.lean (unparsed declaration lines: "
+                                f"{len(declarations.unparsed)})"
+                            ),
+                        }
+                    )
+        elif files:
+            findings.append(
+                {
+                    "kind": "theorem_not_declared",
+                    "detail": f"the directory has no root module {CHALLENGE_MODULE}.lean",
+                }
+            )
+
+        out_info, out_problem = _challenge_output_dir(out_dir)
+        if out_problem:
+            findings.append({"kind": "output_dir_unusable", "detail": out_problem})
+        out_real = Path(os.path.realpath(out_dir))
+        source_real = Path(os.path.realpath(source_dir))
+        if out_real == source_real or source_real in out_real.parents:
+            findings.append(
+                {"kind": "output_dir_unusable", "detail": f"{out_dir} lies inside --source-dir"}
+            )
+        if store is not None:
+            store_real = Path(os.path.realpath(store.path))
+            if out_real == store_real or store_real in out_real.parents:
+                findings.append(
+                    {
+                        "kind": "output_dir_unusable",
+                        "detail": f"{out_dir} lies inside the trusted store, which the freeze never "
+                        "writes to",
+                    }
+                )
+        if findings:
+            return payload
+
+        record_workspace: dict[str, Any] = {"kind": "core"}
+        allowed_roots = list(CORE_IMPORT_ROOTS)
+        if store is not None:
+            try:
+                record_workspace = _store_identity(store)
+            except WorkspaceRefusal as exc:
+                findings.append({"kind": exc.kind, "detail": exc.detail})
+                return payload
+            allowed_roots = sorted({*CORE_IMPORT_ROOTS, *store.roots})
+            payload["limitations"].extend(COMPARATOR_MATHLIB_LIMITATIONS)
+
+        targets = [
+            *(COMPARATOR_QUOT_TARGETS if "Quot.sound" in axioms else ()),
+            *theorem_names,
+            *axioms,
+            *COMPARATOR_PRIMITIVE_TARGETS,
+        ]
+        try:
+            export_bytes = _challenge_files_export(
+                files,
+                source_dir=source_dir,
+                toolchain=toolchain,
+                toolchain_dir=toolchain_dir,
+                toolchain_files=toolchain_files,
+                record_workspace=record_workspace,
+                targets=targets,
+                timeout=timeout,
+                memory_limit=memory_limit,
+                min_free_disk=min_free_disk,
+                nice=nice,
+                lean_threads=lean_threads,
+                keep_workspace=keep_workspace,
+                build=payload["build"],
+            )
+        except ComparatorRefusal as exc:
+            findings.append({"kind": exc.kind, "detail": exc.detail[:500]})
+            return payload
+
+        file_digests = {relative: hashlib.sha256(data).hexdigest() for relative, data in files.items()}
+        record = {
+            "schema_version": CHALLENGE_FILES_RECORD_SCHEMA,
+            "challenge_sha256": files_digest(file_digests),
+            "challenge_module": CHALLENGE_MODULE,
+            "challenge_files": file_digests,
+            "export_sha256": hashlib.sha256(export_bytes).hexdigest(),
+            "theorem_names": theorem_names,
+            "definition_names": [],
+            "permitted_axioms": axioms,
+            "paranoid": bool(paranoid),
+            "toolchain": {"spec": toolchain, "files": toolchain_files},
+            "workspace": record_workspace,
+            "allowed_import_roots": allowed_roots,
+        }
+        record_bytes = (
+            json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+        ).encode("ascii")
+        files_root = out_dir / CHALLENGE_FILES_DIR
+        export_path = out_dir / CHALLENGE_EXPORT_FILE
+        record_path = out_dir / CHALLENGE_RECORD_FILE
+        try:
+            if out_info is None:
+                os.mkdir(out_dir, 0o700)
+                created_dirs.append(out_dir)
+            if os.name == "posix":
+                os.chmod(out_dir, 0o700)
+                if out_info is not None:
+                    changed_modes.append((out_dir, stat.S_IMODE(out_info.st_mode)))
+            os.mkdir(files_root, 0o700)
+            created_dirs.append(files_root)
+            os.chmod(files_root, 0o700)
+            for relative, data in files.items():
+                *parts, name = relative.split("/")
+                directory = files_root
+                for part in parts:
+                    directory = directory / part
+                    if not os.path.lexists(directory):
+                        os.mkdir(directory, 0o700)
+                        created_dirs.append(directory)
+                        os.chmod(directory, 0o700)
+                _write_new_private_file(directory / name, data, created_files)
+            _write_new_private_file(export_path, export_bytes, created_files)
+            _write_new_private_file(record_path, record_bytes, created_files)
+        except OSError as exc:
+            _remove_created_outputs(created_files, created_dirs, changed_modes)
+            findings.append({"kind": "output_write_failed", "detail": str(exc)})
+            return payload
+
+        payload.update(
+            ok=True,
+            challenge_file=str((files_root / f"{CHALLENGE_MODULE}.lean").absolute()),
+            challenge_record=str(record_path.absolute()),
+            challenge_sha256=record["challenge_sha256"],
+            challenge_files=len(file_digests),
+            export_file=str(export_path.absolute()),
+            export_sha256=record["export_sha256"],
+            record_sha256=hashlib.sha256(record_bytes).hexdigest(),
+            toolchain_dir=toolchain_dir,
+        )
+    except Exception as exc:  # a crash is a refusal too, and leaves nothing behind
+        _remove_created_outputs(created_files, created_dirs, changed_modes)
+        payload.update(
+            ok=False,
+            challenge_file="",
+            challenge_record="",
+            challenge_sha256="",
+            challenge_files=0,
+            export_file="",
+            export_sha256="",
+            record_sha256="",
+            toolchain_dir="",
+        )
+        findings.append(
+            {"kind": "challenge_freeze_failed", "detail": f"{type(exc).__name__}: {exc}"[:500]}
+        )
+    return payload
+
+
+def _challenge_directory_files(source_dir: Path) -> tuple[dict[str, bytes], list[dict[str, str]]]:
+    """The .lean files of a challenge directory, by POSIX path, and what is wrong with it.
+
+    The directory must not be a symlink; the walk never follows one, and a
+    symlink, a file other than a .lean file, a path whose parts are not Lean
+    names, a reserved module name (COMPARATOR_RESERVED_MODULES other than
+    CHALLENGE_MODULE, or a name below COMPARATOR_SOLUTION_MODULE) or a file
+    that is not stable UTF-8 is refused. So are more than
+    CHALLENGE_DIR_MAX_FILES files or more than CHALLENGE_DIR_MAX_TOTAL_BYTES.
+    """
+
+    problems: list[dict[str, str]] = []
+    files: dict[str, bytes] = {}
+
+    def problem(detail: str) -> None:
+        problems.append({"kind": "challenge_directory_invalid", "detail": detail[:500]})
+
+    try:
+        info = os.lstat(source_dir)
+    except OSError as exc:
+        problem(f"--source-dir cannot be examined: {exc}")
+        return files, problems
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        problem("--source-dir must be a directory, not a symlink or a file")
+        return files, problems
+    total = 0
+    paths: list[str] = []
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    try:
+        for directory, directories, names in os.walk(source_dir, onerror=fail):
+            directories.sort()
+            for name in sorted(directories + names):
+                path = os.path.join(directory, name)
+                relative = os.path.relpath(path, source_dir).replace(os.sep, "/")
+                entry = os.lstat(path)
+                if stat.S_ISLNK(entry.st_mode):
+                    problem(f"{relative} is a symlink")
+                elif stat.S_ISDIR(entry.st_mode):
+                    if not valid_lean_name(name):
+                        problem(f"{relative}: a directory name must be a Lean name")
+                elif not name.endswith(".lean") or not stat.S_ISREG(entry.st_mode):
+                    problem(f"{relative} is not a .lean file")
+                else:
+                    paths.append(relative)
+    except OSError as exc:
+        problem(f"--source-dir cannot be walked: {exc}")
+        return {}, problems
+    if len(paths) > CHALLENGE_DIR_MAX_FILES:
+        problem(f"{len(paths)} files; a challenge directory holds at most {CHALLENGE_DIR_MAX_FILES}")
+        return {}, problems
+    for relative in sorted(paths):
+        parts = relative[: -len(".lean")].split("/")
+        module = ".".join(parts)
+        if not all(valid_lean_name(part) and "." not in part for part in parts):
+            problem(f"{relative}: each part of the path must be a Lean name")
+            continue
+        if module in ("lakefile", COMPARATOR_SOLUTION_MODULE) or module.startswith(
+            COMPARATOR_SOLUTION_MODULE + "."
+        ):
+            problem(f"{relative}: {module} is a module name the comparator workspace owns")
+            continue
+        try:
+            data = stable_regular_file_bytes(
+                source_dir.joinpath(*parts[:-1], parts[-1] + ".lean"),
+                max_bytes=CHALLENGE_SOURCE_MAX_BYTES,
+            )
+            data.decode("utf-8")
+        except StableReadError as exc:
+            problem(f"{relative}: {exc.kind}: {exc.detail}")
+            continue
+        except UnicodeDecodeError:
+            problem(f"{relative}: the file is not valid UTF-8")
+            continue
+        total += len(data)
+        files[relative] = data
+    if total > CHALLENGE_DIR_MAX_TOTAL_BYTES:
+        problem(
+            f"{total} bytes; a challenge directory holds at most {CHALLENGE_DIR_MAX_TOTAL_BYTES}"
+        )
+    if not paths and not problems:
+        problem("--source-dir holds no .lean file")
+    return (files if not problems else {}), problems
+
+
+class _ChallengeRunContext(NamedTuple):
+    """What the shared comparator helpers read of a freeze's build run."""
+
+    toolchain_dir: str
+    timeout: int | None
+    memory_limit: str
+    store: str
+    store_manifest: bytes
+
+
+def challenge_files_lakefile(
+    modules: list[str], require: tuple[str, str, str] | None = None
+) -> str:
+    """The lakefile.toml of a freeze's build: the comparator workspace's head and one library.
+
+    The library is CHALLENGE_MODULE, whose roots are its own name and the
+    root of each challenge module and whose globs name every module exactly,
+    as comparator_lakefile names a solution's modules.
+    """
+
+    names = sorted(set(modules) | {CHALLENGE_MODULE})
+    roots = sorted({module.split(".")[0] for module in names})
+
+    def strings(values: list[str]) -> str:
+        return ", ".join(json.dumps(value, ensure_ascii=False) for value in values)
+
+    return (
+        _comparator_lakefile_head(require)
+        + "[[lean_lib]]\n"
+        f"name = {json.dumps(CHALLENGE_MODULE)}\n"
+        f"roots = [{strings(roots)}]\n"
+        f"globs = [{strings(names)}]\n"
+    )
+
+
+def _challenge_files_export(
+    files: dict[str, bytes],
+    *,
+    source_dir: Path,
+    toolchain: str,
+    toolchain_dir: str,
+    toolchain_files: dict[str, str],
+    record_workspace: dict[str, Any],
+    targets: list[str],
+    timeout: int | None,
+    memory_limit: str,
+    min_free_disk: int | None,
+    nice: int | None,
+    lean_threads: int | None,
+    keep_workspace: bool,
+    build: dict[str, Any],
+) -> bytes:
+    """Build a challenge directory and export it in the sandbox; return the export's bytes.
+
+    The host checks of a comparator run come first (_comparator_run): Linux,
+    not root, a bwrap 0.12.0 or later that passes its preflight, the trusted
+    store as the record pins it, the state directory, --min-free-disk, the
+    memory scope, the wrapper's interpreter, nice and the host lock. In a
+    private run directory, the challenge's workspace then gets the generated
+    lakefile.toml, lean-toolchain, the store's manifest and packages (or, for
+    core, what lake resolve-deps writes), the files, and the comparator's
+    wrapper program with its wrapper.json. The three steps of a challenge's
+    side of lake comparator run through that wrapper, as lake comparator
+    runs them: lake env, lake build CHALLENGE_MODULE and leanexport
+    CHALLENGE_MODULE with ``targets``, whose output is the export. Every step
+    must exit 0 with no out-of-memory kill, and the workspace outside .lake,
+    the toolchain, the store, the wrapper and bwrap must be unchanged after
+    them. Each failure raises ComparatorRefusal. The run directory is removed
+    unless ``keep_workspace``; ``build`` records the run.
+    """
+
+    if sys.platform != "linux":
+        raise ComparatorRefusal(
+            "tool_unavailable",
+            "platform_unsupported",
+            f"the challenge is built in a Linux sandbox; this host is {sys.platform}",
+        )
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None or geteuid() == 0:
+        raise ComparatorRefusal(
+            "tool_unavailable", "running_as_root", "the sandboxed build never runs as root"
+        )
+    bwrap = bwrap_status(probe=True)
+    if bwrap["status"] != "available":
+        raise ComparatorRefusal("tool_unavailable", "sandbox_unavailable", "bwrap: " + bwrap["detail"])
+    preflight = bwrap_preflight(bwrap["path"], timeout=timeout)
+    if preflight["status"] != "ok":
+        raise ComparatorRefusal(
+            "tool_unavailable", "sandbox_unavailable", "bwrap preflight: " + preflight["detail"]
+        )
+    try:
+        bwrap_sha256 = stable_regular_file_sha256(
+            Path(bwrap["path"]), max_bytes=COMPILED_MODULE_MAX_BYTES
+        )
+    except StableReadError as exc:
+        raise ComparatorRefusal(
+            "tool_unavailable", "sandbox_unavailable", f"{bwrap['path']}: {exc.kind}: {exc.detail}"
+        ) from exc
+    store, store_manifest, store_fingerprint = "", b"", ""
+    if record_workspace["kind"] == "mathlib":
+        store_manifest, store_fingerprint = _check_trusted_store(record_workspace, source_dir)
+        store = record_workspace["path"]
+    state = _comparator_state_directories(comparator_state_root())
+    source_real = Path(os.path.realpath(source_dir))
+    if state == source_real or source_real in state.parents:
+        raise ComparatorRefusal(
+            "not_run",
+            "state_dir_inside_input",
+            f"the comparator state directory {state} lies inside --source-dir",
+        )
+    if min_free_disk is not None:
+        free = shutil.disk_usage(state).free
+        if free < min_free_disk:
+            raise ComparatorRefusal(
+                "tool_unavailable",
+                "insufficient_disk",
+                f"{state} has {free} bytes free; --min-free-disk asks for {min_free_disk}",
+            )
+    if memory_limit != "off":
+        problem = _comparator_memory_preflight(memory_limit, timeout)
+        if problem:
+            raise ComparatorRefusal("tool_unavailable", "memory_limit_unavailable", problem)
+    problem = _executable_file_problem(COMPARATOR_WRAPPER_INTERPRETER)
+    if problem:
+        raise ComparatorRefusal(
+            "tool_unavailable",
+            "wrapper_interpreter_unavailable",
+            "the sandbox wrapper's interpreter: " + problem,
+        )
+    if nice is not None:
+        problem = _executable_file_problem(COMPARATOR_NICE)
+        if problem:
+            raise ComparatorRefusal(
+                "tool_unavailable", "nice_unavailable", f"--nice asks for {COMPARATOR_NICE}: {problem}"
+            )
+    context = _ChallengeRunContext(toolchain_dir, timeout, memory_limit, store, store_manifest)
+    lock = _comparator_lock(state / "comparator.lock", timeout)
+    try:
+        run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(4)
+        run_dir = state / "runs" / run_id
+        _comparator_private_directory(run_dir)
+        build["run_id"] = run_id
+        try:
+            return _challenge_files_export_run(
+                files,
+                run_dir=run_dir,
+                run_id=run_id,
+                context=context,
+                toolchain=toolchain,
+                toolchain_files=toolchain_files,
+                bwrap=bwrap["path"],
+                bwrap_sha256=bwrap_sha256,
+                store_fingerprint=store_fingerprint,
+                targets=targets,
+                nice=nice,
+                lean_threads=lean_threads,
+                build=build,
+            )
+        finally:
+            if keep_workspace:
+                build["workspace_kept"] = str(run_dir)
+            elif os.path.lexists(run_dir):
+                problem = _comparator_remove_run(run_dir)
+                if problem:
+                    raise ComparatorRefusal("command_failed", "cleanup_failed", problem)
+    finally:
+        os.close(lock)
+
+
+def _challenge_files_export_run(
+    files: dict[str, bytes],
+    *,
+    run_dir: Path,
+    run_id: str,
+    context: _ChallengeRunContext,
+    toolchain: str,
+    toolchain_files: dict[str, str],
+    bwrap: str,
+    bwrap_sha256: str,
+    store_fingerprint: str,
+    targets: list[str],
+    nice: int | None,
+    lean_threads: int | None,
+    build: dict[str, Any],
+) -> bytes:
+    """The run of _challenge_files_export inside its private run directory."""
+
+    ws, home, tmp = run_dir / "ws", run_dir / "home", run_dir / "tmp"
+    for directory in (ws, home, tmp):
+        _comparator_private_directory(directory)
+    created: list[Path] = []
+    modules = [relative[: -len(".lean")].replace("/", ".") for relative in files]
+    require: tuple[str, str, str] | None = None
+    if context.store:
+        manifest = json.loads(context.store_manifest.decode("utf-8"))
+        mathlib = next(entry for entry in manifest["packages"] if entry["name"] == "mathlib")
+        rev = mathlib["inputRev"] if isinstance(mathlib.get("inputRev"), str) else mathlib["rev"]
+        require = (manifest["name"], mathlib["url"], rev)
+    _write_new_private_file(
+        ws / "lakefile.toml", challenge_files_lakefile(modules, require).encode("utf-8"), created
+    )
+    _write_new_private_file(ws / "lean-toolchain", (toolchain + "\n").encode("utf-8"), created)
+    if context.store:
+        _comparator_store_layout(ws, context, created)
+    else:
+        _comparator_resolve_deps(ws, home, tmp, context)
+    if not os.path.lexists(ws / ".lake"):
+        _comparator_private_directory(ws / ".lake")
+    for relative, data in files.items():
+        *parts, name = relative.split("/")
+        directory = ws
+        for part in parts:
+            directory = directory / part
+            if not os.path.lexists(directory):
+                _comparator_private_directory(directory)
+        _write_new_private_file(directory / name, data, created)
+    log = run_dir / "phases.jsonl"
+    _write_new_private_file(log, b"", created)
+    wrapper = run_dir / "bwrap-wrapper"
+    program = f"#!{COMPARATOR_WRAPPER_INTERPRETER} -I\n{COMPARATOR_WRAPPER_SOURCE}".encode("utf-8")
+    _write_new_private_file(wrapper, program, created)
+    os.chmod(wrapper, 0o700)
+    settings = {
+        "bwrap": bwrap,
+        "log": str(log),
+        "toolchain_dir": context.toolchain_dir,
+        "run_dir": str(run_dir),
+        "writable": str(ws / ".lake"),
+        "cgroup_root": COMPARATOR_CGROUP_ROOT,
+        "store": context.store,
+    }
+    settings_bytes = (json.dumps(settings, sort_keys=True) + "\n").encode("ascii")
+    _write_new_private_file(run_dir / "wrapper.json", settings_bytes, created)
+    digests = _comparator_workspace_digests(ws)
+    toolchain_before = _comparator_tree_fingerprint(Path(context.toolchain_dir))
+
+    bin_dir = os.path.join(context.toolchain_dir, "bin")
+    lake, exporter = os.path.join(bin_dir, "lake"), os.path.join(bin_dir, "leanexport")
+    path = os.pathsep.join([bin_dir, "/usr/bin", "/bin"])
+    dot_lake = str(ws / ".lake")
+    readable = [str(ws), context.toolchain_dir, context.toolchain_dir]
+    threads = [("LEAN_NUM_THREADS", str(lean_threads))] if lean_threads is not None else []
+    started = time.monotonic()
+
+    def step_argv(step: str, opts: list[str], command: list[str]) -> list[str]:
+        argv: list[str] = []
+        if context.memory_limit != "off":
+            argv += [
+                COMPARATOR_SYSTEMD_RUN,
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                f"--unit={_comparator_unit(run_id + '-' + step)}",
+                "-p",
+                f"MemoryMax={context.memory_limit}",
+                "-p",
+                "MemorySwapMax=0",
+                "--",
+            ]
+        if nice is not None:
+            argv += [COMPARATOR_NICE, "-n", str(nice)]
+        argv += [
+            COMPARATOR_ENV,
+            "-i",
+            "PATH=" + path,
+            f"HOME={home}",
+            f"TMPDIR={tmp}",
+            "LANG=C.UTF-8",
+            str(wrapper),
+            *_challenge_sandbox_options(ws, opts),
+            "--",
+            *command,
+        ]
+        return argv
+
+    def run_step(step: str, argv: list[str], stdout_path: Path | None = None) -> tuple[int, str, str]:
+        try:
+            if stdout_path is None:
+                completed = run_bounded_command(
+                    argv,
+                    timeout=context.timeout,
+                    cwd=ws,
+                    max_output_bytes=COMMAND_OUTPUT_MAX_BYTES,
+                    env=_comparator_outer_environment(),
+                    umask=COMPARATOR_UMASK,
+                    kill_on_interrupt=True,
+                )
+                return completed.returncode, completed.stdout, completed.stderr
+            returncode, stderr = _run_to_file(
+                argv,
+                stdout_path=stdout_path,
+                timeout=context.timeout,
+                cwd=ws,
+                env=_comparator_outer_environment(),
+                umask=COMPARATOR_UMASK,
+            )
+            return returncode, "", stderr
+        except KeyboardInterrupt:
+            _comparator_stop_scope(context, run_id + "-" + step)
+            raise
+        except subprocess.TimeoutExpired as exc:
+            _comparator_stop_scope(context, run_id + "-" + step)
+            raise ComparatorRefusal(
+                "command_failed", "timeout", f"{step} did not finish within {context.timeout} seconds"
+            ) from exc
+        except (CommandOutputLimitExceeded, OSError) as exc:
+            _comparator_stop_scope(context, run_id + "-" + step)
+            raise ComparatorRefusal(
+                "command_failed", "challenge_build_failed", f"{step}: {type(exc).__name__}: {exc}"
+            ) from exc
+
+    def finish_step(step: str, kind: str, returncode: int, stderr: str) -> None:
+        build["seconds"] = round(time.monotonic() - started, 3)
+        build["phases"] = _comparator_phase_log(log) or []
+        build["stderr_tail"] = stderr[-4000:]
+        killed = [entry for entry in build["phases"] if entry["oom_kills"] > 0]
+        if killed:
+            raise ComparatorRefusal(
+                "command_failed",
+                "out_of_memory",
+                f"the out-of-memory killer stopped a process of the build during {step}",
+            )
+        if returncode != 0:
+            raise ComparatorRefusal(
+                "command_failed", kind, f"{step} exited {returncode}: {_last_text_line(stderr)}"
+            )
+
+    resolve = step_argv(
+        "resolve",
+        ["readable", *readable, "writable", dot_lake, "env", "PATH", path, "env",
+         "LEAN_ABORT_ON_PANIC", "1"],
+        [lake, "env"],
+    )
+    returncode, stdout, stderr = run_step("resolve", resolve)
+    finish_step("lake env", "challenge_resolve_failed", returncode, stderr)
+    lean_path = bin_path = ""
+    for line in stdout.split("\n"):
+        if line.startswith("LEAN_PATH="):
+            lean_path = line[len("LEAN_PATH=") :]
+        elif line.startswith("PATH="):
+            bin_path = line[len("PATH=") :]
+    if not lean_path or not bin_path:
+        raise ComparatorRefusal(
+            "command_failed",
+            "challenge_resolve_failed",
+            "lake env did not report the workspace's search path",
+        )
+    compile_ = step_argv(
+        "build",
+        ["guarded", "readable", *readable, "writable", dot_lake, "env", "PATH", path, "env",
+         "LEAN_ABORT_ON_PANIC", "1", *[x for pair in threads for x in ("env", *pair)]],
+        [lake, "build", CHALLENGE_MODULE],
+    )
+    returncode, _, stderr = run_step("build", compile_)
+    finish_step(f"lake build {CHALLENGE_MODULE}", "challenge_build_failed", returncode, stderr)
+    export_path = run_dir / CHALLENGE_EXPORT_FILE
+    export = step_argv(
+        "export",
+        ["guarded", "readable", str(ws), dot_lake, context.toolchain_dir, exporter, "env",
+         "LEAN_ABORT_ON_PANIC", "1", "env", "LEAN_PATH", lean_path, "env", "PATH", bin_path,
+         *[x for pair in threads for x in ("env", *pair)]],
+        [exporter, CHALLENGE_MODULE, "--", *targets],
+    )
+    returncode, _, stderr = run_step("export", export, export_path)
+    finish_step(f"leanexport {CHALLENGE_MODULE}", "challenge_export_failed", returncode, stderr)
+    steps = [(entry["phase"], entry["target"], entry["rc"], entry["refused"]) for entry in build["phases"]]
+    expected = [
+        ("resolve", "", 0, ""),
+        ("build", CHALLENGE_MODULE, 0, ""),
+        ("export", CHALLENGE_MODULE, 0, ""),
+    ]
+    if steps != expected:
+        raise ComparatorRefusal(
+            "command_failed",
+            "challenge_build_failed",
+            "the phase log does not hold exactly lake env, lake build and leanexport, each "
+            "exiting 0",
+        )
+
+    problems = []
+    try:
+        digests_after: dict[str, str] | None = _comparator_workspace_digests(ws)
+    except OSError:
+        digests_after = None
+    if digests_after != digests:
+        problems.append("the workspace outside .lake")
+    pinned = toolchain_file_digests(Path(context.toolchain_dir))
+    try:
+        toolchain_after = _comparator_tree_fingerprint(Path(context.toolchain_dir))
+    except OSError:
+        toolchain_after = ""
+    if pinned["status"] != "ok" or pinned["files"] != toolchain_files or toolchain_after != toolchain_before:
+        problems.append("the toolchain")
+    if context.store:
+        try:
+            store_after = _comparator_tree_fingerprint(Path(context.store))
+        except OSError:
+            store_after = ""
+        if store_after != store_fingerprint:
+            problems.append("the trusted store")
+    if _comparator_sha256(wrapper) != hashlib.sha256(program).hexdigest():
+        problems.append("the wrapper program")
+    if _comparator_sha256(run_dir / "wrapper.json") != hashlib.sha256(settings_bytes).hexdigest():
+        problems.append("wrapper.json")
+    if _comparator_sha256(Path(bwrap)) != bwrap_sha256:
+        problems.append("the bwrap binary")
+    if problems:
+        raise ComparatorRefusal(
+            "command_failed",
+            "challenge_changed_during_build",
+            " and ".join(problems) + " changed during the build",
+        )
+    try:
+        export_bytes = stable_regular_file_bytes(export_path, max_bytes=COMPILED_MODULE_MAX_BYTES)
+    except StableReadError as exc:
+        raise ComparatorRefusal(
+            "command_failed", "challenge_export_failed", f"the export: {exc.kind}: {exc.detail}"
+        ) from exc
+    if not export_bytes:
+        raise ComparatorRefusal("command_failed", "challenge_export_failed", "the export is empty")
+    return export_bytes
+
+
+def _challenge_sandbox_options(ws: Path, spec: list[str]) -> list[str]:
+    """bwrap's options for one step of a freeze's build, in the order lake comparator builds them.
+
+    ``spec`` is a flat list: "guarded" covers /run and /var with a tmpfs too,
+    as lake comparator does for every step but lake env; "readable" starts the
+    paths bound read-only onto themselves, "writable" the paths bound
+    read-write, and each "env" is followed by a name and a value. The covers,
+    the isolation options and --chdir come from lake comparator's own
+    command line (Lake's CLI/Check.lean, buildSandboxArgs).
+    """
+
+    guarded = False
+    readable: list[str] = []
+    writable: list[str] = []
+    env: list[tuple[str, str]] = []
+    mode = ""
+    index = 0
+    while index < len(spec):
+        item = spec[index]
+        if item == "guarded":
+            guarded = True
+        elif item in ("readable", "writable"):
+            mode = item
+        elif item == "env":
+            env.append((spec[index + 1], spec[index + 2]))
+            index += 2
+        elif mode == "readable":
+            readable.append(item)
+        elif mode == "writable":
+            writable.append(item)
+        else:
+            raise ValueError(f"unexpected sandbox option {item!r}")
+        index += 1
+    options = [
+        "--ro-bind", "/", "/",
+        "--tmpfs", "/home",
+        "--tmpfs", "/root",
+        "--tmpfs", "/run/user",
+        "--tmpfs", "/tmp",
+        "--dir", "/tmp/home",
+        "--dev", "/dev",
+        "--proc", "/proc",
+        "--clearenv",
+    ]
+    if guarded:
+        options += ["--tmpfs", "/run", "--tmpfs", "/var"]
+    for path in readable:
+        options += ["--ro-bind", path, path]
+    for path in writable:
+        options += ["--bind", path, path]
+    for name, value in env:
+        options += ["--setenv", name, value]
+    options += [
+        "--setenv", "HOME", "/tmp/home",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--chdir", str(ws),
+    ]
+    return options
+
+
+def _run_to_file(
+    command: list[str],
+    *,
+    stdout_path: Path,
+    timeout: float | None,
+    cwd: Path,
+    env: dict[str, str],
+    umask: int,
+) -> tuple[int, str]:
+    """Run ``command`` with its stdout in a new private file; return its exit code and stderr.
+
+    The file is created with O_EXCL, never through a symlink, with mode 0600.
+    The child runs in a session of its own; a timeout or Ctrl-C kills its
+    process group, and a timeout then raises subprocess.TimeoutExpired.
+    stderr is kept in memory up to COMMAND_OUTPUT_MAX_BYTES.
+    """
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(stdout_path, flags, 0o600)
+    with os.fdopen(descriptor, "wb") as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            cwd=str(cwd),
+            env=env,
+            start_new_session=True,
+            umask=umask,
+        )
+        try:
+            _, stderr = process.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            process.wait()
+            raise
+    return process.returncode, stderr[-COMMAND_OUTPUT_MAX_BYTES:].decode("utf-8", "replace")
 
 
 class WorkspaceRefusal(Exception):
@@ -4594,6 +5751,18 @@ def nice_argument(value: str) -> int:
     return parsed
 
 
+def lean_threads_argument(value: str) -> int:
+    """argparse type: a whole number of threads, at least 1, for LEAN_NUM_THREADS."""
+
+    try:
+        parsed = int(value)
+    except ValueError:
+        parsed = 0
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, 1 or more")
+    return parsed
+
+
 class ComparatorRefusal(Exception):
     """A comparator check that ends the run: the status, finding kind and detail it gives."""
 
@@ -4626,6 +5795,10 @@ class ComparatorContext(NamedTuple):
     memory_limit: str
     min_free_disk: int | None = None
     nice: int | None = None
+    lean_threads: int | None = None
+    # A multi-file record: challenge_path and challenge_bytes are its export,
+    # which the run hands to lake comparator --challenge-from-export.
+    challenge_from_export: bool = False
     # A Mathlib run's trusted store (step 3b): its path, the manifest bytes
     # the run copies, and the fingerprint the run must leave unchanged.
     # Empty for a core run.
@@ -4646,6 +5819,7 @@ def comparator_payload(
     memory_limit: str,
     min_free_disk: int | None = None,
     nice: int | None = None,
+    lean_threads: int | None = None,
 ) -> dict[str, Any]:
     """Judge a solution project with ``lake comparator`` against a frozen challenge.
 
@@ -4898,8 +6072,14 @@ def comparator_payload(
                 record_path=record_path,
                 record=record,
                 record_bytes=record_bytes,
-                challenge_path=record_path.parent / CHALLENGE_FILE,
+                challenge_path=record_path.parent
+                / (
+                    CHALLENGE_EXPORT_FILE
+                    if record["schema_version"] == CHALLENGE_FILES_RECORD_SCHEMA
+                    else CHALLENGE_FILE
+                ),
                 challenge_bytes=challenge_bytes,
+                challenge_from_export=record["schema_version"] == CHALLENGE_FILES_RECORD_SCHEMA,
                 toolchain_dir=resolved["path"],
                 toolchain_files=attested["files"],
                 bwrap=bwrap["path"],
@@ -4913,6 +6093,7 @@ def comparator_payload(
                 memory_limit=memory_limit,
                 min_free_disk=min_free_disk,
                 nice=nice,
+                lean_threads=lean_threads,
                 store=store,
                 store_manifest=store_manifest,
                 store_fingerprint=store_fingerprint,
@@ -4964,6 +6145,8 @@ def admit_challenge_record(
             f"{record_path} does not hash to --challenge-record-sha256",
         )
     record = _challenge_record_content(record_bytes)
+    if record["schema_version"] == CHALLENGE_FILES_RECORD_SCHEMA:
+        return record, record_bytes, _admit_challenge_files(record_path, record)
     challenge_path = Path(record_path).parent / CHALLENGE_FILE
     problem = _private_file_problem(challenge_path)
     if problem:
@@ -4983,6 +6166,58 @@ def admit_challenge_record(
             f"{challenge_path} does not hash to the record's challenge_sha256",
         )
     return record, record_bytes, challenge_bytes
+
+
+def _admit_challenge_files(record_path: Path, record: dict[str, Any]) -> bytes:
+    """The export of a multi-file record, after every file it pins is checked; refuse otherwise.
+
+    Each file of challenge_files lies under CHALLENGE_FILES_DIR beside the
+    record, below directories that are not symlinks; it and the export,
+    CHALLENGE_EXPORT_FILE beside the record, must pass the file rules of
+    admit_challenge_record and hash to the record's digests. Returns the
+    export's bytes.
+    """
+
+    base = Path(record_path).parent
+    for relative, digest in sorted(record["challenge_files"].items()):
+        *parts, name = relative.split("/")
+        try:
+            directory = stable_directory_chain(base, (CHALLENGE_FILES_DIR, *parts))
+        except StableReadError as exc:
+            raise ComparatorRefusal(
+                "not_run", "challenge_unreadable", f"{relative}: {exc.kind}: {exc.detail}"
+            ) from exc
+        path = directory / name
+        problem = _private_file_problem(path)
+        if problem:
+            raise ComparatorRefusal("not_run", "challenge_unreadable", problem)
+        try:
+            data = stable_regular_file_bytes(path, max_bytes=CHALLENGE_SOURCE_MAX_BYTES)
+        except StableReadError as exc:
+            raise ComparatorRefusal(
+                "not_run", "challenge_unreadable", f"{path}: {exc.kind}: {exc.detail}"
+            ) from exc
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ComparatorRefusal(
+                "not_run", "challenge_mismatch", f"{path} does not hash to the record's digest"
+            )
+    export_path = base / CHALLENGE_EXPORT_FILE
+    problem = _private_file_problem(export_path)
+    if problem:
+        raise ComparatorRefusal("not_run", "challenge_unreadable", problem)
+    try:
+        export = stable_regular_file_bytes(export_path, max_bytes=COMPILED_MODULE_MAX_BYTES)
+    except StableReadError as exc:
+        raise ComparatorRefusal(
+            "not_run", "challenge_unreadable", f"{export_path}: {exc.kind}: {exc.detail}"
+        ) from exc
+    if hashlib.sha256(export).hexdigest() != record["export_sha256"]:
+        raise ComparatorRefusal(
+            "not_run",
+            "challenge_mismatch",
+            f"{export_path} does not hash to the record's export_sha256",
+        )
+    return export
 
 
 def _private_file_problem(path: Path) -> str:
@@ -5041,11 +6276,18 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
         raise invalid("the record is not JSON text") from exc
     if canonical != data:
         raise invalid("the record is not in the canonical form challenge-freeze writes")
-    if not isinstance(record, dict) or set(record) != CHALLENGE_RECORD_KEYS:
+    if isinstance(record, dict) and record.get("schema_version") == CHALLENGE_FILES_RECORD_SCHEMA:
+        if set(record) != CHALLENGE_FILES_RECORD_KEYS:
+            raise invalid(
+                "the record is not an object with exactly the keys of "
+                f"{CHALLENGE_FILES_RECORD_SCHEMA}"
+            )
+        _check_challenge_files(record, invalid)
+    elif not isinstance(record, dict) or set(record) != CHALLENGE_RECORD_KEYS:
         raise invalid(
             f"the record is not an object with exactly the keys of {CHALLENGE_RECORD_SCHEMA}"
         )
-    if record["schema_version"] != CHALLENGE_RECORD_SCHEMA:
+    elif record["schema_version"] != CHALLENGE_RECORD_SCHEMA:
         raise invalid(f"schema_version is not {CHALLENGE_RECORD_SCHEMA}")
     if record["challenge_module"] != CHALLENGE_MODULE:
         raise invalid(f"challenge_module is not {CHALLENGE_MODULE}")
@@ -5103,6 +6345,36 @@ def _challenge_record_content(data: bytes) -> dict[str, Any]:
             f"allowed_import_roots is not {', '.join(CORE_IMPORT_ROOTS)}, as a core workspace has"
         )
     return record
+
+
+def _check_challenge_files(
+    record: dict[str, Any], invalid: Callable[[str], ComparatorRefusal]
+) -> None:
+    """The files and the export a multi-file record pins, as challenge-freeze writes them.
+
+    challenge_files maps at most CHALLENGE_DIR_MAX_FILES relative POSIX paths
+    of .lean files, whose parts are Lean names, to sha256 digests, and holds
+    the root module's file; challenge_sha256 is files_digest() of it, and
+    export_sha256 is a sha256 digest.
+    """
+
+    files = record["challenge_files"]
+    if not isinstance(files, dict) or not 1 <= len(files) <= CHALLENGE_DIR_MAX_FILES:
+        raise invalid(
+            f"challenge_files is not an object of 1 to {CHALLENGE_DIR_MAX_FILES} files"
+        )
+    for relative, digest in files.items():
+        parts = relative[: -len(".lean")].split("/") if relative.endswith(".lean") else []
+        if not parts or not all(valid_lean_name(part) and "." not in part for part in parts):
+            raise invalid(f"challenge_files holds {relative!r}, not a relative path of a .lean file")
+        if not _is_sha256(digest):
+            raise invalid(f"challenge_files holds {relative!r} with a digest that is not sha256")
+    if f"{CHALLENGE_MODULE}.lean" not in files:
+        raise invalid(f"challenge_files does not hold the root module {CHALLENGE_MODULE}.lean")
+    if record["challenge_sha256"] != files_digest(files):
+        raise invalid("challenge_sha256 is not the digest of challenge_files")
+    if not _is_sha256(record["export_sha256"]):
+        raise invalid("export_sha256 is not 64 lowercase hex digits")
 
 
 def _check_mathlib_workspace(
@@ -5509,6 +6781,11 @@ def comparator_lakefile(
     store's manifest: the package takes the store's name and requires
     mathlib as the store does, so Lake finds the copied manifest current and
     the linked packages at their revisions (design D7).
+
+    allowNonModules = true: Lake 4.37 warns, for every job, about each import
+    of a module-system package such as Mathlib from a file without a module
+    header, and a solution of a few hundred files repeats that warning until
+    the log fills the disk.
     """
 
     modules = sorted(set(closure_modules))
@@ -5517,22 +6794,8 @@ def comparator_lakefile(
     def strings(names: list[str]) -> str:
         return ", ".join(json.dumps(name, ensure_ascii=False) for name in names)
 
-    if require is None:
-        head = 'name = "aas_comparator"\nversion = "0.1.0"\n\n'
-    else:
-        package, url, rev = require
-        head = (
-            f"name = {json.dumps(package, ensure_ascii=False)}\n"
-            'version = "0.1.0"\n'
-            "\n"
-            "[[require]]\n"
-            'name = "mathlib"\n'
-            f"git = {json.dumps(url, ensure_ascii=False)}\n"
-            f"rev = {json.dumps(rev, ensure_ascii=False)}\n"
-            "\n"
-        )
     return (
-        head
+        _comparator_lakefile_head(require)
         + "[[lean_lib]]\n"
         f"name = {json.dumps(CHALLENGE_MODULE)}\n"
         "\n"
@@ -5541,6 +6804,27 @@ def comparator_lakefile(
         f"roots = [{strings([COMPARATOR_SOLUTION_MODULE, *roots])}]\n"
         f"globs = [{strings([COMPARATOR_SOLUTION_MODULE, *modules])}]\n"
     )
+
+
+def _comparator_lakefile_head(require: tuple[str, str, str] | None) -> str:
+    """The package lines of a generated lakefile.toml, before its libraries (comparator_lakefile)."""
+
+    if require is None:
+        head = 'name = "aas_comparator"\nversion = "0.1.0"\nallowNonModules = true\n\n'
+    else:
+        package, url, rev = require
+        head = (
+            f"name = {json.dumps(package, ensure_ascii=False)}\n"
+            'version = "0.1.0"\n'
+            "allowNonModules = true\n"
+            "\n"
+            "[[require]]\n"
+            'name = "mathlib"\n'
+            f"git = {json.dumps(url, ensure_ascii=False)}\n"
+            f"rev = {json.dumps(rev, ensure_ascii=False)}\n"
+            "\n"
+        )
+    return head
 
 
 def comparator_solution_source(modules: list[str]) -> str:
@@ -5996,6 +7280,8 @@ def classify_comparator_run(
     stderr: str,
     phases: list[dict[str, Any]] | None,
     paranoid: bool,
+    *,
+    challenge_from_export: bool = False,
 ) -> tuple[str, str, str, dict[str, str] | None]:
     """Judge a finished lake comparator run: (status, rejection kind, detail, finding).
 
@@ -6010,7 +7296,7 @@ def classify_comparator_run(
     """
 
     status, kind, detail, finding = _comparator_judgment(
-        returncode, stdout, stderr, phases, paranoid
+        returncode, stdout, stderr, phases, paranoid, challenge_from_export=challenge_from_export
     )
     if status not in ("accepted", "rejected") or not phases:
         return status, kind, detail, finding
@@ -6038,6 +7324,8 @@ def _comparator_judgment(
     stderr: str,
     phases: list[dict[str, Any]] | None,
     paranoid: bool,
+    *,
+    challenge_from_export: bool = False,
 ) -> tuple[str, str, str, dict[str, str] | None]:
     """Judge a run from its exit code, its output and its phase log, before the OOM rule.
 
@@ -6104,8 +7392,15 @@ def _comparator_judgment(
             f"lake comparator could not start: {final or 'it gave no message'}",
         )
     steps = [(step["phase"], step["target"]) for step in phases]
+    # With --challenge-from-export, lake comparator neither builds nor exports
+    # the challenge, so those two steps are not in the log.
+    before = [
+        step
+        for step in _COMPARATOR_STEPS_BEFORE_KERNELS
+        if not (challenge_from_export and step[1] == CHALLENGE_MODULE)
+    ]
     kernels = [*(COMPARATOR_PARANOID_KERNELS if paranoid else ()), "leanchecker"]
-    expected = [*_COMPARATOR_STEPS_BEFORE_KERNELS, *(("kernel", kernel) for kernel in kernels)]
+    expected = [*before, *(("kernel", kernel) for kernel in kernels)]
     if returncode == 0:
         if steps != expected:
             return no_verdict(
@@ -6147,11 +7442,11 @@ def _comparator_judgment(
                 f"lake comparator failed with a message that is not a rejection: "
                 f"{final or 'it gave no message'}",
             )
-        if steps != list(_COMPARATOR_STEPS_BEFORE_KERNELS):
+        if steps != before:
             return no_verdict(
                 "inconsistent_run",
-                "lake comparator gave its judgment after steps other than the five before "
-                f"the kernels: {_comparator_steps_text(steps)}",
+                f"lake comparator gave its judgment after steps other than the {len(before)} "
+                f"before the kernels: {_comparator_steps_text(steps)}",
             )
         return "rejected", kind, detail, None
     phase, target = steps[failed]
@@ -6197,7 +7492,7 @@ def _comparator_judgment(
     if checker_rc == 0:
         rejecting = [
             COMPARATOR_KERNEL_NAMES[step["target"]]
-            for step in phases[len(_COMPARATOR_STEPS_BEFORE_KERNELS) :]
+            for step in phases[len(before) :]
             if step["rc"] != 0
         ]
         return no_verdict(
@@ -6413,7 +7708,11 @@ def _comparator_workspace(
         _comparator_store_layout(ws, context, created)
     else:
         _comparator_resolve_deps(ws, home, tmp, context)
-    _write_new_private_file(ws / f"{CHALLENGE_MODULE}.lean", context.challenge_bytes, created)
+    if context.challenge_from_export:
+        # lake comparator reads the export itself, outside the sandbox.
+        _write_new_private_file(run_dir / CHALLENGE_EXPORT_FILE, context.challenge_bytes, created)
+    else:
+        _write_new_private_file(ws / f"{CHALLENGE_MODULE}.lean", context.challenge_bytes, created)
     for relative, data in context.closure.items():
         *parts, name = relative.split("/")
         directory = ws
@@ -6536,7 +7835,9 @@ def _comparator_argv(
     scope of its own with that limit and no swap (D3). With --nice N, nice -n N
     lowers its priority. env -i gives it exactly
     PATH, HOME, TMPDIR, LANG and COMPARATOR_BWRAP, so no LEAN_*, LAKE_*,
-    ELAN_* or LD_* variable can choose another Lean for it.
+    ELAN_* or LD_* variable can choose another Lean for it; with
+    --lean-threads N it also gives LEAN_NUM_THREADS=N, which lake comparator
+    passes into the sandboxed build.
     """
 
     argv: list[str] = []
@@ -6564,6 +7865,7 @@ def _comparator_argv(
         f"HOME={workspace.home}",
         f"TMPDIR={workspace.tmp}",
         "LANG=C.UTF-8",
+        *([f"LEAN_NUM_THREADS={context.lean_threads}"] if context.lean_threads is not None else []),
         f"COMPARATOR_BWRAP={workspace.wrapper}",
         os.path.join(bin_dir, "lake"),
         "comparator",
@@ -6572,6 +7874,8 @@ def _comparator_argv(
     ]
     if context.paranoid:
         argv.append("--paranoid")
+    if context.challenge_from_export:
+        argv.append(f"--challenge-from-export={workspace.config.parent / CHALLENGE_EXPORT_FILE}")
     return argv
 
 
@@ -6641,7 +7945,12 @@ def _comparator_execute(
         stderr_tail=completed.stderr[-4000:],
     )
     status, kind, detail, finding = classify_comparator_run(
-        completed.returncode, completed.stdout, completed.stderr, phases, context.paranoid
+        completed.returncode,
+        completed.stdout,
+        completed.stderr,
+        phases,
+        context.paranoid,
+        challenge_from_export=context.challenge_from_export,
     )
     payload.update(
         ok=status == "accepted",
@@ -6750,7 +8059,13 @@ def _comparator_integrity(
     reasons = []
     if _comparator_sha256(context.record_path) != hashlib.sha256(context.record_bytes).hexdigest():
         reasons.append("the challenge record")
-    if _comparator_sha256(context.challenge_path) != context.record["challenge_sha256"]:
+    if context.challenge_from_export:
+        export_sha256 = context.record["export_sha256"]
+        if _comparator_sha256(context.challenge_path) != export_sha256:
+            reasons.append(CHALLENGE_EXPORT_FILE)
+        if _comparator_sha256(workspace.config.parent / CHALLENGE_EXPORT_FILE) != export_sha256:
+            reasons.append(f"the run's copy of {CHALLENGE_EXPORT_FILE}")
+    elif _comparator_sha256(context.challenge_path) != context.record["challenge_sha256"]:
         reasons.append(CHALLENGE_FILE)
     if _comparator_sha256(workspace.config) != workspace.config_sha256:
         reasons.append("comparator.json")
