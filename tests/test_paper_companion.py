@@ -270,6 +270,20 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(checks_by_name(out)["tex_filter"]["detail"],
                          "main.tex:6: tex-command-needs-review; main.tex:8: tex-license-comment-needs-review")
 
+    def test_authors_come_from_the_top_level_list_of_citation_cff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "CITATION.cff").write_text(
+                'cff-version: 1.2.0\nauthors:\n  - family-names: "Author"\n    given-names: "A."\n'
+                '# a comment\n  - family-names: Second\ntitle: "T"\npreferred-citation:\n  type: article\n'
+                '  authors:\n    - family-names: "Author"\n      given-names: "A."\n', encoding="utf-8")
+            self.assertEqual(pc.citation_authors(repo), "A. Author, Second")
+            (repo / "CITATION.cff").write_text('authors: [{given-names: "B.", family-names: "Flow"}]\n',
+                                               encoding="utf-8")
+            self.assertEqual(pc.citation_authors(repo), "B. Flow")
+            (repo / "CITATION.cff").write_text('title: "No authors"\n', encoding="utf-8")
+            self.assertEqual(pc.citation_authors(repo), "")
+
     def test_missing_lax_filter_is_not_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.make_repo(tmp)

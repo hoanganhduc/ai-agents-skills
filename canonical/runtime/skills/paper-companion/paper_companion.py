@@ -750,8 +750,14 @@ def citation_authors(repo: Path) -> str:
     if not path.is_file():
         return ""
     text = path.read_text(encoding="utf-8")
+    top = re.search(r"(?m)^authors:", text)
+    if top is None:
+        return ""
+    # Only the top-level list: preferred-citation has its own authors, which would repeat the names.
+    rest = text[top.end():]
+    end = re.search(r"(?m)^[^\s#-]", rest)
     names = []
-    for entry in re.split(r'(?m)^\s*-\s|\{', text.split("authors", 1)[-1])[1:]:
+    for entry in re.split(r'(?m)^\s*-\s|\{', rest[:end.start()] if end else rest)[1:]:
         given = re.search(r'"?given-names"?\s*:\s*"?([^"\n,]+)"?', entry)
         family = re.search(r'"?family-names"?\s*:\s*"?([^"\n,]+)"?', entry)
         if family:
