@@ -711,6 +711,68 @@ class SchemaTests(unittest.TestCase):
             self.assertTrue(list(validator.iter_errors({**data, "theorems": [bad]})))
 
 
+class PreviewInputTests(unittest.TestCase):
+    """What preview refuses before it builds anything, and what its build copies leave out."""
+
+    def test_a_used_work_directory_and_a_short_commit_are_refused_with_a_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            work = Path(tmp) / "work"
+            (work / "public").mkdir(parents=True)
+            base = ["preview", "--repo", str(repo), "--out", str(Path(tmp) / "out"), "--node-modules", tmp]
+            code, out = run(*base, "--work", str(work))
+            self.assertEqual(code, 2)
+            self.assertIn("not an empty directory", out["checks"][0]["detail"])
+            code, out = run(*base, "--commit", "abc1234")
+            self.assertEqual(code, 2)
+            self.assertIn("40 hexadecimal", out["checks"][0]["detail"])
+
+    def test_build_copies_leave_out_build_outputs_but_keep_a_shipped_bbl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = Path(tmp) / "paper"
+            (paper / "figures").mkdir(parents=True)
+            for name in ("main.tex", "main.aux", "main.log", "main.pdf", "main.bbl", "main.synctex.gz",
+                         "figures/plot.pdf", "figures/old.aux", "sec.tex"):
+                (paper / name).write_text("x\n", encoding="utf-8")
+            self.assertEqual(pc.build_outputs(paper), ["figures/old.aux", "main.aux", "main.log", "main.pdf",
+                                                       "main.synctex.gz"])
+            pc.copy_for_build(paper, Path(tmp) / "copy")
+            copied = sorted(p.relative_to(Path(tmp) / "copy").as_posix() for p in (Path(tmp) / "copy").rglob("*")
+                            if p.is_file())
+        self.assertEqual(copied, ["figures/plot.pdf", "main.bbl", "main.tex", "sec.tex"])
+
+    def test_the_build_date_is_the_commit_time_and_is_restored(self):
+        saved = {name: os.environ.pop(name, None) for name in ("SOURCE_DATE_EPOCH", "FORCE_SOURCE_DATE")}
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                with pc.source_date(repo) as epoch:
+                    self.assertEqual(epoch, "")
+                    self.assertNotIn("SOURCE_DATE_EPOCH", os.environ)
+                git("init", "-q", cwd=repo)
+                (repo / "a.txt").write_text("a\n", encoding="utf-8")
+                git("add", "a.txt", cwd=repo)
+                git("commit", "-q", "-m", "x", cwd=repo)
+                with pc.source_date(repo) as epoch:
+                    self.assertEqual(epoch, pc.commit_time(repo))
+                    self.assertTrue(epoch.isdigit())
+                    self.assertEqual((os.environ["SOURCE_DATE_EPOCH"], os.environ["FORCE_SOURCE_DATE"]), (epoch, "1"))
+                self.assertNotIn("SOURCE_DATE_EPOCH", os.environ)
+                self.assertNotIn("FORCE_SOURCE_DATE", os.environ)
+                os.environ["SOURCE_DATE_EPOCH"] = "12345"
+                with pc.source_date(repo) as epoch:
+                    self.assertEqual(epoch, "12345")
+                self.assertEqual(os.environ["SOURCE_DATE_EPOCH"], "12345")
+                self.assertNotIn("FORCE_SOURCE_DATE", os.environ)
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
 class InProcessTests(unittest.TestCase):
     def test_main_returns_the_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as out:

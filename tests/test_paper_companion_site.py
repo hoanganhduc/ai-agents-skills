@@ -299,6 +299,22 @@ VISUAL_AUX = r"""\newlabel{thm:main}{{1.1}{2}{}{theorem.1.1}{}}
 """
 
 
+class CompileProblemTests(unittest.TestCase):
+    def test_warnings_that_stop_a_build_and_warnings_that_do_not(self):
+        warnings = ["LaTeX's output still changed after 5 runs; the cross-references may be wrong",
+                    "BibTeX exited with status 2: I couldn't open database file refs.bib",
+                    "BibTeX exited with status 1",
+                    "BibTeX exited with status 1: Warning--empty journal in x",
+                    "BibTeX exited with status 12",
+                    "Biber exited with status 2: ERROR - x",
+                    "BibTeX was not run because refs.bib could not be found; the bibliography comes from the shipped main.bbl",
+                    "BibTeX was not run because refs.bib could not be found; the bibliography is missing",
+                    "makeindex is not installed, so the index was not built"]
+        fatal, notes = site_lean.compile_problems(warnings)
+        self.assertEqual(notes, [warnings[2], warnings[3], warnings[6]])
+        self.assertEqual(fatal, [warnings[0], warnings[1], warnings[4], warnings[5], warnings[7], warnings[8]])
+
+
 class VisualTests(unittest.TestCase):
     def paper(self, tmp: str) -> Path:
         paper = Path(tmp) / "paper"

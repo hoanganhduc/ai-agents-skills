@@ -29,6 +29,7 @@ a command that this version does not implement.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -723,12 +724,41 @@ def highlight(code: dict[str, str], node_modules: Path, work: Path, timeout: int
     return json.loads(target.read_text(encoding="utf-8"))
 
 
+# What LaTeX and its tools write next to the source. A copy of paper/ for a build leaves these out, and the
+# PDF of the top-level file, so that a build never reads an old .aux or ends with an old PDF; compile_tree asks
+# its caller for this. A .bbl stays, since a paper may ship it instead of its .bib.
+BUILD_OUTPUTS = (".aux", ".log", ".out", ".toc", ".lof", ".lot", ".fls", ".fdb_latexmk", ".synctex.gz",
+                 ".blg", ".bcf", ".run.xml", ".xdv", ".dvi", ".idx", ".ilg")
+
+
+def build_outputs(paper: Path) -> list[str]:
+    """The files of paper/ a build copy leaves out, relative to paper/: build outputs, and the PDF of each
+    top-level .tex file."""
+    roots = {p.stem for p in paper.glob("*.tex")} if paper.is_dir() else set()
+    found = []
+    for path in sorted(paper.rglob("*")) if paper.is_dir() else []:
+        rel = path.relative_to(paper)
+        if path.is_file() and (path.name.endswith(BUILD_OUTPUTS)
+                               or (len(rel.parts) == 1 and path.suffix == ".pdf" and path.stem in roots)):
+            found.append(rel.as_posix())
+    return found
+
+
+def copy_for_build(paper: Path, target: Path) -> None:
+    """Copy paper/ to target without the files build_outputs names."""
+    skip = set(build_outputs(paper))
+    shutil.copytree(paper, target, symlinks=False,
+                    ignore=lambda directory, names: [n for n in names
+                                                     if (Path(directory) / n).relative_to(paper).as_posix() in skip])
+
+
 def public_paper(paper: Path, target: Path) -> list[str]:
-    """Copy the paper with every .tex file replaced by the TeX filter's public text; the refusals."""
+    """Copy the paper, without build outputs, with every .tex file replaced by the TeX filter's public text;
+    the refusals."""
     tex_filter = load_tex_filter()
     if tex_filter is None:
         return ["the lax-formalization runtime (tex_sanitize.py) is not installed"]
-    shutil.copytree(paper, target, symlinks=False)
+    copy_for_build(paper, target)
     refused = []
     for tex in sorted(target.rglob("*.tex")):
         name = tex.relative_to(target).as_posix()
@@ -763,6 +793,35 @@ def citation_authors(repo: Path) -> str:
         if family:
             names.append(f"{given.group(1).strip()} {family.group(1).strip()}" if given else family.group(1).strip())
     return ", ".join(names)
+
+
+@contextlib.contextmanager
+def source_date(repo: Path):
+    """For the builds inside the block, the PDF's dates, \\today included, are those of the HEAD commit, so
+    that builds of one commit agree: SOURCE_DATE_EPOCH, unless already set, and FORCE_SOURCE_DATE. Both are
+    restored after the block. Yields the epoch, or "" when there is no commit."""
+    saved = {name: os.environ.get(name) for name in ("SOURCE_DATE_EPOCH", "FORCE_SOURCE_DATE")}
+    epoch = saved["SOURCE_DATE_EPOCH"] or commit_time(repo)
+    if epoch:
+        os.environ["SOURCE_DATE_EPOCH"], os.environ["FORCE_SOURCE_DATE"] = epoch, "1"
+    try:
+        yield epoch
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def commit_time(repo: Path) -> str:
+    """The time of the repository's HEAD commit in seconds since the epoch, or "" without one."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%ct"], capture_output=True, text=True,
+                             encoding="utf-8", timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out if out.isdigit() else ""
 
 
 def git_source(repo: Path) -> tuple[str, str]:
@@ -975,6 +1034,12 @@ def cmd_preview(args: argparse.Namespace) -> int:
     out = Path(args.out).absolute()
     if out.exists() or out.is_symlink():
         return usage_error("preview", f"{out} exists; give a new directory")
+    work_dir = Path(args.work).absolute() if args.work else None
+    if work_dir is not None and (work_dir.is_symlink() or (work_dir.exists() and (not work_dir.is_dir()
+                                                                                    or any(work_dir.iterdir())))):
+        return usage_error("preview", f"{work_dir} exists and is not an empty directory; give a new or empty one")
+    if args.commit and not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+        return usage_error("preview", "--commit must be a full commit: 40 hexadecimal characters")
     lean_bin, node_modules = (Path(args.lean_bin) if args.lean_bin else None), Path(args.node_modules)
     facts_file = None
     if args.facts:
@@ -997,8 +1062,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
         return usage_error("preview", "Graphviz (dot) is not on PATH; the visual view draws its map with it")
     verification = None
     if args.verification:
-        verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
-        if verification.get("schema_version") != VERIFICATION_SCHEMA:
+        try:
+            verification = json.loads(Path(args.verification).read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError) as error:
+            return usage_error("preview", f"the verification record cannot be read: {error}")
+        if not isinstance(verification, dict) or verification.get("schema_version") != VERIFICATION_SCHEMA:
             return usage_error("preview", f"the verification record is not {VERIFICATION_SCHEMA}")
         if verification.get("content", {}).get("fingerprint") != content_fingerprint(repo):
             return usage_error("preview", "the verification record belongs to other Lean content")
@@ -1018,9 +1086,14 @@ def cmd_preview(args: argparse.Namespace) -> int:
         return usage_error("preview", why)
     roots = [root]
     checks: list[Check] = []
-    with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch:
-        work = Path(args.work).absolute() if args.work else Path(scratch)
+    with tempfile.TemporaryDirectory(prefix="paper-companion-") as scratch, source_date(repo) as epoch:
+        work = work_dir or Path(scratch)
         work.mkdir(parents=True, exist_ok=True)
+        checks.append(Check("build_date", "pass" if epoch else "warn",
+                            f"SOURCE_DATE_EPOCH={epoch}" if epoch else "no commit: the PDF carries the time of the build"))
+        left_out = build_outputs(paper)
+        if left_out:
+            checks.append(Check("build_outputs", "warn", "left out of the builds: " + ", ".join(left_out)))
         refused = public_paper(paper, work / "public")
         checks.append(Check("tex_filter", "fail" if refused else "pass", "; ".join(refused) or "every file accepted"))
         if refused:
@@ -1028,16 +1101,22 @@ def cmd_preview(args: argparse.Namespace) -> int:
             return 1
         try:
             positions = site_lean.mark_positions(work / "public", roots[0], work / "positions", compile_tree)
-            shutil.copytree(paper, work / "author", symlinks=False)
+            copy_for_build(paper, work / "author")
             author = compile_tree(str(work / "author"), roots[0])
             if author.returncode != 0 or not author.pdf_path:
                 raise ValueError(f"the author's build failed: {author.latex_output[-1500:]}")
+            fatal, said = site_lean.compile_problems(author.warnings)
+            if fatal:
+                raise ValueError(f"the author's build: {'; '.join(fatal)}")
             differing = site_lean.differing_pages(Path(positions["pdf"]), Path(author.pdf_path), work)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             checks.append(Check("positions", "fail", str(error)))
             emit(Report("preview", "fail", checks))
             return 1
         checks.append(Check("positions", "pass", f"{len(positions['marks'])} marked passages on {positions['pages']} pages"))
+        notes = positions["compile_notes"] + [w for w in said if w not in positions["compile_notes"]]
+        if notes:
+            checks.append(Check("compile_notes", "warn", "; ".join(notes)))
         checks.append(Check("marks_change_nothing", "fail" if positions["differing_pages"] else "pass",
                             f"pages that differ with marks: {positions['differing_pages'] or 'none'}"))
         checks.append(Check("public_matches_author", "fail" if differing else "pass",

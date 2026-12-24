@@ -434,6 +434,22 @@ def differing_pages(first: Path, second: Path, work: Path) -> list[int]:
     return differing
 
 
+def compile_problems(warnings: list[str]) -> tuple[list[str], list[str]]:
+    """The warnings of compile_tree that stop a build, and those that only say how it went.
+
+    A build stops when LaTeX did not converge, when a bibliography or index tool is missing or failed, or when
+    the bibliography is missing. A bibliography taken from a shipped .bbl because the .bib is absent, and
+    BibTeX's status 1, which means warnings only, do not stop it.
+    """
+    fatal, notes = [], []
+    for warning in warnings:
+        if "comes from the shipped" in warning or re.match(r"BibTeX exited with status 1(?::|$)", warning):
+            notes.append(warning)
+        else:
+            fatal.append(warning)
+    return fatal, notes
+
+
 def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
     """Compile the paper with and without marks and return the positions of its marked passages.
 
@@ -444,11 +460,15 @@ def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
     marked_dir, plain_dir = work / "marked", work / "plain"
     marks = copy_paper(paper, marked_dir, marked=True, root=root)
     copy_paper(paper, plain_dir, marked=False, root=root)
-    pdfs = {}
+    pdfs, notes = {}, []
     for name, directory in (("marked", marked_dir), ("plain", plain_dir)):
         result = compile_tree(str(directory), root)
         if result.returncode != 0 or not result.pdf_path:
             raise ValueError(f"the {name} build failed: {result.latex_output[-1500:]}")
+        fatal, said = compile_problems(result.warnings)
+        if fatal:
+            raise ValueError(f"the {name} build: {'; '.join(fatal)}")
+        notes += [w for w in said if w not in notes]
         pdfs[name] = Path(result.pdf_path)
     geometry = read_positions((marked_dir / (root[:-4] + ".aux")).read_text(encoding="utf-8", errors="replace"), marks)
     missing = [mark.number for mark in marks if not mark.begin or not mark.end]
@@ -471,4 +491,5 @@ def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
         "differing_pages": differing,
         "pdf": str(pdfs["plain"]),
         "marks": [mark.__dict__ for mark in marks],
+        "compile_notes": notes,
     }
