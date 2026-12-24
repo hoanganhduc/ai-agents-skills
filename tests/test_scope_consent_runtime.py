@@ -354,9 +354,9 @@ class HostRendererTests(unittest.TestCase):
         # A plain prefix also matches the bare command; for one word it would
         # also match longer program names ("at" would match "atop").
         rules = SC.render_host_rules("grok", HOME, platform="linux")["rules"]
-        for expected in ("Bash(git push)", "Bash(git push *)", "Bash(gh pr merge)", "Bash(at *)", "Bash(scp *)"):
+        for expected in ("Bash(git rebase)", "Bash(git rebase *)", "Bash(gh pr merge)", "Bash(at *)", "Bash(crontab *)"):
             self.assertIn(expected, rules)
-        for absent in ("Bash(at)", "Bash(scp)", "Bash(nohup)", "Bash(crontab)"):
+        for absent in ("Bash(at)", "Bash(systemctl)", "Bash(disown)", "Bash(crontab)"):
             self.assertNotIn(absent, rules)
 
     def test_codewhale_block(self) -> None:
@@ -516,7 +516,7 @@ class PackagedGroupTests(unittest.TestCase):
     def test_each_group_reaches_claude(self) -> None:
         rules = SC.rules_for("claude", HOME)
         for expected in (
-            "Bash(git commit *)",
+            "Bash(git rebase *)",
             "Bash(git reset --hard *)",
             "Bash(gh pr merge *)",
             "Bash(*run_send_email.sh send *)",
@@ -529,7 +529,7 @@ class PackagedGroupTests(unittest.TestCase):
             "Bash(*run_cal.sh update *)",
             "Bash(*run_cal.sh * --send*)",
             "Bash(twine upload *)",
-            "Bash(scp *)",
+            "Bash(npm publish *)",
             "Artifact",
             "mcp__claude-artifacts__publish_version",
             "mcp__claude-artifacts__publish_files",
@@ -541,7 +541,7 @@ class PackagedGroupTests(unittest.TestCase):
             "Bash(sudo npm install -g *)",
             "Bash(sudo apt-get install *)",
             "Bash(cargo uninstall *)",
-            "Bash(nohup *)",
+            "Bash(systemctl *)",
             "Bash(crontab *)",
             "Bash(at *)",
             "Edit(~/.claude/settings.json)",
@@ -867,7 +867,7 @@ class DoctorTests(unittest.TestCase):
         user = {
             "permissions": {
                 "allow": ["Bash(ls *)"],
-                "ask": ["Bash(git push *)", *self.claude_rules[:5]],
+                "ask": ["Bash(git rebase *)", *self.claude_rules[:5]],
                 "deny": ["Read(./.env)"],
             },
             "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo done"}]}]},
@@ -890,7 +890,7 @@ class DoctorTests(unittest.TestCase):
         self.write(".config/opencode/opencode.json", '{"provider": {"key": "OPENCODE-DOCTOR-CANARY"}}\n')
         owned = [
             {"file": str(settings), "json_path": ["permissions", "ask"], "value": value,
-             "existed_before": value == "Bash(git push *)", "user_removed": False}
+             "existed_before": value == "Bash(git rebase *)", "user_removed": False}
             for value in self.claude_rules[:8]
         ]
         state = {
@@ -933,7 +933,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(rules["present"], 5)
         self.assertEqual(rules["expected"], len(self.claude_rules))
         self.assertEqual(rules["missing"], self.claude_rules[5:])
-        # The user's own "Bash(git push *)" was there first, so it is never listed.
+        # The user's own "Bash(git rebase *)" was there first, so it is never listed.
         self.assertEqual(rules["owned_removed"], self.claude_rules[5:8])
         self.assertEqual(rules["ownership_record"], "present")
 
@@ -1111,11 +1111,11 @@ class CommandLineTests(unittest.TestCase):
         opencode = run_cli(self.home, "snippet", "opencode")
         self.assertEqual(opencode.returncode, 0, opencode.stderr)
         v2, v1 = snippet_json_sections(opencode.stdout)
-        self.assertIn({"action": "shell", "resource": "git push *", "effect": "ask"}, v2["permissions"])
-        self.assertEqual(v1["permission"]["bash"]["git push"], "ask")
+        self.assertIn({"action": "shell", "resource": "git rebase *", "effect": "ask"}, v2["permissions"])
+        self.assertEqual(v1["permission"]["bash"]["git rebase"], "ask")
         kimi = run_cli(self.home, "snippet", "kimi")
         self.assertEqual(kimi.returncode, 0, kimi.stderr)
-        self.assertIn('pattern = "Bash(git push{, *{,/**}})"', kimi.stdout)
+        self.assertIn('pattern = "Bash(git rebase{, *{,/**}})"', kimi.stdout)
 
     def test_doctor_with_root(self) -> None:
         (self.home / ".claude").mkdir()
