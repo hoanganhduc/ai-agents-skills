@@ -403,6 +403,54 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(problems, ["lem:parity is a label of kind equation in the .aux file, not of the lemma "
                                     "it stands in"])
 
+    def test_pages_are_read_back_against_the_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = self.paper(tmp)
+            found = site_visual.extract(paper, "main.tex")
+            visual = Path(tmp) / "records"
+            visual.mkdir()
+            for kind, data in site_visual.records(found).items():
+                (visual / f"{kind}.json").write_text(json.dumps(data), encoding="utf-8")
+            meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+            verification = {"run": {"where": "github-actions", "commit": "d" * 40},
+                            "theorems": [{"lean_name": "Paper.main", "checks": [
+                                {"check": "build", "result": "passed"},
+                                {"check": "comparator", "result": "rejected", "reason": "statement_mismatch"}]}]}
+            review = {"Paper.main": "pending"}
+            out = Path(tmp) / "site"
+            site_visual.write_pages(out, found=found, aux=site_visual.read_aux(VISUAL_AUX), done={}, failed={},
+                                    marks=[], meta=meta, verification=verification, review=review)
+            info = {"kind": "theorem", "signature": "Paper.main : True"}
+            code = {"sig:Paper.main": '<pre class="shiki github-light sh0" tabindex="0"><code>'
+                                      '<span class="line">theorem Paper.main : True</span></code></pre>'}
+            mark = {"number": 1, "name": "Paper.main", "regions": [{"page": 2}], "file": "main.tex",
+                    "begin_line": 10, "end_line": 14}
+            (out / "lean").mkdir()
+            (out / "lean/index.html").write_text(
+                '<ol class="cards">' + site_build.card(mark, info, code, meta, verification, review) + "</ol>",
+                encoding="utf-8")
+            args = (out, visual, paper, "main.tex", {"Paper.main": info}, verification, review)
+            self.assertEqual(site_visual.pages_against_records(*args), [])
+            self.assertIn('<span class="badge lean">Lean, check failed</span>',
+                          (out / "visual/r/thm~3a~main/index.html").read_text(encoding="utf-8"))
+            digest = next(r["tex_sha256"] for r in json.loads((visual / "items.json").read_text(encoding="utf-8"))["records"]
+                          if r["id"] == "def:x")
+            for path, old, new in (
+                    ("visual/r/def~3a~x/index.html", f"<code>{digest}</code>", f"<code>{'0' * 64}</code>"),
+                    ("visual/r/thm~3a~main/index.html", "Lean, check failed", "Lean"),
+                    ("visual/r/lem~3a~parity/index.html", "Odd and even.", "Odd and odd."),
+                    ("lean/index.html", "Build: passed", "Build: skipped"),
+                    ("lean/index.html", "theorem Paper.main : True", "theorem Paper.main : False")):
+                page = out / path
+                page.write_text(page.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+            problems = site_visual.pages_against_records(*args)
+        self.assertEqual(problems, [
+            "thm:main: the page shows the badge 'Lean', the records give 'Lean, check failed'",
+            "lem:parity: the statement shown as LaTeX differs from the paper",
+            "def:x: the sha256 of the quoted statement differs from companion/visual/",
+            "/lean/ card of Paper.main: it does not show the recorded checks",
+            "/lean/ card of Paper.main: its statement differs from the facts of the build"])
+
     def test_records_show_what_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             paper = self.paper(tmp)

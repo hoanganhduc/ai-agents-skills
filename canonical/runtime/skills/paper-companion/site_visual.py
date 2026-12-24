@@ -914,3 +914,129 @@ def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], fail
             item_page(item, found, aux, done, failed, marks, meta, verification, review))
     put("visual/checks/index.html", checks_page(found, failed, meta, verification, review))
     return written
+
+
+# Reading the written pages back. The site is built and checked by the pinned code of ai-agents-skills; this check
+# compares what the pages show with the records on disk, so that a page that differs from them, by a fault of the
+# builder or by a later change of the files, fails the build.
+SOURCE_BLOCK = re.compile(r'<details class="tex-source"><summary>TeX source of the (statement|proof)</summary>'
+                          r'<p class="facts">paper/([^<]+?), lines (\d+)–(\d+).*?sha256 of these lines: '
+                          r'<code>([0-9a-f]{64})</code></p><pre><code>(.*?)</code></pre></details>', re.S)
+RESULT_LINK = re.compile(r'<a class="result env-[^"]*" href="r/([^"/]+)/index\.html">(.*?)</a>', re.S)
+LEAN_BADGE = re.compile(r'<span class="badge lean">([^<]*)</span>')
+RESULT_CARD = re.compile(r'<li class="lean-card"><a class="card-name"[^>]*>([^<]*)</a>'
+                         r'<ul class="card-checks">(.*?)</ul>', re.S)
+CARD_NAME = re.compile(r'<(?:a|span) class="card-name"[^>]*>([^<]*)</(?:a|span)>')
+CARD_CHECKS = re.compile(r'<ul class="card-checks">(.*?)</ul>', re.S)
+CARD_CODE = re.compile(r'<pre class="shiki[^"]*"[^>]*><code>(.*?)</code></pre>', re.S)
+LIST_ITEM = re.compile(r"<li>(.*?)</li>", re.S)
+FALLBACK = re.compile(r'<div class="fallback"><p class="note">This (statement|proof) could not be shown as HTML'
+                      r'.*?</p><pre><code>(.*?)</code></pre></div>', re.S)
+TAG = re.compile(r"<[^>]+>")
+
+
+def expected_badge(names: list[str], verification: dict | None, review: dict) -> str:
+    """The badge the checks page defines for a result with these Lean names, derived from the records:
+    "Lean, check failed" when a check failed or the comparator rejected the proof; "Lean" when every recorded
+    check passed and the author accepted the comparison; "Lean, partial" otherwise; empty without names."""
+    if not names:
+        return ""
+    theorems = {t["lean_name"]: t for t in (verification or {}).get("theorems", [])}
+    results = [c["result"] for name in names for c in theorems.get(name, {}).get("checks", [])]
+    if "failed" in results or "rejected" in results:
+        return "Lean, check failed"
+    if all(theorems.get(name, {}).get("checks") and review.get(name) == "accepted"
+           and all(c["result"] in ("passed", "accepted") for c in theorems[name]["checks"]) for name in names):
+        return "Lean"
+    return "Lean, partial"
+
+
+def _shown(fragment: str) -> str:
+    return html.unescape(TAG.sub("", fragment))
+
+
+def _fact(facts: dict, name: str) -> dict | None:
+    if name in facts:
+        return facts[name]
+    for info in facts.values():
+        for declaration in info.get("declarations", []) if info.get("kind") == "module" else []:
+            if declaration.get("name") == name:
+                return declaration
+    return None
+
+
+def pages_against_records(site: Path, visual: Path, public: Path, root: str, facts: dict,
+                          verification: dict | None, review: dict) -> list[str]:
+    """Read the written pages back and list where they differ from the records: the badge of every result on
+    the map and on its page; every quoted TeX passage, in its source block or shown as LaTeX because it could
+    not be shown as HTML, against the filtered paper in ``public`` (top-level file ``root``) and the sha256 in
+    companion/visual/ (``visual``); the check results of every Lean card against verification.json and
+    correspondence.json; the statement on every card of /lean/ against the facts of the build. A passage shown
+    as HTML is checked through its quoted source only. An empty list means that the pages agree with the
+    records."""
+    problems: list[str] = []
+    extracted = {item.id: item for item in extract(public, root)["items"]}
+    items = json.loads((visual / "items.json").read_text(encoding="utf-8"))["records"]
+    proofs = {s["item"]: s["tex_sha256"]
+              for s in json.loads((visual / "steps.json").read_text(encoding="utf-8"))["records"]}
+    boxes = {m.group(1): (LEAN_BADGE.search(m.group(2)) or [None, ""])[1]
+             for m in RESULT_LINK.finditer((site / "visual" / "index.html").read_text(encoding="utf-8"))}
+    for record in items:
+        rid, directory = record["id"], result_dir(record["id"])
+        page_path = site / "visual" / "r" / directory / "index.html"
+        if not page_path.is_file():
+            problems.append(f"{rid}: no page")
+            continue
+        page = page_path.read_text(encoding="utf-8")
+        expected = expected_badge(record.get("lean_names", []), verification, review)
+        shown = LEAN_BADGE.search(page)
+        if (shown.group(1) if shown else "") != expected:
+            problems.append(f"{rid}: the page shows the badge {shown.group(1) if shown else 'none'!r}, "
+                            f"the records give {expected or 'none'!r}")
+        if directory not in boxes:
+            problems.append(f"{rid}: not on the map")
+        elif boxes[directory] != expected:
+            problems.append(f"{rid}: the map shows the badge {boxes[directory] or 'none'!r}, "
+                            f"the records give {expected or 'none'!r}")
+        quoted = {m.group(1): m for m in SOURCE_BLOCK.finditer(page)}
+        wanted = {"statement": record["tex_sha256"], **({"proof": proofs[rid]} if rid in proofs else {})}
+        for part, digest in wanted.items():
+            block = quoted.get(part)
+            if block is None:
+                problems.append(f"{rid}: the {part} is not quoted")
+                continue
+            file, first, last = block.group(2), int(block.group(3)), int(block.group(4))
+            path = public / file
+            lines = path.read_text(encoding="utf-8").split("\n")[first - 1:last] if path.is_file() else []
+            if html.unescape(block.group(6)) != "\n".join(lines):
+                problems.append(f"{rid}: the quoted {part} differs from paper/{file}, lines {first}–{last}")
+            if block.group(5) != span_digest(lines) or span_digest(lines) != digest:
+                problems.append(f"{rid}: the sha256 of the quoted {part} differs from companion/visual/")
+        item = extracted.get(rid)
+        for shown_tex in FALLBACK.finditer(page):
+            part = shown_tex.group(1)
+            tex = "" if item is None else item.tex if part == "statement" else (item.proof or {}).get("tex", "")
+            if html.unescape(shown_tex.group(2)) != tex.strip():
+                problems.append(f"{rid}: the {part} shown as LaTeX differs from the paper")
+        for card in RESULT_CARD.finditer(page):
+            name = html.unescape(card.group(1))
+            if [_shown(li) for li in LIST_ITEM.findall(card.group(2))] != site_build.check_lines(
+                    name, verification, review):
+                problems.append(f"{rid}: the card of {name} does not show the recorded checks")
+    lean_page = site / "lean" / "index.html"
+    for chunk in lean_page.read_text(encoding="utf-8").split('<li class="card ')[1:] if lean_page.is_file() else []:
+        named = CARD_NAME.search(chunk)
+        name = html.unescape(named.group(1)) if named else "?"
+        checks = CARD_CHECKS.search(chunk)
+        if checks is None or [_shown(li) for li in LIST_ITEM.findall(checks.group(1))] != site_build.check_lines(
+                name, verification, review):
+            problems.append(f"/lean/ card of {name}: it does not show the recorded checks")
+        info = _fact(facts, name)
+        if info is None or info.get("kind") in ("module", "missing", None):
+            continue
+        keyword = info["kind"] if info["kind"] in ("theorem", "def", "axiom", "opaque", "inductive") else ""
+        code = CARD_CODE.search(chunk)
+        if code is None or " ".join(_shown(code.group(1)).split()) != " ".join(
+                f"{keyword} {info.get('signature', '')}".split()):
+            problems.append(f"/lean/ card of {name}: its statement differs from the facts of the build")
+    return problems

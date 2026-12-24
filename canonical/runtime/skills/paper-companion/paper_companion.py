@@ -1226,6 +1226,12 @@ def cmd_preview(args: argparse.Namespace) -> int:
                                            marks=positions["marks"], meta=meta, verification=verification,
                                            review=review, svg=svg, arrows=arrows)
         checks.append(Check("site", "pass", f"{len(written)} files in {out}"))
+        mismatches = site_visual.pages_against_records(out, repo / "companion" / "visual", work / "public", roots[0],
+                                                       facts, verification, review)
+        more = f"; and {len(mismatches) - 20} more" if len(mismatches) > 20 else ""
+        checks.append(Check("pages_match_records", "fail" if mismatches else "pass",
+                            "; ".join(mismatches[:20]) + more if mismatches else
+                            "badges, check results, quoted TeX and Lean statements agree with the records"))
         checks.append(Check("verification", "pass" if verification else "warn",
                             "record given" if verification else "no verification record: cards say the checks did not run"))
     status = overall(checks)

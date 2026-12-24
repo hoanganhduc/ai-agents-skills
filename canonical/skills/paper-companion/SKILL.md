@@ -154,6 +154,13 @@ built with the toolchain whose `bin` is BIN. In order, it:
   sha256, the Lean names marked in the statement with their checks, the proof,
   and the references taken from `\ref`, marked as not checked), and a page
   that says what was checked.
+- reads the written pages back and compares them with the records on disk
+  (`pages_match_records`): the badge of every result, on the map and on its
+  page, with `verification.json` and `correspondence.json`; every quoted TeX
+  passage with the filtered paper and the sha256 in `companion/visual/`; the
+  check results and the statement of every Lean card with `verification.json`
+  and the facts of the build. A passage shown as HTML is checked through its
+  quoted source.
 
 Without `--verification`, the cards of the main theorems say that the checks
 did not run, and the visual labels say `Lean, partial`.
