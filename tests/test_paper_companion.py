@@ -100,8 +100,11 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("pages: write", deploy)
         self.assertNotIn("checkout", deploy)
         verify = (workflows / "verify-lean.yml").read_text(encoding="utf-8")
-        for needle in ("name: verify-lean-results", "lean-checks --repo . --lean-bin", "--out results"):
+        for needle in ("name: verify-lean-results", "lean-checks --repo . --lean-bin", "--out results",
+                       "--mathlib-cache"):
             self.assertIn(needle, verify)
+        # No step runs Lake itself: lean-checks fetches Mathlib's files only after checking what Lake reads.
+        self.assertNotRegex(verify, r"(?m)^(?![ \t]*#).*\blake\b")
         self.assertIn("--out results", (workflows / "comparator.yml").read_text(encoding="utf-8"))
 
     def test_readme_keeps_the_credit_block(self):
@@ -434,6 +437,8 @@ class ResultsTests(unittest.TestCase):
             "names": {"ExamplePaper.mainTheorem": {"axiom-audit": passed, "kernel-check": passed},
                       # A declaration of a marked module: lean-checks records its own results.
                       "ExamplePaper.member": {"axiom-audit": passed, "kernel-check": passed},
+                      # A name Lean prints with a letter outside ASCII.
+                      "ExamplePaper.α_le": {"axiom-audit": passed, "kernel-check": passed},
                       "ExamplePaper.helper": {"axiom-audit": {"result": "not checked individually", "reason":
                                                               "a private declaration, which the audit cannot name"},
                                               "kernel-check": passed}},
@@ -479,10 +484,11 @@ class ResultsTests(unittest.TestCase):
                 {"check": "sorry", "result": "passed"},
                 {"check": "axiom-audit", "result": "not checked individually",
                  "reason": "a private declaration, which the audit cannot name"},
-                {"check": "kernel-check", "result": "passed"}]}, {"lean_name": "ExamplePaper.member", "checks": [
-                {"check": "scan", "result": "passed"}, {"check": "build", "result": "passed"},
-                {"check": "sorry", "result": "passed"}, {"check": "axiom-audit", "result": "passed"},
-                {"check": "kernel-check", "result": "passed"}]}])
+                {"check": "kernel-check", "result": "passed"}]}, *({"lean_name": name, "checks": [
+                    {"check": "scan", "result": "passed"}, {"check": "build", "result": "passed"},
+                    {"check": "sorry", "result": "passed"}, {"check": "axiom-audit", "result": "passed"},
+                    {"check": "kernel-check", "result": "passed"}]} for name in ("ExamplePaper.member",
+                                                                                 "ExamplePaper.α_le"))])
             self.assertEqual(record["unchecked_declarations"], ["ExamplePaper.hidden"])
             self.assertNotIn("/x/receipt.json", json.dumps(record), "only a bounded summary of the comparator is kept")
             try:
@@ -680,7 +686,7 @@ class AssembleInputTests(unittest.TestCase):
             if item.is_file():
                 item.chmod(0o600)
         shutil.rmtree(local)
-        # Without a clean checkout at the pinned commit, only --fetch gets the dependency.
+        # Without a checkout at the pinned commit, only --fetch gets the dependency.
         code, out = self._assemble()
         self.assertEqual(code, 1)
         self.assertIn("--fetch", out["checks"][-1]["detail"])
@@ -772,6 +778,13 @@ class SchemaTests(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["$schema"], "https://json-schema.org/draft/2020-12/schema")
 
+    def test_a_declaration_name_may_hold_any_letter_lean_prints(self):
+        data = json.loads((RUNTIME / "schemas/verification.v1.schema.json").read_text(encoding="utf-8"))
+        pattern = data["$defs"]["declaration"]["properties"]["lean_name"]["pattern"]
+        for name in ("Paper.α_le", "Kempe.φ'", "Paper.«term_≺_»"):
+            self.assertRegex(name, pattern)
+        self.assertNotRegex("two words", pattern)
+
     def test_correspondence_schema_matches_the_runtime(self):
         try:
             from jsonschema import Draft202012Validator
@@ -826,6 +839,10 @@ class PreviewInputTests(unittest.TestCase):
             code, out = run("interactions", "--site", tmp, "--browser", "no-such-browser-here")
             self.assertEqual(code, 2)
             self.assertIn("not a browser on this machine", out["checks"][0]["detail"])
+            # A program that is no browser starts and stops at once: the checks did not run.
+            code, out = run("interactions", "--site", tmp, "--browser", sys.executable)
+            self.assertEqual((code, out["status"]), (1, "incomplete"))
+            self.assertEqual([(c["name"], c["status"]) for c in out["checks"]], [("browser", "not_run")])
 
     def test_build_copies_leave_out_build_outputs_but_keep_a_shipped_bbl(self):
         with tempfile.TemporaryDirectory() as tmp:

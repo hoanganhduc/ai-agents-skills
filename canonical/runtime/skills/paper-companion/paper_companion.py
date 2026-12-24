@@ -25,9 +25,11 @@ Pages site. This first version has these commands:
   trusted Mathlib store does not hold, each at the commit lake-manifest.json
   pins, under its module path.
 
-Every command prints one JSON object. Exit codes: 0 when nothing failed (and,
-for ``ready``, when every item passed), 1 otherwise, 2 for a usage error, 3 for
-a command that this version does not implement.
+Every command prints one JSON object. Exit codes: 0 when nothing failed (for
+``ready``, when every item passed; for ``lean-checks``, ``judge``, ``facts`` and
+``interactions``, when every check passed, so a check that did not run also
+exits 1), 1 otherwise, 2 for a usage error, 3 for a command that this version
+does not implement.
 """
 
 from __future__ import annotations
@@ -666,8 +668,11 @@ def git_output(*args: str, cwd: Path) -> str:
 def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
     """The source tree of a pinned git dependency at its pinned commit; raise ValueError otherwise.
 
-    .lake/packages/<name> is used when it is a clean git work tree at the pinned
-    commit. Otherwise, with ``fetch_root``, the commit is fetched there, shallow.
+    .lake/packages/<name> is used when its HEAD is the pinned commit: its files are
+    read from that commit's objects, so its work tree does not count, and no
+    `git status` runs there, which would run commands a checkout's own git
+    configuration names. Otherwise, with ``fetch_root``, the commit is fetched
+    there, shallow.
     """
     rev, url, name = entry.get("rev", ""), entry.get("url", ""), package_name(entry)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
@@ -677,14 +682,12 @@ def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
     local = repo / ".lake" / "packages" / name
     if local.is_dir():
         try:
-            if git_output("rev-parse", "HEAD", cwd=local) == rev and not git_output(
-                "status", "--porcelain", "--untracked-files=no", cwd=local
-            ):
+            if git_output("rev-parse", "HEAD", cwd=local) == rev:
                 return local
         except (OSError, subprocess.SubprocessError):
             pass
     if fetch_root is None:
-        raise ValueError(f"{name}: .lake/packages/{name} is not a clean checkout of {rev}; use --fetch")
+        raise ValueError(f"{name}: .lake/packages/{name} is not a checkout of {rev}; use --fetch")
     if not isinstance(url, str) or not re.fullmatch(r"https://\S+", url):
         raise ValueError(f"{name}: the url must be an https address")
     target = fetch_root / name
@@ -832,7 +835,7 @@ def scan_problem(repo: Path) -> str:
     import lean_checks as lc
     roots, problems = lc.lakefile(repo)
     library, found = lc.library_modules(repo, roots, gate)
-    result, _ = lc.scan(repo, library, problems + found, lc.axioms_files(repo, roots), gate)
+    result, _ = lc.scan(repo, library, problems + found + lc.shadowed_roots(repo, roots), gate)
     return "" if result["result"] == "passed" else f"the scan did not pass: {result['reason']}"
 
 
@@ -1173,14 +1176,15 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
     roots, lake_problems = lc.lakefile(repo)
     cache = None
     if args.mathlib_cache:
+        # The workflow runs on a fresh clone; elsewhere .lake content that came with the folder looks like Lake's.
+        lake_problems += [problem for problem in [lc.checkout_problem(repo)] if problem]
         cache = (lc.not_run("the lakefile check did not pass, so Lake was not run") if lake_problems
                  else lc.mathlib_cache(repo, lean_bin, out / "cache.log"))
     library, library_problems = lc.library_modules(repo, roots, gate)
-    audit_files = lc.axioms_files(repo, roots)
     theorems = data["theorems"]
     main = [t["lean_name"] for t in theorems]
     names = sorted(set(marked_names(repo / "paper")) | set(main))
-    scan, records = lc.scan(repo, library, lake_problems + library_problems, audit_files, gate)
+    scan, records = lc.scan(repo, library, lake_problems + library_problems + lc.shadowed_roots(repo, roots), gate)
     (out / "scan.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
     if scan["result"] != "passed":
         build = sorry = lc.not_run("the scan did not pass, so nothing was compiled")
@@ -1188,7 +1192,7 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
         build = sorry = lc.not_run("lake exe cache get did not pass, so nothing was compiled")
     else:
         build, sorry = lc.build(repo, lean_bin, out / "build.log")
-        extra = sorted(gate.built_module_names(repo) - set(library) - {lc.module_name(repo, p) for p in audit_files})
+        extra = sorted(gate.built_module_names(repo) - set(lc.repo_modules(repo)))
         if build["result"] == "passed" and extra:
             build = lc.failed("Lake built modules the scan did not read, or .lake/build holds old ones: "
                               + ", ".join(extra[:10]) + (f", and {len(extra) - 10} more" if len(extra) > 10 else ""))
@@ -1197,8 +1201,7 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
     if build["result"] == "passed":
         facts_check, facts = save_facts(repo, lean_bin, names, out / "facts.json", None)
         # The declarations of a marked module have results of their own, which its declaration pages show.
-        members = {d["name"]: d for fact in facts.values() if fact.get("kind") == "module"
-                   for d in fact.get("declarations", []) if isinstance(d, dict) and isinstance(d.get("name"), str)}
+        members = lc.module_members(facts)
         known = {**members, **facts}
         scope = lc.audit_scope(repo, library, known, gate)
         try:
@@ -1749,7 +1752,7 @@ def parser() -> argparse.ArgumentParser:
     assemble.add_argument("--module", action="append", required=True,
                           help="a solution module whose import closure the directory holds; repeatable")
     assemble.add_argument("--fetch", action="store_true",
-                          help="fetch a dependency at its pinned commit when .lake/packages has no clean checkout")
+                          help="fetch a dependency at its pinned commit when .lake/packages has no checkout of it")
     return p
 
 

@@ -57,7 +57,7 @@ PLAIN_LABEL = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{([^{}]*)\}\{(\d+)\}(?:\{[^
 # The 4th field of hyperref's \newlabel is the label's anchor in the PDF; `pdfinfo -dests` gives the page of
 # each anchor, counted from 1, which links into the PDF and the viewer use. The 2nd field is the page number as
 # printed (\thepage), which only the text shows.
-LABEL_ANCHOR = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{[^{}]*\}\{[^{}]*\}\{[^{}]*\}\{([^{}]+)\}")
+LABEL_START = re.compile(r"\\newlabel\{([^{}@]+)\}\{")
 DESTINATION = re.compile(r'^\s*(\d+)\s+\[[^\]]*\]\s+"(.*)"\s*$', re.M)
 BIBCITE = re.compile(r"\\bibcite\{([^{}]+)\}\{([^{}]+)\}")
 BBL_ENTRY = re.compile(r"^\s*\\entry\{([^{}]+)\}", re.M)
@@ -372,8 +372,24 @@ def read_aux(aux: str, bbl: str = "") -> dict:
         first = bbl.split("\\datalist", 2)
         cites = {key: str(n) for n, key in enumerate(BBL_ENTRY.findall(first[1] if len(first) > 1 else bbl), start=1)}
     sections = [(m.group(1), int(m.group(3))) for m in TOC.finditer(aux)]
-    anchors = {m.group(1): m.group(2) for m in LABEL_ANCHOR.finditer(aux)}
-    return {"labels": labels, "cites": cites, "sections": sections, "anchors": anchors}
+    return {"labels": labels, "cites": cites, "sections": sections, "anchors": label_anchors(aux)}
+
+
+def label_anchors(aux: str) -> dict[str, str]:
+    """The anchor of each label, the 4th field of its \\newlabel. The fields are brace groups, read with their
+    nested braces: the 3rd, the title, may hold a command with an argument, such as \\cite {x}."""
+    anchors = {}
+    for match in LABEL_START.finditer(aux):
+        j, fields = match.end(), []
+        while len(fields) < 4 and aux.startswith("{", j):
+            body = _braced(aux, j)
+            if body is None:
+                break
+            fields.append(body)
+            j += len(body) + 2
+        if len(fields) == 4 and fields[3]:
+            anchors[match.group(1)] = fields[3]
+    return anchors
 
 
 def pdf_pages(aux: dict, pdf: Path, timeout: int) -> dict[str, int]:

@@ -28,8 +28,9 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
 3. Prepare the Lean project. In `lakefile.toml`, keep `allowNonModules = true`:
    with Lake 4.37, every file without a `module` header that imports Mathlib
    repeats a warning for every job, which filled 11 GB of log in one trial.
-   Keep `lakefile.toml` within the grammar `lean-checks` reads (see Runtime);
-   a `lakefile.lean` is refused, since Lake runs it.
+   Keep `lakefile.toml` within the grammar `lean-checks` reads (see Runtime),
+   and `lake-manifest.json` as Lake writes it for pinned https git packages; a
+   `lakefile.lean` is refused, since Lake runs it.
    Write `lake-manifest.json` before the first build, build with
    `lake build -q --iofail` (`-q` alone hides info messages such as `#eval` output),
    and do not keep the full Lake output on disk. Check free disk and memory
@@ -108,29 +109,46 @@ a usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.
 
 `lean-checks` runs the Lean checks of the `verify-lean` workflow, in the
-design's order, into the new directory DIR. It first reads `lakefile.toml` by a
-narrow grammar, since nothing Lake compiles may escape the scan: `[[lean_lib]]`
-entries with a name and roots, `[[require]]` entries pinned to a git commit,
-`[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
-`allowNonModules` and descriptive keys, each line at column 0 with
-double-quoted strings and one-line arrays. Any other key or form (`srcDir`,
-`globs`, `buildDir`, extra Lean or link arguments, `[[lean_exe]]`, a path
-dependency), a `lakefile.lean` anywhere, and build outputs committed to the
-repository are findings of the scan. With `--mathlib-cache`, only a lakefile
-that passed runs `lake exe cache get`. Then come the scan of the
-lean-strict-verification-gate before anything is compiled (the library's
-modules, the import closure of the roots of its `[[lean_lib]]` entries, and
-its `Meta/AxiomsAudit.lean` as `final_candidate`; every file of `audit/` as
-`stub`, while notes beside the Challenge directories are left alone; the
-imports each file may name come from a rule, not from the file: Lean's roots,
-the roots of the packages `lake-manifest.json` pins and the library's own
-modules, and for a Challenge Lean's roots, Mathlib, the packages Mathlib pins
-and its own files); `lake build -q --iofail`, which also fails when Lake built
-a module the scan did not read; the facts of the marked names, and of the
-declarations of marked modules; the axioms of each main theorem, read by
+design's order, into the new directory DIR. Before any Lake command, it checks
+what Lake reads first, so that nothing of the repository that Lake compiles or
+runs escapes the scan. `lakefile.toml` must keep to a narrow grammar, in
+printable ASCII: `[[lean_lib]]` entries with a name and roots, `[[require]]`
+entries with an https git address pinned to a commit, `[leanOptions]`, and the
+keys `name`, `version`, `defaultTargets`, `allowNonModules` and descriptive
+keys, each line at column 0 with double-quoted strings and one-line arrays. Any
+other key or form (`srcDir`, `globs`, `buildDir`, extra Lean or link arguments,
+`[[lean_exe]]`, a path dependency, `subDir`) is a finding, and so is a library
+root of Lean or of what `lake exe cache get` compiles (`Init`, `Lean`, `Std`,
+`Lake`, `Mathlib`, `Cache`, `Batteries`). So are a `lakefile.lean` anywhere
+outside `.lake` and `.git` (names compared without case), committed `.lake`
+content and build outputs, a `.lake/package-overrides.json`, and a
+`lake-manifest.json` that could take a package from elsewhere than its pinned
+https address: every entry must be a git package with an https address that is
+not a path of the repository, a full commit, no `subDir`, plain file names for
+`configFile` and `manifestFile` and no keys Lake does not write, and each
+requirement of `lakefile.toml` must be its own entry with the same address and
+commit, since Lake takes every package from its manifest entry and only warns
+when that differs. With `--mathlib-cache`, which also needs the top of a git
+checkout with a commit, only a repository that passed all of this runs
+`lake exe cache get`. The packages the manifest pins are trusted, not scanned:
+Lake runs their configuration, a `lakefile.lean` included, and compiles them.
+Then come the scan of the lean-strict-verification-gate before anything is
+compiled, over every `.lean` file of the repository outside `.lake` and `.git`
+(the files of the Challenge directories in `audit/` as `stub`, all others, the
+library and its `Meta/AxiomsAudit.lean` included, as `final_candidate`; notes
+beside the Challenge directories are left alone; the imports each file may
+name come from a rule, not from the file: Lean's roots, the roots of the
+packages `lake-manifest.json` pins and the repository's own modules, and for a
+Challenge Lean's roots, Mathlib, the packages Mathlib pins and its own files;
+a library root that is also a module root of a pinned package is a finding,
+since Lake would look that package's modules up in the repository first);
+`lake build -q --iofail`, which also fails when Lake built a module the scan
+did not read; the facts of the marked names, and of the declarations of marked
+modules; the axioms of each main theorem, read by
 `site/companion_axioms.lean` from the declarations themselves, in one walk
-for all names as `Lean.CollectAxioms` walks them, after importing the library
-without running its initializers: never from printed output, which a
+for all names as `Lean.CollectAxioms` walks them but keeping no partial result
+for a constant met in a cycle, after importing the library without running its
+initializers: never from printed output, which a
 library's macros or a `#print "..."` line can imitate, nor from the axioms
 Lean stores for each declaration of a built module, which `#print axioms`
 reads;
@@ -168,7 +186,8 @@ window of 1280 by 900 pixels through the Chrome DevTools Protocol: without
 JavaScript the `/lean/` page lists every card with its page; a page of the
 paper is drawn and the viewer reports no error; in the two-column view with
 its rail of cards, `#m<n>` pins the card of passage n and shows its region,
-and `#p<n>` brings page n to the top; the pointer over a region lights its
+and `#p<n>` brings page n to the top, or into view when the document ends
+before it can; the pointer over a region lights its
 card; Details pins and unpins a card; Tab reaches a region, which lights its
 card, and Enter pins it; at 400 pixels each card sits under the page of its
 passage; every request of the pages is answered; regions, Details buttons and
@@ -200,7 +219,7 @@ page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
 region on every passage between `% lax begin <Lean name>` and `% lax end`, and
 shows the passage's card beside it, with a page for every Lean declaration the
 cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
-`pdftotext` and `pdftoppm`, pandoc, Graphviz (`dot`), Node.js, the libraries of
+`pdftotext`, `pdftoppm` and `pdfinfo`, pandoc, Graphviz (`dot`), Node.js, the libraries of
 `tools/paper-companion/package-lock.json` installed with
 `npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's library
 built with the toolchain whose `bin` is BIN. It:

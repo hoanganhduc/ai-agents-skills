@@ -185,10 +185,13 @@ def stop(process: subprocess.Popen) -> None:
 def browser_session(browser: str, profile: Path) -> tuple[subprocess.Popen, Session]:
     """A headless browser and a session on its page; the browser is stopped again when either cannot be had."""
     # The site is local, so no proxy: an http_proxy of the environment would otherwise catch these requests.
-    process = subprocess.Popen([browser, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-                                "--no-first-run", "--no-default-browser-check", "--no-proxy-server",
-                                "--window-size=1280,900", "about:blank"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        process = subprocess.Popen([browser, "--headless=new", "--remote-debugging-port=0",
+                                    f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                                    "--no-proxy-server", "--window-size=1280,900", "about:blank"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as error:
+        raise BrowserUnavailable(f"{browser} could not be started: {error}") from error
     try:
         deadline = time.monotonic() + WAIT
         port_file = profile / "DevToolsActivePort"
@@ -384,8 +387,10 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
     passage = page.goto(f"{url}#m{mark}") and page.wait(shown)
     page.call("Page.navigate", url="about:blank")
     at_page = page.goto(f"{url}#p{number}") and page.wait(
-        f"(() => {{ const b = document.querySelector('.page[data-page=\"{number}\"]');"
-        f" return b && Math.abs(b.getBoundingClientRect().top) < 2; }})()")
+        f"(() => {{ const b = document.querySelector('.page[data-page=\"{number}\"]'); if (!b) return false;"
+        # The page is brought to the top, or into view when the document ends before it can be.
+        f" const top = b.getBoundingClientRect().top, end = document.documentElement.scrollHeight - innerHeight;"
+        f" return Math.abs(top) < 2 || (top > -2 && top < innerHeight && Math.abs(scrollY - end) < 2); }})()")
     ok = passage and at_page
     return ("deep_links", "pass" if ok else "fail",
             f"#m{mark} pins its card and shows its region; #p{number} shows page {number}" if ok else

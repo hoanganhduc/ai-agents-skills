@@ -58,13 +58,20 @@ accepts it.
 
 1. Install the Lean release named in `lean-toolchain`.
 2. Before Lake runs, check what it will read: the repository has no
-   `lakefile.lean`, which Lake would run, and commits no build output;
-   `lakefile.toml` uses only `[[lean_lib]]` entries with a name and roots,
-   `[[require]]` entries pinned to a git commit, `[leanOptions]`, and the keys
-   `name`, `version`, `defaultTargets`, `allowNonModules` and descriptive keys,
-   with no `srcDir`, `globs`, `buildDir`, extra Lean arguments or executables.
-   Then fetch the prebuilt Mathlib files: `lake exe cache get`.
-3. Before anything is compiled, scan the Lean sources with the scan of the
+   `lakefile.lean`, which Lake would run, commits nothing under `.lake` and no
+   build output, and has no `.lake/package-overrides.json`; `lakefile.toml`, in
+   printable ASCII, uses only `[[lean_lib]]` entries with a name and roots,
+   `[[require]]` entries with an https git address pinned to a commit,
+   `[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
+   `allowNonModules` and descriptive keys, with no `srcDir`, `globs`,
+   `buildDir`, `subDir`, extra Lean arguments or executables, and no library
+   named after Lean or Mathlib's cache tool; every entry of `lake-manifest.json`
+   is a git package at an https address pinned to a commit, with no `subDir`,
+   and each requirement of `lakefile.toml` is its own entry with the same
+   address and commit. Then fetch the prebuilt Mathlib files:
+   `lake exe cache get`.
+3. Before anything is compiled, scan every `.lean` file of the repository
+   outside `.lake` and `.git` with the scan of the
    lean-strict-verification-gate of
    [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
    commit stored in the repository variable `AAS_COMMIT`. The scan refuses what
@@ -74,11 +81,13 @@ accepts it.
    attributes (`command_elab`, `term_elab`, `tactic`), `initialize`,
    `@[extern]` and other foreign declarations, `axiom`, `unsafe`,
    `native_decide`, `decide +native`, `ofReduceBool`, `ofReduceNat`,
-   `trustCompiler`, `reduceBool` and `reduceNat`; in the library, also
-   `sorry`, `admit` and `sorryAx`. A file of the library may import only Lean's
-   own modules, the packages `lake-manifest.json` pins and the library itself;
-   a Challenge file, only Lean's own modules, Mathlib, the packages Mathlib pins
-   and the files of its Challenge.
+   `trustCompiler`, `reduceBool` and `reduceNat`; outside `audit/`, also
+   `sorry`, `admit` and `sorryAx`. A file outside `audit/` may import only
+   Lean's own modules, the packages `lake-manifest.json` pins and the
+   repository's own modules; a Challenge file, only Lean's own modules, Mathlib,
+   the packages Mathlib pins and the files of its Challenge. A library root that
+   is also a module root of a pinned package is refused, since Lake would look
+   that package's modules up in the repository first.
 4. Build the library: `lake build -q --iofail`. A good build prints no warning
    and no info message, so no declaration uses `sorry`; `--iofail` makes info
    messages, such as the output of `#eval`, fail the build, which `-q` alone
@@ -100,8 +109,8 @@ The paper-companion lane of ai-agents-skills runs steps 2 to 6 with its command
 `lean-checks --mathlib-cache` and step 7 with `judge`, as the workflows below
 do; it reads the axioms of step 5 from the declarations themselves, walking
 them as Lean.CollectAxioms does, rather than from printed output, and a name
-passes step 6 only when the gate and that walk agree. Its `check` runs both on the author's machine, where
-Mathlib's files are already fetched.
+passes step 6 only when the gate and that walk agree. Its `check` runs both on
+the author's machine, where Mathlib's files are already fetched.
 
 ## What GitHub Actions checks
 
@@ -139,9 +148,12 @@ sets fewer). Run `site.yml` before then, or keep the results elsewhere.
 
 ## Limits of the Lean checks
 
-- The checks trust the Lean kernel, Mathlib, the pinned Lean release,
+- The checks trust the Lean kernel, Mathlib and the other packages
+  `lake-manifest.json` pins (Lake runs their configuration, a `lakefile.lean`
+  included, and compiles them; they are not scanned), the pinned Lean release,
   bubblewrap, the gate at the pinned commit of ai-agents-skills, and the machine
-  that ran them (a GitHub runner, or the author's machine).
+  that ran them (a GitHub runner, or the author's machine). A change to the
+  pinned packages is a change of what the checks trust; review it as code.
 - The main theorems may use the axioms `propext`, `Classical.choice` and
   `Quot.sound`.
 - No machine checks that a Lean statement means the same as the printed one.

@@ -2269,8 +2269,32 @@ def strip_comments_and_strings(text: str) -> str:
     return _strip_comments_and_strings(text)[0]
 
 
-def imported_modules(text: str) -> list[str]:
+def _header_imports(text: str) -> list[str]:
+    """The imports of the header as Lean reads it, a stream of tokens in any layout of lines: an optional
+    `module`, an optional `prelude`, then `[public] [meta] import [all] <name>` repeated. So
+    `prelude import A` on one line imports A, as Lean's own header parser reads it."""
+    tokens = text.split()
+    index = 0
+    for keyword in ("module", "prelude"):
+        if index < len(tokens) and tokens[index] == keyword:
+            index += 1
     modules = []
+    while index < len(tokens):
+        cursor = index
+        while cursor < len(tokens) and tokens[cursor] in ("public", "private", "meta"):
+            cursor += 1
+        if cursor >= len(tokens) or tokens[cursor] != "import":
+            break
+        cursor += 1
+        if cursor < len(tokens) and tokens[cursor] == "all":
+            cursor += 1
+        modules.append(tokens[cursor] if cursor < len(tokens) else "")
+        index = cursor + 1
+    return modules
+
+
+def imported_modules(text: str) -> list[str]:
+    modules = _header_imports(text)
     for line in text.splitlines():
         # Lean 4.33's module header accepts `[public] [meta] import [all] Mod`.
         # Retain `private` as a fail-closed legacy spelling, but do not let the
@@ -2285,7 +2309,7 @@ def imported_modules(text: str) -> list[str]:
             if tokens[:1] == ["all"]:
                 tokens = tokens[1:]
             modules.extend(tokens if tokens else [""])
-    return modules
+    return list(dict.fromkeys(modules))
 
 
 def unreadable_payload(path: Path, artifact_stage: str, kind: str, detail: str) -> dict[str, Any]:

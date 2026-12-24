@@ -1,11 +1,13 @@
 """paper-companion site: marker rules, positions, regions and page writing, offline."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 sys.dont_write_bytecode = True
@@ -56,15 +58,15 @@ def one_page_pdf(text: str) -> bytes:
     return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
 
 
-def pages_pdf(texts: list[str]) -> bytes:
+def pages_pdf(texts: list[str], size: tuple[int, int] = (612, 792)) -> bytes:
     """A valid PDF with one page per text, in Helvetica; an empty text gives a page without words."""
     kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(texts))).encode("ascii")
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % len(texts),
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     for index, text in enumerate(texts):
-        stream = (f"BT /F1 12 Tf 60 700 Td ({text}) Tj ET" if text else "").encode("latin-1")
-        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
-                       b"/Resources << /Font << /F1 3 0 R >> >> >>" % (5 + 2 * index))
+        stream = (f"BT /F1 12 Tf 60 {size[1] - 92} Td ({text}) Tj ET" if text else "").encode("latin-1")
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
+                       b"/Resources << /Font << /F1 3 0 R >> >> >>" % (size[0], size[1], 5 + 2 * index))
         objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
     out, offsets = b"%PDF-1.4\n", []
     for number, body in enumerate(objects, start=1):
@@ -555,6 +557,13 @@ class VisualTests(unittest.TestCase):
     def test_a_label_links_to_the_pdf_page_of_its_anchor(self):
         aux = site_visual.read_aux(VISUAL_AUX)
         self.assertEqual((aux["anchors"]["thm:main"], aux["anchors"]["lem:parity"]), ("theorem.1.1", "theorem.1.2"))
+        # A title with a command and its argument, as hyperref writes \cite in an optional note.
+        cited = site_visual.read_aux("\\newlabel{prop:m}{{2.2}{7}{Bonamy et al.~\\cite {B}}{proposition.2.2}{}}\n"
+                                     "\\newlabel{prop:m@cref}{{[proposition][2][2]2.2}{[1][7][]7}}\n"
+                                     # amsart writes labels that hold no fields, and a title may escape a brace.
+                                     "\\newlabel{tocindent-1}{0pt}\n"
+                                     "\\newlabel{eq:set}{{3}{8}{$\\left\\{ a \\right.$}{equation.3}{}}\n")
+        self.assertEqual(cited["anchors"], {"prop:m": "proposition.2.2", "eq:set": "equation.3"})
         listing = ('Page  Destination                 Name\n'
                    '   1 [ XYZ   81  761 null      ] "Doc-Start"\n'
                    '   3 [ XYZ   81  667 null      ] "theorem.1.1"\n'
@@ -705,15 +714,52 @@ class VisualTests(unittest.TestCase):
             for path, change, failing in (
                     ("paper.pdf", lambda data: b"not a PDF", {"drawing"}),
                     ("assets/pdfjs/pdf.worker.min.mjs", lambda data: b"throw new Error('broken worker');", {"drawing"}),
-                    ("assets/lean-view.mjs", replace("  let bottom = 0;\n", "  throw new Error('wide');\n"), wide),
+                    ("assets/lean-view.mjs", replace("  let bottom = 0;", "  throw new Error('wide');"), wide),
                     ("assets/site.css", lambda data: data + b"\n#rail { display: none !important; }\n", wide),
                     ("assets/lean-view.mjs", replace("pages[Number(page[1]) - 1].box.scrollIntoView({ block: 'start' });",
                                                      "void 0;"), {"deep_links"})):
                 with self.subTest(path=path, failing=failing):
                     self.assertLessEqual(failing, tried(path, change))
-            # A browser that cannot start is no verdict, and nothing is left running.
+            # Slides: a short document cannot bring its last page to the top, and #p3 still shows it.
+            slides_pdf = Path(tmp) / "slides.pdf"
+            slides_pdf.write_bytes(pages_pdf(["One", "Two", "Three"], size=(455, 256)))
+            slides = {"pages": 3, "page_sizes": [[455.0, 256.0]] * 3, "marks": [
+                {**positions["marks"][0], "regions": [{"page": 1, "rects": [[60, 150, 200, 30]]}]},
+                {**positions["marks"][1], "regions": [{"page": 3, "rects": [[60, 150, 200, 30]]}]}]}
+            shown = Path(tmp) / "slides-site"
+            site_build.write_site(shown, positions=slides, pdf=slides_pdf, infos=infos, code={}, meta=meta,
+                                  verification=None, review={}, pdfjs=Path(NODE_MODULES) / "pdfjs-dist")
+            for page in ("visual/index.html", "visual/checks/index.html"):
+                (shown / page).parent.mkdir(parents=True, exist_ok=True)
+                (shown / page).write_text("<!DOCTYPE html><title>Visual</title><p>Visual view</p>", encoding="utf-8")
+            results = {name: (status, detail) for name, status, detail in site_interactions.check(shown, BROWSER)}
+            self.assertEqual(results["deep_links"][0], "pass", results)
+
+    @unittest.skipUnless(os.name == "posix", "the fake browser is a shell script")
+    def test_a_browser_that_never_answers_is_stopped_with_its_whole_process_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site, fake, pidfile = Path(tmp) / "site", Path(tmp) / "fake-browser", Path(tmp) / "pid"
+            (site / "lean").mkdir(parents=True)
+            # It writes no DevTools port, and its helper ignores SIGTERM, as a browser's helpers can.
+            fake.write_text(f"#!/bin/sh\necho $$ > {pidfile}\n(trap '' TERM; exec sleep 60) &\nexec sleep 60\n",
+                            encoding="utf-8")
+            fake.chmod(0o755)
+            try:
+                with mock.patch.object(site_interactions, "WAIT", 1):
+                    with self.assertRaises(site_interactions.BrowserUnavailable):
+                        site_interactions.check(site, str(fake))
+                with self.assertRaises(ProcessLookupError):
+                    os.killpg(int(pidfile.read_text(encoding="ascii")), 0)
+            finally:
+                if pidfile.is_file():
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(int(pidfile.read_text(encoding="ascii")), signal.SIGKILL)
+            # A file that cannot be run at all is no browser either.
+            bad = Path(tmp) / "bad-browser"
+            bad.write_text("#!/nonexistent/interpreter\n", encoding="utf-8")
+            bad.chmod(0o755)
             with self.assertRaises(site_interactions.BrowserUnavailable):
-                site_interactions.check(out, sys.executable)
+                site_interactions.check(site, str(bad))
 
     def test_a_marked_module_has_a_page_that_links_its_declarations(self):
         with tempfile.TemporaryDirectory() as tmp:
