@@ -57,7 +57,13 @@ accepts it.
 <!-- fill: the measured time of each step -->
 
 1. Install the Lean release named in `lean-toolchain`.
-2. Fetch the prebuilt Mathlib files: `lake exe cache get`.
+2. Before Lake runs, check what it will read: the repository has no
+   `lakefile.lean`, which Lake would run, and commits no build output;
+   `lakefile.toml` uses only `[[lean_lib]]` entries with a name and roots,
+   `[[require]]` entries pinned to a git commit, `[leanOptions]`, and the keys
+   `name`, `version`, `defaultTargets`, `allowNonModules` and descriptive keys,
+   with no `srcDir`, `globs`, `buildDir`, extra Lean arguments or executables.
+   Then fetch the prebuilt Mathlib files: `lake exe cache get`.
 3. Before anything is compiled, scan the Lean sources with the scan of the
    lean-strict-verification-gate of
    [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
@@ -76,32 +82,37 @@ accepts it.
 4. Build the library: `lake build -q --iofail`. A good build prints no warning
    and no info message, so no declaration uses `sorry`; `--iofail` makes info
    messages, such as the output of `#eval`, fail the build, which `-q` alone
-   would hide.
+   would hide. The build also fails when Lake built a module the scan did not
+   read.
 5. Print the axioms of the main theorems:
    `lake env lean {{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`. Each main theorem
    should depend on no axiom, or only on some of `propext`, `Classical.choice`
    and `Quot.sound`.
 6. Audit the axioms of every theorem and lemma of the library, and of every
-   other declaration the paper marks, with the gate's `axiom-audit --strict`,
-   and replay every module of the library in Lean's kernel with the gate's
-   `kernel-check --strict`.
+   other declaration of the library that the paper marks, with the gate's
+   `axiom-audit --strict`, and replay every module of the library in Lean's
+   kernel with the gate's `kernel-check --strict`.
 7. Judge each main theorem with the gate:
    `challenge-freeze --source-dir audit/<Theorem>`, which builds and exports
    the Challenge in a sandbox, then `comparator --paranoid`.
 
-The paper-companion lane of ai-agents-skills runs steps 3 to 6 with its command
-`lean-checks` and step 7 with `judge`, as the workflows below do; its `check`
-runs both on the author's machine.
+The paper-companion lane of ai-agents-skills runs steps 2 to 6 with its command
+`lean-checks --mathlib-cache` and step 7 with `judge`, as the workflows below
+do; it reads the axioms of step 5 from the declarations themselves, walking
+them as Lean.CollectAxioms does, rather than from printed output, and a name
+passes step 6 only when the gate and that walk agree. Its `check` runs both on the author's machine, where
+Mathlib's files are already fetched.
 
 ## What GitHub Actions checks
 
 - `verify-lean.yml`, on every push to `main`, on pull requests and by hand:
-  installs the pinned Lean release, checked against its sha256, and runs steps 3
-  to 6 with `lean-checks`: it scans the sources before anything is compiled;
-  builds the library and fails on any warning, info message or `sorry`; checks
-  that every main theorem in `companion/correspondence.json` appears exactly
-  once in the output of `AxiomsAudit.lean` and uses only the axioms listed for
-  it; and runs the gate's axiom audit and kernel replay. It saves the results,
+  installs the pinned Lean release, checked against its sha256, and runs steps 2
+  to 6 with `lean-checks`: it checks `lakefile.toml` before Lake runs and only
+  then fetches Mathlib's prebuilt files; scans the sources before anything is
+  compiled; builds the library and fails on any warning, info message or
+  `sorry`, or on a module the scan did not read; checks that every main theorem
+  in `companion/correspondence.json` uses only the axioms listed for it; and
+  runs the gate's axiom audit and kernel replay. It saves the results,
   with the fingerprint of the Lean content they belong to and the facts of the
   marked Lean names that the site's cards show, as the artifact
   `verify-lean-results`.
@@ -220,7 +231,10 @@ https://github.com/scottnarmstrong/LeanAutoformalizationSkills.
 
 **Third-party software.** The website publishes pdf.js (Apache-2.0) with its
 licence text; [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) lists every
-third-party file published with the website.
+third-party file published with the website. When `AAS_COMMIT` changes, set the
+pdfjs-dist version in that file to the one `tools/paper-companion/package-lock.json`
+of ai-agents-skills pins at that commit; the site workflow's `third_party` check
+fails until they match.
 
 **Related tools.** Dependency graphs of formalization projects are familiar
 from leanblueprint, https://github.com/PatrickMassot/leanblueprint; this site

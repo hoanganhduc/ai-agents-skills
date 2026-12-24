@@ -2,14 +2,17 @@
 name: verify-lean
 
 # First version of the paper-companion template. The lean-checks command of the
-# paper-companion lane of ai-agents-skills, at the pinned commit, scans the Lean
-# sources for forbidden constructs before anything is compiled; builds the library
-# with the pinned Lean release and `lake build -q --iofail`, which fails on any
-# warning, info message or `sorry`, also in dependencies built from source; saves
-# the facts of the marked Lean names that the site's cards show; checks the axioms
-# of every main theorem listed in companion/correspondence.json; and runs the
-# gate's axiom-audit and kernel-check on the library. It saves the results, with
-# the fingerprint of the Lean content they belong to, as the artifact
+# paper-companion lane of ai-agents-skills, at the pinned commit, reads
+# lakefile.toml with the narrow grammar its scan covers and refuses a
+# lakefile.lean; only then fetches Mathlib's prebuilt files with
+# `lake exe cache get`; scans the Lean sources for forbidden constructs before
+# anything is compiled; builds the library with the pinned Lean release and
+# `lake build -q --iofail`, which fails on any warning, info message or `sorry`,
+# also in dependencies built from source; saves the facts of the marked Lean names
+# that the site's cards show; reads the axioms of every main theorem listed in
+# companion/correspondence.json from the declarations themselves; and runs the gate's
+# axiom-audit and kernel-check on the library. It saves the results, with the
+# fingerprint of the Lean content they belong to, as the artifact
 # verify-lean-results; the site workflow gathers it.
 
 on:
@@ -61,11 +64,10 @@ jobs:
           rm "$RUNNER_TEMP/lean.tar.zst"
           echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
 
-      - name: Fetch the prebuilt Mathlib files
-        run: lake exe cache get
-
-      - name: Scan, build and audit the library
-        run: python3 -I -B "$COMPANION" lean-checks --repo . --lean-bin "$RUNNER_TEMP/lean/bin" --out results
+      - name: Fetch Mathlib's prebuilt files, then scan, build and audit the library
+        run: >-
+          python3 -I -B "$COMPANION" lean-checks --repo . --lean-bin "$RUNNER_TEMP/lean/bin"
+          --out results --mathlib-cache
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

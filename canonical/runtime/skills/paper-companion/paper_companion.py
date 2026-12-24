@@ -369,6 +369,29 @@ def check_tex(paper: Path) -> Check:
     return Check("tex_filter", "pass", f"{len(sources)} files accepted by the lax-formalization TeX filter")
 
 
+def usable_axioms(axioms) -> bool:
+    return isinstance(axioms, list) and all(isinstance(a, str) for a in axioms) and set(axioms) <= STANDARD_AXIOMS
+
+
+def theorem_shape_problems(data: dict) -> list[str]:
+    """What keeps lean-checks and judge from reading the main theorems: each needs a Lean name, allowed axioms
+    among the standard ones, and a Challenge that is null or names its path, sha256 and solution module. A stale
+    sha256 or a review status is not such a problem: the comparator reports the one, and the other is not read."""
+    problems = []
+    for index, theorem in enumerate(data["theorems"]):
+        where = f"theorems[{index}]"
+        if not isinstance(theorem, dict) or not isinstance(theorem.get("lean_name"), str) \
+                or not LEAN_NAME.fullmatch(theorem["lean_name"]):
+            problems.append(f"{where} has no Lean name")
+        elif not usable_axioms(theorem.get("allowed_axioms")):
+            problems.append(f"{where}.allowed_axioms must be a subset of {sorted(STANDARD_AXIOMS)}")
+        elif theorem.get("challenge") is not None and not (
+                isinstance(theorem["challenge"], dict)
+                and all(isinstance(theorem["challenge"].get(k), str) for k in ("path", "sha256", "solution_module"))):
+            problems.append(f"{where}.challenge must be null or name its path, sha256 and solution_module")
+    return problems
+
+
 def read_correspondence(repo: Path) -> tuple[dict | None, list[str]]:
     path = repo / "companion" / "correspondence.json"
     if not path.is_file():
@@ -392,11 +415,11 @@ def read_correspondence(repo: Path) -> tuple[dict | None, list[str]]:
             problems.append(f"{where}.paper_label is missing")
         if not isinstance(theorem.get("lean_name"), str) or not LEAN_NAME.fullmatch(theorem["lean_name"]):
             problems.append(f"{where}.lean_name is not a Lean name")
-        axioms = theorem.get("allowed_axioms")
-        if not isinstance(axioms, list) or not set(axioms) <= STANDARD_AXIOMS:
+        if not usable_axioms(theorem.get("allowed_axioms")):
             problems.append(f"{where}.allowed_axioms must be a subset of {sorted(STANDARD_AXIOMS)}")
         review = theorem.get("review")
-        if not isinstance(review, dict) or review.get("status") not in REVIEW_STATUSES:
+        if not isinstance(review, dict) or not isinstance(review.get("status"), str) \
+                or review["status"] not in REVIEW_STATUSES:
             problems.append(f"{where}.review.status must be one of {sorted(REVIEW_STATUSES)}")
         challenge = theorem.get("challenge")
         if challenge is None:
@@ -522,10 +545,12 @@ def local_steps(repo: Path, args: argparse.Namespace, out: Path) -> list[Check]:
     code, report = lane("lean-checks", "--repo", str(repo), "--lean-bin", args.lean_bin, "--out", str(lean_dir))
     checks += step_checks("lean-checks", code, report)
     limits = (args.comparator_timeout, args.comparator_memory, args.comparator_min_free_disk)
-    if args.store and all(limits):
-        data, _ = read_correspondence(repo)
-        modules = sorted({t["challenge"]["solution_module"] for t in (data or {}).get("theorems", [])
-                          if t.get("challenge")})
+    data, problems = read_correspondence(repo)
+    if args.store and all(limits) and (data is None or problems):
+        reason = "companion/correspondence.json has problems: " + "; ".join(problems)
+        checks += [Check("assemble-input", "not_run", reason), Check("judge", "not_run", reason)]
+    elif args.store and all(limits):
+        modules = sorted({t["challenge"]["solution_module"] for t in data["theorems"] if t.get("challenge")})
         if modules:
             code, report = lane("assemble-input", "--repo", str(repo), "--store", args.store, "--out",
                                 str(out / "input"), *[a for m in modules for a in ("--module", m)])
@@ -544,18 +569,23 @@ def local_steps(repo: Path, args: argparse.Namespace, out: Path) -> list[Check]:
         checks.append(Check("verification", "not_run", "; ".join(c.get("detail", "") for c in report["checks"])))
     else:
         checks += step_checks("verification", code, report)
-    if args.node_modules:
-        facts = lean_dir / "facts.json"
+    facts = lean_dir / "facts.json"
+    if args.node_modules and facts.is_file():
         code, report = lane("preview", "--repo", str(repo), "--out", str(out / "site"), "--node-modules",
-                            args.node_modules, *(["--facts", str(facts)] if facts.is_file() else
-                                                 ["--lean-bin", args.lean_bin]),
+                            args.node_modules, "--facts", str(facts),
                             *(["--verification", str(record)] if record.is_file() else []))
         checks += step_checks("preview", code, report)
+    elif args.node_modules:
+        # As in the site workflow, the site takes its Lean facts from lean-checks, which reads them only after
+        # the scan and the build passed.
+        checks.append(Check("preview", "not_run", "lean-checks saved no Lean facts: its scan or build did not pass"))
     else:
         checks.append(Check("preview", "not_run", "needs " + LOCAL_STEPS["preview"]))
     if args.browser and (out / "site").is_dir():
         code, report = lane("interactions", "--site", str(out / "site"), "--browser", args.browser)
         checks += step_checks("interactions", code, report)
+    elif args.browser and args.node_modules:
+        checks.append(Check("interactions", "not_run", "preview wrote no site"))
     else:
         checks.append(Check("interactions", "not_run", "needs " + LOCAL_STEPS["interactions"]))
     return checks
@@ -571,6 +601,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         if not args.out:
             return usage_error("check", "--lean-bin needs --out, a new directory for the results")
+        sys.path.insert(0, str(HERE))
+        import lean_checks as lc
+        if args.comparator_memory and not lc.MEMORY_LIMIT.fullmatch(args.comparator_memory):
+            return usage_error("check", "--comparator-memory must be off, or a whole number followed by K, M or G")
         out = Path(args.out).absolute()
         if out.exists() or out.is_symlink():
             return usage_error("check", f"{out} exists; give a new directory")
@@ -636,6 +670,8 @@ def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
     commit. Otherwise, with ``fetch_root``, the commit is fetched there, shallow.
     """
     rev, url, name = entry.get("rev", ""), entry.get("url", ""), package_name(entry)
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+        raise ValueError(f"{name!r}: not a package name")
     if entry.get("type") != "git" or not re.fullmatch(r"[0-9a-f]{40}", str(rev)):
         raise ValueError(f"{name}: only a git dependency pinned to a full commit can be copied")
     local = repo / ".lake" / "packages" / name
@@ -649,10 +685,12 @@ def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
             pass
     if fetch_root is None:
         raise ValueError(f"{name}: .lake/packages/{name} is not a clean checkout of {rev}; use --fetch")
+    if not isinstance(url, str) or not re.fullmatch(r"https://\S+", url):
+        raise ValueError(f"{name}: the url must be an https address")
     target = fetch_root / name
     target.mkdir(parents=True)
     git_output("init", "-q", cwd=target)
-    git_output("fetch", "-q", "--depth", "1", url, rev, cwd=target)
+    git_output("fetch", "-q", "--depth", "1", "--", url, rev, cwd=target)
     git_output("checkout", "-q", "FETCH_HEAD", cwd=target)
     if git_output("rev-parse", "HEAD", cwd=target) != rev:
         raise ValueError(f"{name}: the fetched commit is not {rev}")
@@ -778,19 +816,24 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
 
 
 def lean_libraries(repo: Path) -> list[str]:
-    """Root modules of the [[lean_lib]] entries of lakefile.toml: their roots, or else their names."""
-    text = (repo / "lakefile.toml").read_text(encoding="utf-8")
-    roots: list[str] = []
-    for block in re.split(r"^\[\[", text, flags=re.M)[1:]:
-        if not block.startswith("lean_lib]]"):
-            continue
-        listed = re.search(r"^roots\s*=\s*\[([^\]]*)\]", block, re.M)
-        name = re.search(r'^name\s*=\s*"([^"]+)"', block, re.M)
-        if listed:
-            roots += re.findall(r'"([^"]+)"', listed.group(1))
-        elif name:
-            roots.append(name.group(1))
-    return roots
+    """Root modules of the [[lean_lib]] entries of lakefile.toml, read as lean-checks reads them."""
+    sys.path.insert(0, str(HERE))
+    import lean_checks
+    return lean_checks.lakefile(repo)[0]
+
+
+def scan_problem(repo: Path) -> str:
+    """Why the library may not be loaded, or "" when the scan of lean-checks passes. Reading Lean facts imports
+    the library with the initializers of its packages, which only a library whose scan passed may be."""
+    gate = load_module(LEAN_GATE, "_paper_companion_lean_gate")
+    if gate is None:
+        return "the lean-strict-verification-gate runtime is not installed, so the library cannot be scanned"
+    sys.path.insert(0, str(HERE))
+    import lean_checks as lc
+    roots, problems = lc.lakefile(repo)
+    library, found = lc.library_modules(repo, roots, gate)
+    result, _ = lc.scan(repo, library, problems + found, lc.axioms_files(repo, roots), gate)
+    return "" if result["result"] == "passed" else f"the scan did not pass: {result['reason']}"
 
 
 def lean_facts(repo: Path, lean_bin: Path, modules: list[str], names: list[str],
@@ -1020,7 +1063,13 @@ def content_files(repo: Path) -> list[str]:
 
 
 def content_fingerprint(repo: Path) -> str:
+    """The fingerprint of the Lean content and of what each main theorem is checked with: its name, allowed
+    axioms and Challenge in companion/correspondence.json. Its review status is not part of it."""
     lines = "".join(f"{hashlib.sha256((repo / rel).read_bytes()).hexdigest()}  {rel}\n" for rel in content_files(repo))
+    data, _ = read_correspondence(repo)
+    settings = [[t.get("lean_name"), t.get("allowed_axioms"), t.get("challenge")]
+                for t in (data or {}).get("theorems", []) if isinstance(t, dict)]
+    lines += json.dumps(settings, sort_keys=True, ensure_ascii=False) + "  companion/correspondence.json\n"
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
@@ -1030,7 +1079,11 @@ def marked_names(paper: Path) -> list[str]:
     import site_lean
     names = set()
     for tex in sorted(paper.rglob("*.tex")):
-        for line in tex.read_text(encoding="utf-8").split("\n"):
+        try:
+            text = tex.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue  # check_tex reports the file
+        for line in text.split("\n"):
             match = site_lean.MARKER.match(line)
             if match and match.group("name"):
                 names.add(match.group("name"))
@@ -1055,8 +1108,13 @@ def cmd_facts(args: argparse.Namespace) -> int:
     if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
         return usage_error("facts", f"{lean_bin} has no lake and lean")
     data, problems = read_correspondence(repo)
-    if data is None:
-        return usage_error("facts", "; ".join(problems))
+    shape = problems if data is None else theorem_shape_problems(data)
+    if shape:
+        return usage_error("facts", "; ".join(shape))
+    problem = scan_problem(repo)
+    if problem:
+        emit(Report("facts", "fail", [Check("lean_facts", "fail", problem)]))
+        return 1
     names = sorted(set(marked_names(repo / "paper")) | {t["lean_name"] for t in data["theorems"]})
     out.parent.mkdir(parents=True, exist_ok=True)
     check, _ = save_facts(repo, lean_bin, names, out, args.timeout)
@@ -1103,41 +1161,64 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
     if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
         return usage_error("lean-checks", f"{lean_bin} has no lake and lean")
     data, problems = read_correspondence(repo)
-    if data is None:
-        return usage_error("lean-checks", "; ".join(problems))
+    shape = problems if data is None else theorem_shape_problems(data)
+    if shape:
+        return usage_error("lean-checks", "; ".join(shape))
     gate = load_module(LEAN_GATE, "_paper_companion_lean_gate")
     if gate is None:
         return usage_error("lean-checks", "the lean-strict-verification-gate runtime is not installed")
     sys.path.insert(0, str(HERE))
     import lean_checks as lc
     out.mkdir(parents=True)
-    roots = lean_libraries(repo)
+    roots, lake_problems = lc.lakefile(repo)
+    cache = None
+    if args.mathlib_cache:
+        cache = (lc.not_run("the lakefile check did not pass, so Lake was not run") if lake_problems
+                 else lc.mathlib_cache(repo, lean_bin, out / "cache.log"))
     library, library_problems = lc.library_modules(repo, roots, gate)
-    audit_file, no_audit_file = lc.axioms_file(repo, roots)
+    audit_files = lc.axioms_files(repo, roots)
     theorems = data["theorems"]
-    names = sorted(set(marked_names(repo / "paper")) | {t["lean_name"] for t in theorems})
-    scan, records = lc.scan(repo, library, library_problems, audit_file, gate)
+    main = [t["lean_name"] for t in theorems]
+    names = sorted(set(marked_names(repo / "paper")) | set(main))
+    scan, records = lc.scan(repo, library, lake_problems + library_problems, audit_files, gate)
     (out / "scan.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
-    if scan["result"] == "passed":
-        build, sorry = lc.build(repo, lean_bin, out / "build.log")
-    else:
+    if scan["result"] != "passed":
         build = sorry = lc.not_run("the scan did not pass, so nothing was compiled")
-    facts: dict[str, dict] = {}
+    elif cache is not None and cache["result"] != "passed":
+        build = sorry = lc.not_run("lake exe cache get did not pass, so nothing was compiled")
+    else:
+        build, sorry = lc.build(repo, lean_bin, out / "build.log")
+        extra = sorted(gate.built_module_names(repo) - set(library) - {lc.module_name(repo, p) for p in audit_files})
+        if build["result"] == "passed" and extra:
+            build = lc.failed("Lake built modules the scan did not read, or .lake/build holds old ones: "
+                              + ", ".join(extra[:10]) + (f", and {len(extra) - 10} more" if len(extra) > 10 else ""))
+            if sorry["result"] == "passed":
+                sorry = lc.not_run("the build did not pass")
     if build["result"] == "passed":
         facts_check, facts = save_facts(repo, lean_bin, names, out / "facts.json", None)
-        if audit_file is None:
-            axioms = {t["lean_name"]: lc.not_run(no_audit_file) for t in theorems}
+        # The declarations of a marked module have results of their own, which its declaration pages show.
+        members = {d["name"]: d for fact in facts.values() if fact.get("kind") == "module"
+                   for d in fact.get("declarations", []) if isinstance(d, dict) and isinstance(d.get("name"), str)}
+        known = {**members, **facts}
+        scope = lc.audit_scope(repo, library, known, gate)
+        try:
+            own = lc.lean_axioms(repo, lean_bin, roots, sorted(set(main) | {n for m in scope.modules
+                                                                             for n in scope.names[m]}),
+                                 out / "axioms.txt")
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            reason = f"the axioms could not be read from the declarations: {error}"
+            axioms = {name: lc.not_run(reason) for name in main}
+            audit, audited = lc.not_run(reason), set()
         else:
-            axioms = lc.main_axioms(repo, lean_bin, audit_file, theorems, out / "axioms.txt")
-        scope = lc.audit_scope(repo, library, facts, gate)
-        audit, audited = lc.axiom_audit(repo, lean_bin, gate, LEAN_GATE, scope, out)
+            axioms = lc.main_axioms(theorems, own)
+            audit, audited = lc.axiom_audit(repo, lean_bin, gate, LEAN_GATE, scope, own, out)
         kernel, replayed = lc.kernel_check(repo, lean_bin, LEAN_GATE, scope, out)
-        per_name = lc.name_results(names, facts, scope, audit, audited, kernel, replayed)
+        per_name = lc.name_results(sorted(set(names) | set(members)), known, scope, audit, audited, kernel, replayed)
         unchecked = lc.unchecked(scope)
     else:
         skipped = lc.not_run("the build did not pass")
         facts_check = Check("lean_facts", "not_run", "the build did not pass")
-        axioms = {t["lean_name"]: dict(skipped) for t in theorems}
+        axioms = {name: dict(skipped) for name in main}
         audit = kernel = skipped
         per_name = {name: {"axiom-audit": dict(skipped), "kernel-check": dict(skipped)} for name in names}
         unchecked = []
@@ -1153,8 +1234,9 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
         worst = overall([c for _, c in parts])
         axioms_check = Check("axioms", {"incomplete": "not_run"}.get(worst, worst), "; ".join(
             f"{name}: {c.detail or ', '.join(axioms[name].get('axioms', [])) or 'no axiom'}" for name, c in parts))
-    checks = [result_check("scan", scan), result_check("build", build), result_check("sorry", sorry), facts_check,
-              axioms_check, result_check("axiom_audit", audit), result_check("kernel_check", kernel)]
+    checks = ([result_check("mathlib_cache", cache)] if cache is not None else []) + [
+        result_check("scan", scan), result_check("build", build), result_check("sorry", sorry), facts_check,
+        axioms_check, result_check("axiom_audit", audit), result_check("kernel_check", kernel)]
     status = overall(checks)
     emit(Report("lean-checks", status, checks))
     return 0 if status == "pass" else 1
@@ -1165,12 +1247,15 @@ def cmd_judge(args: argparse.Namespace) -> int:
     if repo is None:
         return usage_error("judge", f"{args.repo} is not a directory")
     data, problems = read_correspondence(repo)
-    if data is None:
-        return usage_error("judge", "; ".join(problems))
+    shape = problems if data is None else theorem_shape_problems(data)
+    if shape:
+        return usage_error("judge", "; ".join(shape))
     if not LEAN_GATE.is_file():
         return usage_error("judge", "the lean-strict-verification-gate runtime is not installed")
     sys.path.insert(0, str(HERE))
     import lean_checks as lc
+    if args.memory_limit and not lc.MEMORY_LIMIT.fullmatch(args.memory_limit):
+        return usage_error("judge", "--memory-limit must be off, or a whole number followed by K, M or G")
     out = Path(args.out).absolute()
     out.mkdir(parents=True, exist_ok=True)
     store = Path(args.store).absolute() if args.store else None
@@ -1278,7 +1363,8 @@ def cmd_verification(args: argparse.Namespace) -> int:
             lean_run, lean_why = None, f"verify-lean: no readable verify-lean.json ({error})"
     def lean_results(name: str, main: bool) -> list[dict]:
         # The scan, the build and sorry are results of the whole library; the axioms are those of a main
-        # theorem; the gate's axiom audit and kernel replay are the name's own results, never the library's.
+        # theorem; the gate's axiom audit and kernel replay are the name's own results when they passed for
+        # the library, and otherwise the library's.
         names = ["scan", "build", "sorry", *(["axioms"] if main else []), "axiom-audit", "kernel-check"]
         if lean_run is None:
             return [{"check": c, "result": "missing", "reason": lean_why} for c in names]
@@ -1323,8 +1409,10 @@ def cmd_verification(args: argparse.Namespace) -> int:
     sources = [{k: str(r.get(k, "")) for k in ("workflow", "run_id", "run_attempt", "commit", "event", "runner")}
                for r in (lean_run, cmp_run) if r is not None]
     main = {t["lean_name"] for t in data["theorems"]}
-    declarations = [{"lean_name": n, "checks": lean_results(n, False)} for n in marked_names(repo / "paper")
-                    if n not in main]
+    # Every name lean-checks recorded (the marked ones and the declarations of marked modules), and the marked
+    # names it has no result for.
+    listed = set(marked_names(repo / "paper")) | set(lean.get("names") or {})
+    declarations = [{"lean_name": n, "checks": lean_results(n, False)} for n in sorted(listed) if n not in main]
     unchecked = [str(n) for n in lean.get("not_checked_individually", [])] if lean_run is not None else []
     record = {"schema_version": VERIFICATION_SCHEMA, "run": run, "content": content, "sources": sources,
               "theorems": theorems, "declarations": declarations, "unchecked_declarations": unchecked}
@@ -1369,6 +1457,11 @@ def cmd_preview(args: argparse.Namespace) -> int:
         return usage_error("preview", "give --lean-bin, or --facts with the file the verify-lean workflow saved")
     if lean_bin is not None and (not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file()):
         return usage_error("preview", f"{lean_bin} has no lake and lean")
+    if facts_file is None:
+        problem = scan_problem(repo)
+        if problem:
+            emit(Report("preview", "fail", [Check("lean_facts", "fail", problem)]))
+            return 1
     if not all((node_modules / name).is_dir() for name in ("shiki", "pdfjs-dist", "katex")):
         return usage_error("preview", f"{node_modules} lacks shiki, pdfjs-dist or katex")
     pandoc, dot = shutil.which("pandoc"), shutil.which("dot")
@@ -1425,11 +1518,16 @@ def cmd_preview(args: argparse.Namespace) -> int:
             if fatal:
                 raise ValueError(f"the author's build: {'; '.join(fatal)}")
             differing = site_lean.differing_pages(Path(positions["pdf"]), Path(author.pdf_path), work)
-            unlike = site_lean.differing_pages(Path(positions["pdf"]), reference, work) if reference else None
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             checks.append(Check("positions", "fail", str(error)))
             emit(Report("preview", "fail", checks))
             return 1
+        unlike, not_compared = None, ""
+        if reference is not None:
+            try:
+                unlike = site_lean.differing_pages(Path(positions["pdf"]), reference, work)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                not_compared = f"{reference.name} could not be compared: {error}"
         unplaced = site_lean.unplaced_marks(positions)
         checks.append(Check("positions", "fail" if unplaced else "pass",
                             "marked passages that fit no words of the page: " + "; ".join(unplaced) if unplaced else
@@ -1442,7 +1540,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
         checks.append(Check("public_matches_author", "fail" if differing else "pass",
                             f"pages of the public build that differ from the author's: {differing or 'none'}"))
         if reference is not None:
-            checks.append(Check("reference_pdf", "fail" if unlike else "pass",
+            checks.append(Check("reference_pdf", "fail" if unlike or not_compared else "pass", not_compared or
                                 f"pages of the public build that differ from {reference.name}: {unlike or 'none'}"))
         try:
             found = site_visual.extract(work / "public", roots[0])
@@ -1462,9 +1560,20 @@ def cmd_preview(args: argparse.Namespace) -> int:
         bbl = plain / (roots[0][:-4] + ".bbl")
         aux = site_visual.read_aux((plain / (roots[0][:-4] + ".aux")).read_text(encoding="utf-8", errors="replace"),
                                    bbl.read_text(encoding="utf-8", errors="replace") if bbl.is_file() else "")
+        try:
+            aux["pdf_pages"] = site_visual.pdf_pages(aux, Path(positions["pdf"]), args.timeout)
+        except (OSError, subprocess.SubprocessError) as error:
+            checks.append(Check("visual_numbers", "fail", f"the pages of the labels could not be read from the "
+                                                          f"PDF: {error}"))
+            emit(Report("preview", "fail", checks))
+            return 1
         unnumbered = [item.label for item in found["items"] if item.label and item.label not in aux["labels"]]
         sections = (len(found["section_titles"]), len(aux["sections"]))
         aux_problems, aux_notes = site_visual.aux_mismatches(found, aux)
+        unanchored = [item.label for item in found["items"] if item.label and item.label not in aux["pdf_pages"]]
+        if unanchored:
+            aux_notes.append("results with no anchor in the PDF, so their pages link to no page: "
+                             + ", ".join(unanchored[:10]))
         if unnumbered or sections[0] != sections[1] or aux_problems:
             checks.append(Check("visual_numbers", "fail",
                                 "; ".join([f"labels missing from the .aux file: {unnumbered}; sections in the source "
@@ -1556,6 +1665,8 @@ def cmd_interactions(args: argparse.Namespace) -> int:
     import site_interactions
     try:
         checks = [Check(*result) for result in site_interactions.check(site, browser)]
+    except site_interactions.BrowserUnavailable as error:
+        checks = [Check("browser", "not_run", str(error))]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         checks = [Check("browser", "fail", f"the browser could not be driven: {error}")]
     status = overall(checks)
@@ -1595,8 +1706,10 @@ def parser() -> argparse.ArgumentParser:
     preview.add_argument("--repository-url", default="", help="https address of the repository; default: git origin")
     preview.add_argument("--commit", default="", help="the commit the pages describe; default: git HEAD")
     preview.add_argument("--work", help="keep the intermediate files in this directory")
-    preview.add_argument("--reference-pdf", help="the author's PDF of the paper, or the arXiv PDF, to compare the "
-                                                 "public build with, page by page")
+    preview.add_argument("--reference-pdf", help="the author's PDF of the paper, built from the same source with the "
+                                                 "same TeX installation, to compare the public build with, page by "
+                                                 "page; a PDF built elsewhere, such as arXiv's, which also stamps "
+                                                 "page 1, differs at least on page 1")
     preview.add_argument("--timeout", type=int, default=1800, help="seconds for each Lean or Node step")
     sub.add_parser("fingerprint", help="the fingerprint of the Lean content that check results belong to"
                    ).add_argument("--repo", required=True)
@@ -1614,6 +1727,9 @@ def parser() -> argparse.ArgumentParser:
     checks.add_argument("--repo", required=True)
     checks.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
     checks.add_argument("--out", required=True, help="a directory that does not exist yet")
+    checks.add_argument("--mathlib-cache", action="store_true",
+                        help="run `lake exe cache get` after the lakefile check and before the scan, as the "
+                             "verify-lean workflow does")
     interactions = sub.add_parser("interactions", help="try a built site in a headless Chromium")
     interactions.add_argument("--site", required=True, help="the directory preview wrote")
     interactions.add_argument("--browser", required=True, help="Chromium or Chrome: a path or a name on PATH")

@@ -33,7 +33,7 @@ CREDITS = (
     '<a href="https://mozilla.github.io/pdf.js/">pdf.js</a> (Apache-2.0), Lean code is coloured with '
     '<a href="https://shiki.style">Shiki</a> (MIT), formulas are written by '
     '<a href="https://katex.org">KaTeX</a> (MIT) and the map of the results is drawn with '
-    '<a href="https://graphviz.org">Graphviz</a> (EPL-2.0). Made with the paper-companion lane of '
+    '<a href="https://graphviz.org">Graphviz</a> (Eclipse Public License). Made with the paper-companion lane of '
     '<a href="https://github.com/hoanganhduc/ai-agents-skills">ai-agents-skills</a>.'
 )
 VISUAL_CREDIT = (
@@ -131,6 +131,21 @@ def source_anchor(meta: dict, info: dict, text: str) -> str:
     return ""
 
 
+def ran_by(verification: dict, comparator: bool) -> list[str]:
+    """Where the recorded checks ran: each workflow run, or command on the author's machine, whose results the
+    record gathered, with its commit; the comparator's run only for a main theorem. Results are reused across
+    commits of the same Lean content, so this commit may differ from the one the site was built from."""
+    lines = []
+    for source in verification.get("sources", []):
+        name = source["workflow"].split("@")[0].rsplit("/", 1)[-1].removesuffix(".yml")
+        if name in ("comparator", "judge") and not comparator:
+            continue
+        where = f'GitHub Actions run {source["run_id"]}' if source.get("run_id") else "the author's machine"
+        commit = source.get("commit", "")
+        lines.append(f"{name}: {where}, commit {commit[:12]}" if commit else f"{name}: {where}, no commit")
+    return lines or ["No run of the workflows was found for this Lean content."]
+
+
 def check_lines(name: str, verification: dict | None, review: dict) -> list[str]:
     """The check results shown for one Lean name, in words that say exactly what ran."""
     if verification is None:
@@ -139,26 +154,24 @@ def check_lines(name: str, verification: dict | None, review: dict) -> list[str]
         theorem = next((t for t in verification.get("theorems", []) if t["lean_name"] == name), None)
         declaration = next((d for d in verification.get("declarations", []) if d["lean_name"] == name), None)
 
-    def results(entry: dict) -> list[str]:
-        run = verification["run"]
-        where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
+    def results(entry: dict, comparator: bool) -> list[str]:
         lines = []
         for check in entry["checks"]:
             reason = f' ({check["reason"]})' if check.get("reason") else ""
             lines.append(f'{check["check"].capitalize()}: {check["result"]}{reason}')
-        if entry.get("axioms"):
-            lines.append("Axioms: " + ", ".join(entry["axioms"]))
-        return lines + [f'Run on {where}, commit {run["commit"][:12]}']
+        if "axioms" in entry:
+            lines.append("Axioms: " + (", ".join(entry["axioms"]) or "none"))
+        return lines + ran_by(verification, comparator)
 
     if name in review and theorem is None:
         lines = ["Checks: not run (this site was built without a verification record)."]
     elif theorem is None and declaration is not None:
         # A marked declaration that is not a main theorem: no Challenge, and no comparison of its meaning.
-        return results(declaration) + [MEANING]
+        return results(declaration, False) + [MEANING]
     elif theorem is None:
         return ["Not checked individually."]
     else:
-        lines = results(theorem)
+        lines = results(theorem, True)
     status = review.get(name, "pending")
     lines.append(f"Meaning compared with the paper: {status} (CORRESPONDENCE.md)")
     lines.append(MEANING)
@@ -246,6 +259,15 @@ def declaration_page(name: str, info: dict, marks: list[dict], code: dict[str, s
     if info.get("doc"):
         parts.append(f"<p>{inline_doc(info['doc'])}</p>")
     parts.append(code.get(f"src:{name}") or code.get(f"sig:{name}", ""))
+    if info["kind"] == "module":
+        decls = info.get("declarations", [])
+        noun = "declaration" if len(decls) == 1 else "declarations"
+        items = []
+        for decl in decls:
+            shown = (esc(decl["name"]) if decl.get("kind") == "ambiguous" else
+                     f'<a href="{esc(page_file(decl["name"]))}">{esc(decl["name"])}</a>')
+            items.append(f'<li>{shown} <span class="note">{esc(decl.get("kind", ""))}</span></li>')
+        parts.append(f"<p>Lean module with {len(decls)} {noun}:</p><ul>{''.join(items)}</ul>")
     anchor = source_anchor(meta, info, "This declaration on GitHub")
     if anchor:
         parts.append(f"<p>{anchor}</p>")
@@ -307,10 +329,9 @@ def home_page(positions: dict, meta: dict, verification: dict | None, results: i
     if verification is None:
         summary = "No verification record was given to this build, so no check result is shown."
     else:
-        run = verification["run"]
-        where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
-        summary = (f"{counted(len(theorems), 'main theorem')}; the comparator accepted {accepted} of {len(theorems)} "
-                   f"on {where} at commit {run['commit'][:12]}.")
+        runs = [line for line in ran_by(verification, True) if line.startswith(("comparator:", "judge:"))]
+        summary = (f"{counted(len(theorems), 'main theorem')}; the comparator accepted {accepted} of {len(theorems)}"
+                   + (f" ({runs[0]})." if runs else "; no comparator run was found for this Lean content."))
     facts = [esc(meta["authors"])] if meta.get("authors") else []
     if meta.get("arxiv_id"):
         facts.append(f'<a href="https://arxiv.org/abs/{esc(meta["arxiv_id"])}">arXiv:{esc(meta["arxiv_id"])}</a>')
@@ -334,16 +355,19 @@ def about_page(meta: dict) -> str:
         "constructs, whether the library builds without a warning, whether it contains <code>sorry</code>, and "
         "whether the axiom audit and the kernel replay passed for the declaration; a main theorem's card also "
         "says which axioms the theorem uses and whether the comparator accepted the library against the frozen "
-        "statement in <code>audit/</code>. A check that did not run says <em>not run</em> with its reason; it is "
-        "never shown as passed or rejected. "
+        "statement in <code>audit/</code>. When the axiom audit or the kernel replay does not pass for the "
+        "library, every card shows the library's result. A check that did not run says <em>not run</em> with its "
+        "reason; it is never shown as passed or rejected. "
         f"{esc(MEANING)} Whether a statement means what the paper says is recorded by a person in "
         "CORRESPONDENCE.md.</p>\n"
         '<p>The visual view lists what it checked on <a href="visual/checks/index.html">its own page</a>.</p>\n'
         "<h2>Credits and licences</h2>\n"
         f"<p>{CREDITS.replace('LEAN/', 'lean/').replace('VISUAL/', 'visual/')}</p>\n"
         f"<p>{VISUAL_CREDIT}</p>\n"
-        "<p>The colours are values of the light theme of GitHub's "
-        '<a href="https://github.com/primer/primitives">Primer</a> (MIT).</p>\n'
+        "<p>The colours of the pages, except the blue accent, its tints and the shadow of the paper's pages, are "
+        "values of the light theme of GitHub's "
+        '<a href="https://github.com/primer/primitives">Primer</a> (MIT); Lean code is coloured with the '
+        "github-light theme of Shiki (MIT).</p>\n"
         "<p>The paper is licensed as stated in <code>paper/LICENSE</code> and the Lean code as stated in "
         "<code>LICENSE</code> of the repository. The JavaScript libraries shipped with these pages keep "
         "their own licences: see <code>assets/pdfjs/LICENSE</code> on this site and "
@@ -371,7 +395,7 @@ def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict
     by_name: dict[str, list[dict]] = {}
     for mark in positions["marks"]:
         by_name.setdefault(mark["name"], []).append(mark)
-    pages_for = {name: info for name, info in infos.items() if info.get("kind") not in ("module", "missing", "ambiguous")}
+    pages_for = {name: info for name, info in infos.items() if info.get("kind") not in ("missing", "ambiguous")}
     for info in infos.values():
         for decl in info.get("declarations", []):
             if decl.get("kind") != "ambiguous":

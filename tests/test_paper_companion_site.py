@@ -56,6 +56,26 @@ def one_page_pdf(text: str) -> bytes:
     return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
 
 
+def pages_pdf(texts: list[str]) -> bytes:
+    """A valid PDF with one page per text, in Helvetica; an empty text gives a page without words."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(texts))).encode("ascii")
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % len(texts),
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for index, text in enumerate(texts):
+        stream = (f"BT /F1 12 Tf 60 700 Td ({text}) Tj ET" if text else "").encode("latin-1")
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
+                       b"/Resources << /Font << /F1 3 0 R >> >> >>" % (5 + 2 * index))
+        objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+
+
 class MarkSourceTests(unittest.TestCase):
     def mark(self, text: str, start: int = 1):
         return site_lean.mark_source(text, "paper.tex", start)
@@ -233,13 +253,21 @@ class SiteBuildTests(unittest.TestCase):
         self.assertEqual(site_build.check_lines("X", None, {}), ["Not checked individually."])
         lines = site_build.check_lines("T", None, {"T": "pending"})
         self.assertIn("not run", lines[0])
+        # The checks ran at commit b; the site gathered them at commit a, with the same Lean content.
         record = {"run": {"where": "github-actions", "commit": "a" * 40},
+                  "sources": [{"workflow": "o/r/.github/workflows/verify-lean.yml@refs/heads/main", "run_id": "7",
+                               "commit": "b" * 40},
+                              {"workflow": "judge", "run_id": "", "commit": "c" * 40}],
                   "theorems": [{"lean_name": "T", "checks": [{"check": "comparator", "result": "accepted"}],
                                 "axioms": ["propext"], "review_status": "pending"}]}
         lines = site_build.check_lines("T", record, {"T": "accepted"})
-        self.assertEqual(lines[:3], ["Comparator: accepted", "Axioms: propext", "Run on GitHub Actions, commit aaaaaaaaaaaa"])
-        self.assertIn("accepted", lines[3])
+        self.assertEqual(lines[:4], ["Comparator: accepted", "Axioms: propext",
+                                     "verify-lean: GitHub Actions run 7, commit bbbbbbbbbbbb",
+                                     "judge: the author's machine, commit cccccccccccc"])
+        self.assertIn("accepted", lines[4])
         self.assertEqual(lines[-1], site_build.MEANING)
+        record["theorems"][0]["axioms"] = []
+        self.assertEqual(site_build.check_lines("T", record, {})[1], "Axioms: none")
         # A marked declaration that is not a main theorem shows its own checks, and no comparison of its meaning.
         record["declarations"] = [{"lean_name": "D", "checks": [
             {"check": "kernel-check", "result": "passed"},
@@ -248,8 +276,10 @@ class SiteBuildTests(unittest.TestCase):
         self.assertEqual(site_build.check_lines("D", record, {}), [
             "Kernel-check: passed",
             "Axiom-audit: not checked individually (a private declaration, which the audit cannot name)",
-            "Run on GitHub Actions, commit aaaaaaaaaaaa", site_build.MEANING])
+            "verify-lean: GitHub Actions run 7, commit bbbbbbbbbbbb", site_build.MEANING])
         self.assertEqual(site_build.check_lines("X", record, {}), ["Not checked individually."])
+        self.assertEqual(site_build.check_lines("D", {**record, "sources": []}, {})[-2],
+                         "No run of the workflows was found for this Lean content.")
 
     def test_the_written_site_has_no_inline_code_and_links_every_card(self):
         positions = {"pages": 1, "page_sizes": [[612.0, 792.0]], "marks": [
@@ -522,6 +552,22 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(problems, ["items: def:x changed (tex_sha256)", "items: lem:new is new in the paper",
                                     "items: lemma-4 is no longer in the paper"])
 
+    def test_a_label_links_to_the_pdf_page_of_its_anchor(self):
+        aux = site_visual.read_aux(VISUAL_AUX)
+        self.assertEqual((aux["anchors"]["thm:main"], aux["anchors"]["lem:parity"]), ("theorem.1.1", "theorem.1.2"))
+        listing = ('Page  Destination                 Name\n'
+                   '   1 [ XYZ   81  761 null      ] "Doc-Start"\n'
+                   '   3 [ XYZ   81  667 null      ] "theorem.1.1"\n'
+                   '   4 [ XYZ   81  600 null      ] "theorem.1.2"\n')
+        done = subprocess.CompletedProcess([], 0, stdout=listing.encode("utf-8"), stderr=b"")
+        with mock.patch.object(site_visual.subprocess, "run", return_value=done) as called:
+            aux["pdf_pages"] = site_visual.pdf_pages(aux, Path("paper.pdf"), 60)
+        self.assertEqual(called.call_args.args[0], ["pdfinfo", "-dests", "paper.pdf"])
+        self.assertEqual(aux["pdf_pages"], {"thm:main": 3, "lem:parity": 4})
+        self.assertEqual((site_visual.pdf_page(aux, "def:x"), site_visual.pdf_page({}, "thm:main")), (0, 0))
+        text = site_visual.prepare("See \\ref{lem:parity}.", aux, {}, {}, lambda label: "", lambda page: f"#p{page}")
+        self.assertEqual(text, "See \\href{#p4}{1.2}.")
+
     def test_numbers_pages_citations_and_sections_come_from_latex_files(self):
         aux = site_visual.read_aux(VISUAL_AUX)
         self.assertEqual(aux["labels"]["thm:main"], ("theorem", "1.1", 2))
@@ -640,6 +686,78 @@ class VisualTests(unittest.TestCase):
             results = {name: status for name, status, _ in site_interactions.check(out, BROWSER)}
             self.assertEqual(results["accessibility_basics"], "fail")
 
+            def tried(path: str, change) -> set[str]:
+                target = out / path
+                original = target.read_bytes()
+                target.write_bytes(change(original))
+                try:
+                    return {name for name, status, _ in site_interactions.check(out, BROWSER) if status == "fail"}
+                finally:
+                    target.write_bytes(original)
+
+            def replace(old: str, new: str):
+                def change(data: bytes) -> bytes:
+                    self.assertIn(old.encode("utf-8"), data)
+                    return data.replace(old.encode("utf-8"), new.encode("utf-8"))
+                return change
+
+            wide = {"hover", "pin", "keyboard", "deep_links"}
+            for path, change, failing in (
+                    ("paper.pdf", lambda data: b"not a PDF", {"drawing"}),
+                    ("assets/pdfjs/pdf.worker.min.mjs", lambda data: b"throw new Error('broken worker');", {"drawing"}),
+                    ("assets/lean-view.mjs", replace("  let bottom = 0;\n", "  throw new Error('wide');\n"), wide),
+                    ("assets/site.css", lambda data: data + b"\n#rail { display: none !important; }\n", wide),
+                    ("assets/lean-view.mjs", replace("pages[Number(page[1]) - 1].box.scrollIntoView({ block: 'start' });",
+                                                     "void 0;"), {"deep_links"})):
+                with self.subTest(path=path, failing=failing):
+                    self.assertLessEqual(failing, tried(path, change))
+            # A browser that cannot start is no verdict, and nothing is left running.
+            with self.assertRaises(site_interactions.BrowserUnavailable):
+                site_interactions.check(out, sys.executable)
+
+    def test_a_marked_module_has_a_page_that_links_its_declarations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdfjs, pdf, out = Path(tmp) / "pdfjs-dist", Path(tmp) / "paper.pdf", Path(tmp) / "site"
+            for name in ("build/pdf.min.mjs", "build/pdf.worker.min.mjs", "LICENSE"):
+                (pdfjs / name).parent.mkdir(parents=True, exist_ok=True)
+                (pdfjs / name).write_text("x", encoding="utf-8")
+            pdf.write_bytes(one_page_pdf("Theorem 1."))
+            positions = {"pages": 1, "page_sizes": [[612.0, 792.0]], "marks": [
+                {"number": 1, "name": "A.B", "file": "main.tex", "begin_line": 3, "end_line": 5,
+                 "regions": [{"page": 1, "rects": [[60, 690, 200, 30]]}]}]}
+            members = [{"name": "A.B.t", "kind": "theorem", "signature": "A.B.t : True", "module": "A.B",
+                        "start_line": 1, "end_line": 1}, {"name": "A.B.Odd", "kind": "ambiguous"}]
+            meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+            site_build.write_site(out, positions=positions, pdf=pdf, code={}, meta=meta, verification=None, review={},
+                                  infos={"A.B": {"name": "A.B", "kind": "module", "declarations": members}},
+                                  pdfjs=pdfjs)
+            for page in ("visual/index.html", "visual/checks/index.html"):
+                (out / page).parent.mkdir(parents=True, exist_ok=True)
+                (out / page).write_text("<!DOCTYPE html><title>Visual</title><p>Visual view</p>", encoding="utf-8")
+            self.assertEqual(site_build.link_problems(out, meta["repository_url"]), [])
+            module = (out / "lean/decl" / site_build.page_file("A.B")).read_text(encoding="utf-8")
+            self.assertIn(f'<a href="{site_build.page_file("A.B.t")}">A.B.t</a> <span class="note">theorem</span>',
+                          module)
+            self.assertIn('<li>A.B.Odd <span class="note">ambiguous</span></li>', module)
+
+    @unittest.skipUnless(shutil.which("pdftoppm") and shutil.which("pdftotext"), "needs poppler")
+    def test_each_comparison_of_pdfs_reads_only_its_own_page_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+
+            def pdf(name: str, texts: list[str]) -> Path:
+                (work / name).write_bytes(pages_pdf(texts))
+                return work / name
+
+            # The author's build and then the reference, in one directory, as preview compares them.
+            public = pdf("public.pdf", ["One", "Two", ""])
+            self.assertEqual(site_lean.differing_pages(public, pdf("author.pdf", ["One", "Two", ""]), work), [])
+            self.assertEqual(site_lean.differing_pages(public, pdf("reference.pdf", ["One", "Two"]), work), [3])
+            ten = [f"Page {n}" for n in range(1, 11)]
+            public = pdf("public10.pdf", ten)
+            self.assertEqual(site_lean.differing_pages(public, pdf("author10.pdf", ten), work), [])
+            self.assertEqual(site_lean.differing_pages(public, pdf("reference9.pdf", ten[:9]), work), [10])
+
     def test_lean_labels_say_what_was_recorded(self):
         record = {"theorems": [{"lean_name": "A", "checks": [{"check": "comparator", "result": "accepted"}]},
                                {"lean_name": "B", "checks": [{"check": "comparator", "result": "rejected"}]}]}
@@ -662,6 +780,9 @@ class VisualTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             found = site_visual.extract(self.paper(tmp), "main.tex")
             aux = site_visual.read_aux(VISUAL_AUX)
+            # Pages of the PDF, counted from 1, of the labels' anchors: a title page comes before printed page 2.
+            # def:x has no anchor in the PDF.
+            aux["pdf_pages"] = {"thm:main": 3, "lem:parity": 3}
             done = {"thm:main/statement": '<p>Every <span class="katex"><math><mi>n</mi></math></span> is fine; see '
                                           '<a href="../lem~3a~parity/index.html">Lemma 1.2</a>.</p>',
                     "section-2/title": '<p>Proof of <a href="../thm~3a~main/index.html">Theorem 1.1</a></p>'}
@@ -691,7 +812,11 @@ class VisualTests(unittest.TestCase):
         self.assertIn("a private comment", main, "the TeX source is shown as published")
         parity = pages["visual/r/lem~3a~parity/index.html"]
         self.assertIn("could not be shown as HTML", parity)
-        self.assertIn('href="../../../paper.pdf#page=2"', parity)
+        self.assertIn('<a href="../../../paper.pdf#page=3">See it as printed on page 2</a>', parity)
+        self.assertIn("Results · page 2</p>", parity)
+        self.assertIn('<a href="../../../paper.pdf#page=3">PDF page 3</a>', main)
+        self.assertNotIn("#page=", pages["visual/r/def~3a~x/index.html"])
+        self.assertNotIn("#p", pages["visual/r/def~3a~x/index.html"].split("<main>")[1].split("</main>")[0])
         self.assertIn("lem:parity/statement", pages["visual/checks/index.html"])
         self.assertIn('href="../visual/r/thm~3a~main/index.html"', pages["visual/index.html"])
         self.assertIn('href="r/thm~3a~main/index.html"', pages["visual/index.html"])
@@ -718,9 +843,15 @@ class VisualTests(unittest.TestCase):
         self.assertIn("1 numbered result in 1 section", visual)
         self.assertIn("The 1 arrow as a list", visual)
         run = {"where": "github-actions", "commit": "d" * 40}
-        verification = {"run": run, "theorems": [{"checks": [{"check": "comparator", "result": "accepted"}]}]}
+        sources = [{"workflow": "o/r/.github/workflows/comparator.yml@refs/heads/main", "run_id": "9",
+                    "commit": "e" * 40}]
+        verification = {"run": run, "sources": sources,
+                        "theorems": [{"checks": [{"check": "comparator", "result": "accepted"}]}]}
         home = site_build.home_page({"pages": 1, "marks": [{}]}, meta, verification, results=1)
-        self.assertIn("1 main theorem; the comparator accepted 1 of 1 on GitHub Actions", home)
+        self.assertIn("1 main theorem; the comparator accepted 1 of 1 (comparator: GitHub Actions run 9, commit "
+                      "eeeeeeeeeeee).", home)
+        home = site_build.home_page({"pages": 1, "marks": [{}]}, meta, {**verification, "sources": []}, results=1)
+        self.assertIn("accepted 1 of 1; no comparator run was found for this Lean content.", home)
         self.assertIn("1 statement with its proof", home)
         self.assertIn("1 page, 1 marked passage.", home)
 

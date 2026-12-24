@@ -80,6 +80,7 @@ async function draw(index) {
   page.canvas.width = Math.floor(viewport.width);
   page.canvas.height = Math.floor(viewport.height);
   await pdfPage.render({ canvas: page.canvas, viewport }).promise;
+  page.box.dataset.drawn = 'true';
 }
 const observer = new IntersectionObserver((entries) => {
   for (const entry of entries) {

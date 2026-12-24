@@ -397,6 +397,27 @@ class ResultsTests(unittest.TestCase):
             (repo / "Lib/Untracked.lean").write_text("x\n", encoding="utf-8")
             self.assertEqual(pc.content_fingerprint(repo), second, "with commits, only tracked files count")
 
+    def test_the_fingerprint_covers_what_each_main_theorem_is_checked_with(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "A.lean").write_text("def a := 1\n", encoding="utf-8")
+            (repo / "companion").mkdir()
+            theorem = {"paper_label": "Theorem 1", "lean_name": "A.t", "allowed_axioms": ["propext"],
+                       "review": {"status": "pending"}, "challenge": None}
+
+            def fingerprint(**changes) -> str:
+                (repo / "companion/correspondence.json").write_text(json.dumps(
+                    {"schema_version": pc.CORRESPONDENCE_SCHEMA, "theorems": [{**theorem, **changes}]}),
+                    encoding="utf-8")
+                return pc.content_fingerprint(repo)
+
+            first = fingerprint()
+            self.assertEqual(fingerprint(review={"status": "accepted"}, paper_label="Theorem 2"), first)
+            for changes in ({"allowed_axioms": ["propext", "Quot.sound"]}, {"lean_name": "A.u"},
+                            {"challenge": {"path": "audit/T", "sha256": "0" * 64, "solution_module": "A"}}):
+                with self.subTest(changes=changes):
+                    self.assertNotEqual(fingerprint(**changes), first)
+
     def results(self, root: Path, fingerprint: str, comparator: dict) -> tuple[Path, Path]:
         lean, judge = root / "verify-lean", root / "comparator"
         for directory in (lean, judge):
@@ -411,6 +432,8 @@ class ResultsTests(unittest.TestCase):
             "axiom-audit": {**passed, "declarations": 2, "batches": 1},
             "kernel-check": {**passed, "modules": 1, "batches": 1},
             "names": {"ExamplePaper.mainTheorem": {"axiom-audit": passed, "kernel-check": passed},
+                      # A declaration of a marked module: lean-checks records its own results.
+                      "ExamplePaper.member": {"axiom-audit": passed, "kernel-check": passed},
                       "ExamplePaper.helper": {"axiom-audit": {"result": "not checked individually", "reason":
                                                               "a private declaration, which the audit cannot name"},
                                               "kernel-check": passed}},
@@ -456,6 +479,9 @@ class ResultsTests(unittest.TestCase):
                 {"check": "sorry", "result": "passed"},
                 {"check": "axiom-audit", "result": "not checked individually",
                  "reason": "a private declaration, which the audit cannot name"},
+                {"check": "kernel-check", "result": "passed"}]}, {"lean_name": "ExamplePaper.member", "checks": [
+                {"check": "scan", "result": "passed"}, {"check": "build", "result": "passed"},
+                {"check": "sorry", "result": "passed"}, {"check": "axiom-audit", "result": "passed"},
                 {"check": "kernel-check", "result": "passed"}]}])
             self.assertEqual(record["unchecked_declarations"], ["ExamplePaper.hidden"])
             self.assertNotIn("/x/receipt.json", json.dumps(record), "only a bounded summary of the comparator is kept")
@@ -573,6 +599,13 @@ class FactsTests(unittest.TestCase):
             for name in ("Paper.x", "Other.y", "Mathlib.z", "Dep.Core"):
                 self.assertNotIn("source", facts[name])
 
+    def test_a_tex_file_that_is_not_utf8_is_left_to_the_tex_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = Path(tmp)
+            (paper / "a.tex").write_text("% lax begin A.b\nx\n% lax end\n", encoding="utf-8")
+            (paper / "b.tex").write_bytes(b"% lax begin C.d\n\xff\n% lax end\n")
+            self.assertEqual(pc.marked_names(paper), ["A.b"])
+
     def test_a_marked_name_must_name_one_thing(self):
         facts = {"A": {"kind": "theorem"}, "B": {"kind": "ambiguous"}, "C": {"kind": "missing"}}
         self.assertEqual(pc.unresolved(["A"], facts), "")
@@ -611,10 +644,19 @@ class AssembleInputTests(unittest.TestCase):
         self._manifest(self.rev)
         self.out = base / "input"
 
-    def _manifest(self, rev: str) -> None:
+    DEP_URL = "https://example.invalid/dep"
+
+    def _manifest(self, rev: str, url: str = DEP_URL, name: str = "«dep»") -> None:
         packages = [{"name": "mathlib", "type": "git", "url": "x", "rev": "0" * 40},
-                    {"name": "«dep»", "type": "git", "url": str(self.dep), "rev": rev}]
+                    {"name": name, "type": "git", "url": url, "rev": rev}]
         (self.repo / "lake-manifest.json").write_text(json.dumps({"packages": packages}), encoding="utf-8")
+
+    def _fetching(self, env: dict[str, str] | None = None) -> dict[str, str]:
+        """Git fetches the dependency's https address from the local repository instead, by url.insteadOf."""
+        env = dict(os.environ if env is None else env)
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+        return {**env, "GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": f"url.{self.dep.as_posix()}.insteadOf",
+                f"GIT_CONFIG_VALUE_{count}": self.DEP_URL}
 
     def _assemble(self, *extra: str, env: dict[str, str] | None = None) -> tuple[int, dict]:
         return run("assemble-input", "--repo", str(self.repo), "--store", str(self.store),
@@ -643,9 +685,22 @@ class AssembleInputTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--fetch", out["checks"][-1]["detail"])
         self.assertFalse(self.out.exists())
-        code, out = self._assemble("--fetch")
+        code, out = self._assemble("--fetch", env=self._fetching())
         self.assertEqual(code, 0, out)
         self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
+
+    def test_a_dependency_git_could_read_as_an_option_is_refused(self) -> None:
+        marker = Path(self.tmp.name) / "ran"
+        for url, name, detail in ((f"--upload-pack=touch {marker}", "«dep»", "dep: the url must be an https address"),
+                                  (str(self.dep), "«dep»", "dep: the url must be an https address"),
+                                  (self.DEP_URL, "-dep", "'-dep': not a package name")):
+            with self.subTest(url=url, name=name):
+                self._manifest(self.rev, url, name)
+                code, out = self._assemble("--fetch")
+                self.assertEqual(code, 1, out)
+                self.assertIn(detail, out["checks"][-1]["detail"])
+                self.assertFalse(marker.exists())
+                self.assertFalse(self.out.exists())
 
     def test_a_checkout_that_converts_line_endings_still_gives_the_pinned_bytes(self) -> None:
         # Git for Windows converts LF to CRLF when it checks files out (core.autocrlf), in a local checkout
@@ -669,7 +724,7 @@ class AssembleInputTests(unittest.TestCase):
             if item.is_file():
                 item.chmod(0o600)
         shutil.rmtree(local)
-        code, out = self._assemble("--fetch", env=converting)
+        code, out = self._assemble("--fetch", env=self._fetching(converting))
         self.assertEqual(code, 0, out)
         self.assertEqual((self.out / "Dep/Core.lean").read_bytes(), pinned)
 

@@ -2728,8 +2728,10 @@ def run_typecheck(
     return payload
 
 
-_AXIOM_DEPENDS_RE = re.compile(r"'(?P<decl>[^']+)' depends on axioms: \[(?P<axioms>[^\]]*)\]", re.S)
-_AXIOM_NONE_RE = re.compile(r"'(?P<decl>[^']+)' does not depend on any axioms")
+# A Lean name may hold a prime (`foo'`), which Lean prints as `'foo''`: the name
+# runs, on its own line, up to the quote that the message's words follow.
+_AXIOM_DEPENDS_RE = re.compile(r"'(?P<decl>[^\n]+?)' depends on axioms: \[(?P<axioms>[^\]]*)\]", re.S)
+_AXIOM_NONE_RE = re.compile(r"'(?P<decl>[^\n]+?)' does not depend on any axioms")
 # `public` and `meta` are the module system's modifiers (Lean 4.27 and later).
 _MODIFIERS = r"(?:(?:public|meta|protected|noncomputable|partial|nonrec|unsafe|scoped)\s+)*"
 _DECLARATION_RE = re.compile(

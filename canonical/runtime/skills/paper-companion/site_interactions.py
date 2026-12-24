@@ -18,6 +18,7 @@ import http.server
 import json
 import os
 import secrets
+import signal
 import socket
 import struct
 import subprocess
@@ -30,6 +31,16 @@ from pathlib import Path
 SUBPATH = "/companion-site/"
 # Seconds to wait for a page to load and its script to draw: a number the agent chose, for a test harness.
 WAIT = 30
+# The checks that use the page's script. Hover, Details, the keyboard and deep links are tried in the two-column
+# view, which a window of 1280 by 900 pixels shows (headless Chromium's own 800 by 600 shows the narrow one).
+INTERACTIVE = ("hover", "pin", "keyboard", "deep_links", "narrow")
+WIDE = ("!matchMedia('(max-width: 900px)').matches && document.getElementById('rail') !== null"
+        " && document.getElementById('rail').getClientRects().length > 0"
+        " && document.querySelectorAll('#rail > .card').length > 0")
+
+
+class BrowserUnavailable(OSError):
+    """The browser could not be started or reached: the checks did not run."""
 
 
 class Session:
@@ -153,23 +164,57 @@ class _Site(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def stop(process: subprocess.Popen) -> None:
+    """Stop the browser, and on POSIX every process of its group: Chromium's helpers outlive it for a moment and
+    would still write into the profile while it is removed."""
+    process.terminate()
+    try:
+        process.wait(timeout=WAIT)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    deadline = time.monotonic() + WAIT
+    while os.name == "posix" and time.monotonic() < deadline:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            break
+        time.sleep(0.1)
+
+
 def browser_session(browser: str, profile: Path) -> tuple[subprocess.Popen, Session]:
+    """A headless browser and a session on its page; the browser is stopped again when either cannot be had."""
     # The site is local, so no proxy: an http_proxy of the environment would otherwise catch these requests.
     process = subprocess.Popen([browser, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-                                "--no-first-run", "--no-default-browser-check", "--no-proxy-server", "about:blank"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + WAIT
-    port_file = profile / "DevToolsActivePort"
-    while time.monotonic() < deadline and not (port_file.is_file() and port_file.read_text(encoding="ascii").strip()):
-        if process.poll() is not None:
-            raise OSError(f"{browser} exited with status {process.returncode}")
-        time.sleep(0.1)
-    port = int(port_file.read_text(encoding="ascii").split()[0])
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=WAIT) as response:
-        targets = json.load(response)
-    page = next(t for t in targets if t.get("type") == "page")
-    return process, Session(page["webSocketDebuggerUrl"])
+                                "--no-first-run", "--no-default-browser-check", "--no-proxy-server",
+                                "--window-size=1280,900", "about:blank"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        deadline = time.monotonic() + WAIT
+        port_file = profile / "DevToolsActivePort"
+        parts: list[str] = []
+        while not parts and time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise BrowserUnavailable(f"{browser} exited with status {process.returncode}")
+            if port_file.is_file():
+                parts = port_file.read_text(encoding="ascii").split()
+            if not parts:
+                time.sleep(0.1)
+        if not parts or not parts[0].isdigit():
+            raise BrowserUnavailable(f"{browser} wrote no DevTools port in {WAIT} seconds")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(f"http://127.0.0.1:{parts[0]}/json/list", timeout=WAIT) as response:
+                targets = json.load(response)
+            page = next((t for t in targets if isinstance(t, dict) and t.get("type") == "page"), None)
+            if page is None:
+                raise BrowserUnavailable("the browser opened no page")
+            return process, Session(page["webSocketDebuggerUrl"])
+        except (OSError, ValueError, KeyError) as error:
+            raise BrowserUnavailable(f"the browser could not be reached: {error}") from error
+    except BaseException:
+        stop(process)
+        raise
 
 
 LEAN_STATE = """(() => {
@@ -184,43 +229,59 @@ def check(site: Path, browser: str) -> list[tuple[str, str, str]]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Site, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}{SUBPATH}"
-    with tempfile.TemporaryDirectory(prefix="paper-companion-browser-") as profile:
-        process, page = browser_session(browser, Path(profile))
-        try:
-            for domain in ("Page.enable", "Runtime.enable", "Network.enable"):
-                page.call(domain)
-            lean = base + "lean/index.html"
-            results.append(_no_js(page, lean))
-            page.call("Emulation.setScriptExecutionDisabled", value=False)
-            ready = page.goto(lean) and page.wait(
-                "document.documentElement.classList.contains('js') && document.querySelector('canvas') !== null"
-                " && document.querySelector('canvas').width > 0")
-            state = page.evaluate(LEAN_STATE) if ready else None
-            if not ready or not state["marks"]:
-                status = page.evaluate("(document.getElementById('viewer-status') || {}).textContent || ''")
-                detail = "the paper has no marked passage" if ready else f"the pages were not drawn: {status}"
-                results += [(name, "not_run", detail) for name in ("hover", "pin", "keyboard", "deep_links", "narrow")]
-            else:
-                placed = [m for m in state["marks"] if m["page"]]
-                results.append(_hover(page, placed[0]["number"]) if placed else ("hover", "not_run", "no region"))
-                results.append(_pin(page, state["marks"][0]["number"]))
-                results.append(_keyboard(page))
-                results.append(_deep_links(page, lean, placed[-1] if placed else None))
-                results.append(_narrow(page, lean, state["marks"]))
-            results.append(_accessibility(page, lean))
-            results.append(_visual_without_scripts(page, base, site))
-            results.append(_requests(page, base, site))
-        finally:
-            page.close()
-            process.terminate()
+    try:
+        # A browser that just stopped may still write into its profile while the folder is removed.
+        with tempfile.TemporaryDirectory(prefix="paper-companion-browser-", ignore_cleanup_errors=True) as profile:
+            process, page = browser_session(browser, Path(profile))
             try:
-                process.wait(timeout=WAIT)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-            server.shutdown()
-            server.server_close()
+                for domain in ("Page.enable", "Runtime.enable", "Network.enable"):
+                    page.call(domain)
+                lean = base + "lean/index.html"
+                results.append(_no_js(page, lean))
+                page.call("Emulation.setScriptExecutionDisabled", value=False)
+                ready = page.goto(lean) and page.wait(
+                    "document.documentElement.classList.contains('js') && document.querySelector('canvas') !== null")
+                results.append(_drawing(page, ready))
+                state = page.evaluate(LEAN_STATE) if ready else None
+                if not ready:
+                    results += [(name, "fail", "the page's script did not run") for name in INTERACTIVE]
+                elif not state["marks"]:
+                    results += [(name, "not_run", "the paper has no marked passage") for name in INTERACTIVE]
+                else:
+                    placed = [m for m in state["marks"] if m["page"]]
+                    if not page.evaluate(WIDE):
+                        results += [(name, "fail", "the two-column view with the rail of cards is not shown at "
+                                                   "1280 pixels") for name in INTERACTIVE[:4]]
+                    else:
+                        results.append(_hover(page, placed[0]["number"]) if placed else
+                                       ("hover", "not_run", "no region"))
+                        results.append(_pin(page, state["marks"][0]["number"]))
+                        results.append(_keyboard(page))
+                        results.append(_deep_links(page, lean, placed[-1] if placed else None))
+                    results.append(_narrow(page, lean, state["marks"]))
+                results.append(_accessibility(page, lean))
+                results.append(_visual_without_scripts(page, base, site))
+                results.append(_requests(page, base, site))
+            finally:
+                page.close()
+                stop(process)
+    finally:
+        server.shutdown()
+        server.server_close()
     return results
+
+
+def _drawing(page: Session, ready: bool) -> tuple[str, str, str]:
+    """A page of the paper is drawn and the viewer reports no error."""
+    if not ready:
+        return "drawing", "fail", "the page's script did not run"
+    page.wait("document.querySelector('.page[data-drawn]') !== null"
+              " || (document.getElementById('viewer-status') || {}).textContent !== ''")
+    drawn, status = page.evaluate("[document.querySelector('.page[data-drawn]') !== null,"
+                                  " (document.getElementById('viewer-status') || {}).textContent || '']")
+    ok = drawn and not status
+    return ("drawing", "pass" if ok else "fail",
+            "the pages of the paper are drawn" if ok else status or "no page was drawn")
 
 
 def _no_js(page: Session, url: str) -> tuple[str, str, str]:
@@ -324,7 +385,7 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
     page.call("Page.navigate", url="about:blank")
     at_page = page.goto(f"{url}#p{number}") and page.wait(
         f"(() => {{ const b = document.querySelector('.page[data-page=\"{number}\"]');"
-        f" return b && Math.abs(b.getBoundingClientRect().top) < innerHeight / 2; }})()")
+        f" return b && Math.abs(b.getBoundingClientRect().top) < 2; }})()")
     ok = passage and at_page
     return ("deep_links", "pass" if ok else "fail",
             f"#m{mark} pins its card and shows its region; #p{number} shows page {number}" if ok else
@@ -341,7 +402,7 @@ def _narrow(page: Session, url: str, marks: list[dict]) -> tuple[str, str, str]:
           return marks.filter((m) => {{
             const card = document.getElementById('card-m' + m.number);
             const list = card && card.parentElement;
-            if (!m.page) return !list || list.id !== 'rail';
+            if (!m.page) return !card || card.getClientRects().length === 0;
             const box = list && list.previousElementSibling && list.previousElementSibling.previousElementSibling;
             return !(list && list.classList.contains('page-cards') && box && box.dataset.page === String(m.page));
           }}).map((m) => m.number);
@@ -362,13 +423,22 @@ def _accessibility(page: Session, url: str) -> tuple[str, str, str]:
       toggles: [...document.querySelectorAll('.card-toggle')].filter((b) => !b.hasAttribute('aria-expanded')
                  || !document.getElementById(b.getAttribute('aria-controls'))).length,
       canvases: [...document.querySelectorAll('canvas')].filter((c) => c.getAttribute('aria-hidden') !== 'true').length,
+      marks: JSON.parse(document.getElementById('companion-data').textContent).marks.length,
+      placed: JSON.parse(document.getElementById('companion-data').textContent).marks
+                .filter((m) => m.regions.length).length,
+      links: document.querySelectorAll('a.region').length,
+      buttons: document.querySelectorAll('.card-toggle').length,
     }))()""")
     problems = [text for text, bad in (("no lang on the page", not found["lang"]),
                                        (f"{found['regions']} regions without aria-label", found["regions"]),
                                        (f"{found['toggles']} Details buttons without aria-expanded or a target",
                                         found["toggles"]),
                                        (f"{found['canvases']} drawings not hidden from screen readers",
-                                        found["canvases"])) if bad]
+                                        found["canvases"]),
+                                       (f"{found['placed']} placed passages but no region",
+                                        found["placed"] and not found["links"]),
+                                       (f"{found['marks']} marked passages but no Details button",
+                                        found["marks"] and not found["buttons"])) if bad]
     return ("accessibility_basics", "fail" if problems else "pass", "; ".join(problems) or
             "regions are labelled, Details buttons say what they open, drawings are hidden from screen readers")
 

@@ -1224,6 +1224,17 @@ class AxiomAuditTests(unittest.TestCase):
             },
         )
 
+    def test_axiom_report_reads_names_with_primes(self) -> None:
+        text = (
+            "'Foo.alpha'' depends on axioms: [propext]\n"
+            "'Foo.beta''' does not depend on any axioms\n"
+            "'Foo.gamma' depends on axioms: [sorryAx]\n"
+        )
+        self.assertEqual(
+            gate.parse_axiom_report(text),
+            {"Foo.alpha'": ["propext"], "Foo.beta''": [], "Foo.gamma": ["sorryAx"]},
+        )
+
     def test_project_modules_skip_the_lakefile_and_build_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

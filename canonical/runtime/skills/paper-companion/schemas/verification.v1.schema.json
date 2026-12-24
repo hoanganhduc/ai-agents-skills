@@ -27,7 +27,7 @@
       "additionalProperties": false,
       "required": ["fingerprint", "lean_toolchain", "mathlib_commit", "aas_commit"],
       "properties": {
-        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the library, audit/ and the version-pin files"},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the .lean files, the version-pin files, and the name, allowed axioms and Challenge of each main theorem in companion/correspondence.json"},
         "challenges": {
           "type": "object",
           "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -98,7 +98,7 @@
       "additionalProperties": false,
       "required": ["lean_name", "checks"],
       "properties": {
-        "lean_name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"},
+        "lean_name": {"type": "string", "pattern": "^\\S+$", "description": "a name Lean prints, which may hold any letter"},
         "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
       }
     }

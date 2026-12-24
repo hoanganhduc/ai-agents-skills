@@ -29,6 +29,7 @@ import html
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -423,7 +424,9 @@ def _layout(pdf: Path) -> tuple[list[list[float]], dict[int, list]]:
 
 
 def differing_pages(first: Path, second: Path, work: Path) -> list[int]:
-    """Pages whose image at 50 dpi or whose words differ between two PDFs; an extra page counts."""
+    """Pages whose image at 50 dpi or whose words differ between two PDFs; an extra page counts. The page images
+    go to a new folder in ``work``, so that no image of an earlier comparison is read."""
+    work = Path(tempfile.mkdtemp(prefix="compare-", dir=work))
     digests = []
     for index, pdf in enumerate((first, second)):
         prefix = f"compare{index}"

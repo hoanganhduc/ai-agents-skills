@@ -80,8 +80,7 @@ class ScanTests(unittest.TestCase):
 
     def scan(self, repo: Path, roots: tuple[str, ...] = ("Paper",)) -> tuple[dict, list[dict]]:
         library, problems = lc.library_modules(repo, list(roots), GATE)
-        audit_file, _ = lc.axioms_file(repo, list(roots))
-        return lc.scan(repo, library, problems, audit_file, GATE)
+        return lc.scan(repo, library, problems, lc.axioms_files(repo, list(roots)), GATE)
 
     def test_the_library_and_the_challenges_pass_with_imports_allowed_by_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,16 +128,94 @@ class ScanTests(unittest.TestCase):
             repo = self.repo(Path(tmp))
             self.assertEqual(lc.package_roots(repo, [("frontier", None), ("dep", None), ("mathlib", None)]),
                              {"Frontier", "Dep", "Mathlib"})
-            write(repo / "Paper/A.lean", "import Scripts.Tool\n")
+            write(repo / "Paper/A.lean", "import Other.Thing\n")
             result, _ = self.scan(repo)
             # Reported once, by the rule, not again as the gate's non_allowlisted_import.
-            self.assertEqual(result["reason"].count("Scripts.Tool"), 1)
+            self.assertEqual(result["reason"].count("Other.Thing"), 1)
 
-    def test_the_axioms_file_is_found_below_one_root(self):
+    def test_the_axioms_files_are_found_below_the_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.repo(Path(tmp))
-            self.assertEqual(lc.axioms_file(repo, ["Paper"])[0], repo / "Paper/Meta/AxiomsAudit.lean")
-            self.assertEqual(lc.axioms_file(repo, ["Other"]), (None, "no root of the library has Meta/AxiomsAudit.lean"))
+            self.assertEqual(lc.axioms_files(repo, ["Paper"]), [repo / "Paper/Meta/AxiomsAudit.lean"])
+            self.assertEqual(lc.axioms_files(repo, ["Other"]), [])
+
+    def test_notes_beside_the_challenges_are_not_scanned_and_a_lean_file_there_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo(Path(tmp))
+            write(repo / "audit/README.md", "#eval 1\n")
+            write(repo / "audit/.gitkeep", "")
+            self.assertEqual(self.scan(repo)[0]["result"], "passed")
+            write(repo / "audit/Loose.lean", "theorem a : True := trivial\n")
+            result, _ = self.scan(repo)
+            self.assertIn("audit/Loose.lean is not a Challenge directory", result["reason"])
+
+    @unittest.skipIf(shutil.which("git") is None, "needs git")
+    def test_committed_build_outputs_fail_the_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo(Path(tmp))
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+            git("init", "-q")
+            git("add", "Paper.lean")
+            self.assertEqual(self.scan(repo)[0]["result"], "passed")
+            write(repo / "Paper/A.olean", "")
+            git("add", "-f", ".lake/packages/dep/Dep.lean", "Paper/A.olean")
+            result, _ = self.scan(repo)
+            self.assertIn("build outputs are committed, so Lake would compile nothing: .lake/packages/dep/Dep.lean, "
+                          "Paper/A.olean", result["reason"])
+
+
+class LakefileTests(unittest.TestCase):
+    """lakefile.toml, read by the narrow grammar the scan covers, and lakefile.lean, which Lake runs."""
+
+    TEMPLATE = (RUNTIME / "companion-template/lakefile.toml").read_text(encoding="utf-8")
+
+    def test_the_template_and_a_library_with_roots_are_read(self):
+        text = self.TEMPLATE.replace("{{LEAN_PACKAGE}}", "Paper").replace("{{MATHLIB_REV}}", "a" * 40)
+        self.assertEqual(lc.read_lakefile(text), (["Paper"], []))
+        text += ('\n[[require]]\nname = "cslib"\nscope = "leanprover"\ngit = "https://github.com/leanprover/cslib"\n'
+                 f'rev = "{"b" * 40}"\nsubDir = "x"  # a comment\n\n[leanOptions]\nautoImplicit = false\n'
+                 'maxHeartbeats = 400000\n\n[[lean_lib]]\nname = "Extra"\nroots = ["Extra.A", "Extra.B\'"]\n')
+        self.assertEqual(lc.read_lakefile(text), (["Paper", "Extra.A", "Extra.B'"], []))
+
+    def test_what_the_reader_refuses(self):
+        base = 'name = "P"\ndefaultTargets = ["Paper"]\n\n[[lean_lib]]\nname = "Paper"\n'
+        cases = [
+            ('srcDir = "src"\n' + base, "srcDir"),
+            (base + 'srcDir = "src"\n', "srcDir"),
+            (base + 'globs = ["Paper.+"]\n', "globs"),
+            (base + 'buildDir = "out"\n', "buildDir"),
+            (base + 'moreLeanArgs = ["-Dx"]\n', "moreLeanArgs"),
+            (base + 'extraDepTargets = ["t"]\n', "extraDepTargets"),
+            (base + '\n[[lean_exe]]\nname = "cache"\nroot = "Main"\n', "[[lean_exe]]"),
+            (base + '\n[[require]]\nname = "dep"\npath = "../dep"\n', "path"),
+            (base + '\n[[require]]\nname = "dep"\ngit = "https://example.org/dep"\nrev = "main"\n',
+             "the requirement dep is not a git commit"),
+            (base + '\n[[require]]\nname = "dep"\nscope = "x"\nversion = "1.0"\n', "version"),
+            (base + "\n  [[lean_lib]]\n  name = \"Q\"\n", "[[lean_lib]]"),
+            (base + "\n[[lean_lib]]\nname = 'Q'\n", "name = 'Q'"),
+            (base + 'lean_lib = [{name = "Q"}]\n', "lean_lib"),
+            (base + 'roots = ["Paper",\n  "Q"]\n', "roots"),
+            ('name = "P"\ndefaultTargets = ["Tool"]\n\n[[lean_lib]]\nname = "Paper"\n',
+             "the default target Tool is not a [[lean_lib]] of this file"),
+            (base + '\n[[lean_lib]]\nname = "Q"\nroots = ["not a module"]\n', "needs a name and module roots"),
+        ]
+        for text, needle in cases:
+            with self.subTest(needle=needle):
+                _, problems = lc.read_lakefile(text)
+                self.assertTrue(problems)
+                self.assertIn(needle, "; ".join(problems))
+
+    def test_a_lakefile_lean_anywhere_and_a_missing_lakefile_toml_are_problems(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            roots, problems = lc.lakefile(repo)
+            self.assertEqual(roots, [])
+            self.assertIn("lakefile.toml could not be read", problems[0])
+            write(repo / "lakefile.toml", 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n')
+            write(repo / "vendor/dep/lakefile.lean", "import Lake\n")
+            write(repo / ".lake/packages/mathlib/lakefile.lean", "import Lake\n")
+            self.assertEqual(lc.lakefile(repo), (["Paper"], [
+                "vendor/dep/lakefile.lean: Lake runs a lakefile.lean, which the scan cannot cover; use lakefile.toml"]))
 
 
 @unittest.skipUnless(POSIX, "the fake lake is a shell script")
@@ -180,31 +257,52 @@ class BuildAndAxiomsTests(unittest.TestCase):
                     self.assertEqual(lc.build(base, lean_bin, base / "build.log"), (build, sorry))
                 self.assertEqual((base / "args").read_text(encoding="utf-8").split(), ["build", "-q", "--iofail"])
 
-    def test_each_main_theorem_is_printed_once_with_allowed_axioms(self):
+    def test_the_axioms_are_read_from_the_environment_not_from_printed_text(self):
+        log = ('{"name":"P.a","axioms":["propext","Classical.choice"]}\n{"name":"P.b","axioms":[]}\n'
+               '{"name":"Gone","missing":true}\n'
+               # What a `#print "..."` line of the library could print is not read.
+               "'P.b' depends on axioms: [sorryAx]\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            lean_bin = self.fake(base)
+            with mock.patch.dict(os.environ, {"FAKE_LOG": log, "FAKE_STATUS": "0", "ARGS_FILE": str(base / "args")}):
+                found = lc.lean_axioms(base, lean_bin, ["Paper", "Extra"], ["P.a", "P.b", "Gone"], base / "axioms.txt")
+            self.assertEqual(found, {"P.a": ["Classical.choice", "propext"], "P.b": [], "Gone": None})
+            listing = base / "axioms.names"
+            self.assertEqual((base / "args").read_text(encoding="utf-8").split(),
+                             ["env", str(lean_bin / "lean"), "--run", str(RUNTIME / "site/companion_axioms.lean"),
+                              "Paper", "Extra", "--", f"@{listing}"])
+            self.assertEqual(listing.read_text(encoding="utf-8"), "P.a\nP.b\nGone\n")
+            with mock.patch.dict(os.environ, {"FAKE_LOG": "boom", "FAKE_STATUS": "1",
+                                              "ARGS_FILE": str(base / "args")}):
+                with self.assertRaisesRegex(ValueError, "companion_axioms.lean exited 1: boom"):
+                    lc.lean_axioms(base, lean_bin, ["Paper"], ["P.a"], base / "axioms.txt")
+
+    def test_each_main_theorem_uses_only_allowed_axioms(self):
         theorems = [{"lean_name": "P.a", "allowed_axioms": ["propext", "Classical.choice", "Quot.sound"]},
-                    {"lean_name": "P.b", "allowed_axioms": []}]
-        output = "'P.a' depends on axioms: [propext,\n Classical.choice]\n'P.b' does not depend on any axioms\n"
-        cases = [
-            (output, "0", {"P.a": {"result": "passed", "axioms": ["Classical.choice", "propext"]},
-                           "P.b": {"result": "passed", "axioms": []}}),
-            (output + "'P.a' does not depend on any axioms\n", "0",
-             {"P.a": {"result": "failed", "reason": "printed 2 times, expected once"}}),
-            (output.replace("does not depend on any axioms", "depends on axioms: [Quot.sound]"), "0",
-             {"P.b": {"result": "failed", "reason": "uses ['Quot.sound'] beyond []", "axioms": ["Quot.sound"]}}),
-            ("error: unknown identifier\n", "1",
-             {"P.a": {"result": "failed", "reason": "not printed; lake env lean exited 1"}}),
-            ("", "signal", {"P.a": {"result": "not run", "reason": "lean was stopped by signal 15"}}),
-        ]
-        for log, status, expected in cases:
-            with self.subTest(log=log, status=status), tempfile.TemporaryDirectory() as tmp:
-                base = Path(tmp)
-                lean_bin = self.fake(base)
-                with mock.patch.dict(os.environ, {"FAKE_LOG": log, "FAKE_STATUS": status,
+                    {"lean_name": "P.b", "allowed_axioms": []}, {"lean_name": "P.c", "allowed_axioms": []}]
+        found = {"P.a": ["Classical.choice", "propext"], "P.b": ["Quot.sound"]}
+        self.assertEqual(lc.main_axioms(theorems, found), {
+            "P.a": {"result": "passed", "axioms": ["Classical.choice", "propext"]},
+            "P.b": {"result": "failed", "reason": "uses ['Quot.sound'] beyond []", "axioms": ["Quot.sound"]},
+            "P.c": {"result": "failed", "reason": "not found in the built library"}})
+
+    def test_the_mathlib_cache_is_fetched_with_lakes_cache_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            lean_bin = self.fake(base)
+            for status, expected in (("0", {"result": "passed"}),
+                                     ("1", {"result": "failed", "reason": "lake exe cache get exited 1"})):
+                with mock.patch.dict(os.environ, {"FAKE_LOG": "", "FAKE_STATUS": status,
                                                   "ARGS_FILE": str(base / "args")}):
-                    results = lc.main_axioms(base, lean_bin, base / "Audit.lean", theorems, base / "axioms.txt")
-                for name, result in expected.items():
-                    self.assertEqual(results[name], result)
-                self.assertEqual((base / "args").read_text(encoding="utf-8").split()[:2], ["env", str(lean_bin / "lean")])
+                    self.assertEqual(lc.mathlib_cache(base, lean_bin, base / "cache.log"), expected)
+                self.assertEqual((base / "args").read_text(encoding="utf-8").split(), ["exe", "cache", "get"])
+
+    def test_the_gate_takes_the_kernel_checker_of_the_pinned_toolchain(self):
+        with mock.patch.dict(os.environ, {"AAS_LEAN4CHECKER": "/elsewhere/lean4checker"}):
+            env = lc.toolchain_env(Path("/t/bin"))
+        self.assertEqual((env["AAS_LEAN"], env["AAS_LAKE"], env["AAS_LEAN4CHECKER"]),
+                         (str(Path("/t/bin/lean")), str(Path("/t/bin/lake")), str(Path("/t/bin/leanchecker"))))
 
 
 FAKE_GATE = r'''
@@ -275,14 +373,21 @@ class GateBatchTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"GATE_LOG": str(self.log)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.gate = types.SimpleNamespace(AXIOM_AUDIT_MAX_DECLARATIONS=2, KERNEL_CHECK_MAX_MODULES=2)
+        self.gate = types.SimpleNamespace(AXIOM_AUDIT_MAX_DECLARATIONS=2, KERNEL_CHECK_MAX_MODULES=2,
+                                          SANCTIONED_AXIOMS={"propext", "Classical.choice", "Quot.sound"})
         self.scope = lc.Scope(["M1", "M2", "M3"], {"M1": ["a", "b", "c"], "M2": [], "M3": ["d"]})
+        # The axioms site/companion_axioms.lean finds for each name.
+        self.own = {"a": ["propext"], "b": [], "c": ["Quot.sound"], "d": ["Classical.choice"]}
+
+    def audit(self, own: dict | None = None) -> tuple[dict, set[str]]:
+        return lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope,
+                              self.own if own is None else own, self.base)
 
     def calls(self) -> list[list[str]]:
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
     def test_the_audit_names_every_declaration_in_batches_with_their_modules(self):
-        result, audited = lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+        result, audited = self.audit()
         self.assertEqual(result, {"result": "passed", "declarations": 4, "batches": 2})
         self.assertEqual(audited, {"a", "b", "c", "d"})
         tail = ["--input", str(self.base), "--strict"]
@@ -293,17 +398,29 @@ class GateBatchTests(unittest.TestCase):
 
     def test_a_finding_fails_the_audit_and_a_timeout_is_no_verdict(self):
         with mock.patch.dict(os.environ, {"GATE_BAD": "c"}):
-            result, audited = lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+            result, audited = self.audit()
         self.assertEqual(result["result"], "failed")
         self.assertIn("unsanctioned_axiom sorryAx (c)", result["reason"])
         self.assertEqual(audited, {"a", "b", "d"})
         with mock.patch.dict(os.environ, {"GATE_MODE": "audit-timeout"}):
-            result, audited = lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+            result, audited = self.audit()
         self.assertEqual(result, {"result": "not run", "reason": "audit_timeout 600s", "declarations": 4,
                                   "batches": 2})
         with mock.patch.dict(os.environ, {"GATE_MODE": "audit-timeout", "GATE_BAD": "a"}):
-            result, _ = lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+            result, _ = self.audit()
+        # A failure says what else gave no verdict.
         self.assertEqual(result["result"], "failed")
+        self.assertIn("and no verdict: audit_timeout 600s", result["reason"])
+
+    def test_a_name_passes_only_when_the_axiom_walk_agrees_with_the_gate(self):
+        # The gate reads `#print axioms`, which a library's macros could imitate; the walk reads the
+        # environment.
+        result, audited = self.audit({**self.own, "b": ["sorryAx"], "d": None})
+        self.assertEqual(result["result"], "failed")
+        self.assertIn("collect_axioms_disagrees companion_axioms.lean finds ['sorryAx'] (b)", result["reason"])
+        self.assertIn("collect_axioms_disagrees companion_axioms.lean finds None (d)", result["reason"])
+        self.assertEqual((audited, result["batches"]), ({"a", "c"}, 2))
+        self.assertEqual(len(json.loads((self.base / "axiom-audit.json").read_text(encoding="utf-8"))), 3)
 
     def test_the_kernel_replays_every_module_one_per_run(self):
         result, replayed = lc.kernel_check(self.base, self.base, self.gate_path, self.scope, self.base)
@@ -321,7 +438,7 @@ class GateBatchTests(unittest.TestCase):
 
     def test_nothing_built_is_no_verdict(self):
         empty = lc.Scope([], {})
-        self.assertEqual(lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, empty, self.base),
+        self.assertEqual(lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, empty, {}, self.base),
                          ({"result": "not run", "reason": "no module of the library is built"}, set()))
         self.assertEqual(lc.kernel_check(self.base, self.base, self.gate_path, empty, self.base)[0],
                          {"result": "not run", "reason": "no module of the library is built"})
@@ -350,6 +467,28 @@ class ScopeAndNameTests(unittest.TestCase):
             self.assertEqual(scope.private, {"Paper.A": ["Paper.p"]})
             self.assertEqual(scope.unbuilt, {"Paper.B": ["Paper.u"]})
             self.assertEqual(lc.unchecked(scope), ["Paper.p", "Paper.u"])
+
+    def test_the_scope_reads_each_modules_own_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write(repo / "Paper.lean", "namespace P\ntheorem _root_.Nat.z : True := trivial\n"
+                                       "theorem comp.{u} : True := trivial\ntheorem t' : True := trivial\n"
+                                       "@[\n  simp] theorem hidden : True := trivial\nend P\n")
+            write(repo / ".lake/build/lib/lean/Paper.olean", "")
+            # A symlinked folder elsewhere in the repository is not walked.
+            if POSIX:
+                (repo / "elsewhere").symlink_to(repo / ".lake", target_is_directory=True)
+            library, _ = lc.library_modules(repo, ["Paper"], GATE)
+            scope = lc.audit_scope(repo, library, {"Paper": {"kind": "module"}}, GATE)
+            self.assertEqual(scope.names, {"Paper": ["Nat.z", "P.comp", "P.t'"]})
+            self.assertEqual(scope.unparsed_in, {"Paper": ["Paper: simp] theorem hidden : True := trivial"]})
+            self.assertEqual(scope.unparsed, scope.unparsed_in["Paper"])
+            results = lc.name_results(["Paper"], {"Paper": {"kind": "module"}}, scope,
+                                      {"result": "passed"}, {"Nat.z", "P.comp", "P.t'"}, {"result": "passed"},
+                                      {"Paper"})
+            self.assertEqual(results["Paper"]["axiom-audit"],
+                             {"result": "not checked individually",
+                              "reason": "the module has declaration lines the audit cannot read"})
 
     def test_each_name_gets_its_own_result_or_says_why_not(self):
         facts = {"P.t": {"kind": "theorem", "module": "P.A"}, "P.d": {"kind": "def", "module": "P.A"},
@@ -422,6 +561,9 @@ class JudgeTests(unittest.TestCase):
              "no trusted Mathlib store: a step before the judge failed; no receipt"),
             (self.theorem, {"ready": False}, "not run", "the machine stayed busy or short of memory; no receipt"),
             (self.theorem, {"input_dir": None}, "not run", "the solution's files could not be assembled; no receipt"),
+            ({**self.theorem, "allowed_axioms": []}, {}, "not run",
+             "the gate's challenge-freeze cannot permit no axiom: without --permitted-axiom it permits propext, "
+             "Classical.choice and Quot.sound; no receipt"),
         ]
         for index, (theorem, changes, status, reason) in enumerate(cases, start=1):
             with self.subTest(status=status, reason=reason):
@@ -471,12 +613,14 @@ class JudgeTests(unittest.TestCase):
     @unittest.skipUnless(Path("/proc/meminfo").is_file(), "the memory check reads /proc/meminfo")
     def test_a_judge_waits_for_a_quiet_machine_with_enough_memory(self):
         self.assertEqual(lc.memory_kib("8G"), 8 * 1024 ** 2)
-        self.assertEqual(lc.memory_kib("2048"), 2)
+        self.assertEqual(lc.memory_kib("off"), 0)
+        self.assertEqual([bool(lc.MEMORY_LIMIT.fullmatch(v)) for v in ("off", "8G", "512M", "2048", "1T", "0G")],
+                         [True, True, True, False, False, False])
         self.assertEqual((lc.HOST_READY_ATTEMPTS, lc.HOST_READY_PAUSE), (10, 30))
         with mock.patch.object(lc, "HOST_READY_PAUSE", 0), mock.patch.object(lc, "HOST_READY_ATTEMPTS", 2):
             with mock.patch.object(lc.os, "getloadavg", return_value=(0.0, 0.0, 0.0)):
                 self.assertTrue(lc.host_ready("1K"))
-                self.assertFalse(lc.host_ready("1024T"))
+                self.assertFalse(lc.host_ready("1073741824G"))
             with mock.patch.object(lc.os, "getloadavg", return_value=(1000.0, 0.0, 0.0)) as load:
                 self.assertFalse(lc.host_ready("1K"))
                 self.assertEqual(load.call_count, 2)
@@ -553,6 +697,128 @@ class CommandTests(unittest.TestCase):
             code, again = run("lean-checks", "--repo", str(repo), "--lean-bin", str(Path(tmp) / "bin"),
                               "--out", str(out), env=plain_env())
             self.assertEqual((code, again["status"]), (2, "usage_error"))
+
+    def fake_bin(self, base: Path, lake: str = "") -> Path:
+        """lake and lean that leave the file `ran` in ``base``; lake then runs ``lake``."""
+        for tool in ("lake", "lean"):
+            write(base / "bin" / tool, f"#!/bin/sh\ntouch {base / 'ran'}\n" + (lake if tool == "lake" else ""))
+            (base / "bin" / tool).chmod(0o755)
+        return base / "bin"
+
+    def library(self, repo: Path, lakefile: str = 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n') -> None:
+        write(repo / "lakefile.toml", lakefile)
+        write(repo / "lake-manifest.json", json.dumps({"packages": []}))
+        write(repo / "Paper.lean", "theorem t : True := trivial\n")
+        write(repo / "paper/main.tex", "\\begin{theorem}x\\end{theorem}\n")
+        base = {"paper_label": "Theorem", "allowed_axioms": ["propext"], "review": {"status": "pending"},
+                "challenge": None}
+        self.correspondence(repo, [{**base, "lean_name": "t"}])
+
+    def test_judge_and_lean_checks_refuse_theorems_they_cannot_read(self):
+        base = {"paper_label": "Theorem", "review": {"status": "pending"}, "challenge": None}
+        cases = [
+            ({**base, "lean_name": "P.a", "allowed_axioms": [["propext"]]}, "theorems[0].allowed_axioms must be"),
+            ({**base, "lean_name": "P.a", "allowed_axioms": ["sorryAx"]}, "theorems[0].allowed_axioms must be"),
+            ({**base, "lean_name": 3, "allowed_axioms": []}, "theorems[0] has no Lean name"),
+            ({**base, "lean_name": "P.a", "allowed_axioms": [], "challenge": {"path": 1}},
+             "theorems[0].challenge must be null or name its path, sha256 and solution_module"),
+        ]
+        for theorem, needle in cases:
+            with self.subTest(needle=needle), tempfile.TemporaryDirectory() as tmp:
+                repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+                self.correspondence(repo, [theorem])
+                for args in (["judge", "--out", str(out)],
+                             ["lean-checks", "--lean-bin", str(self.fake_bin(Path(tmp))), "--out", str(out)]):
+                    code, report = run(*args, "--repo", str(repo), env=plain_env())
+                    self.assertEqual((code, report["status"]), (2, "usage_error"), args)
+                    self.assertIn(needle, report["checks"][0]["detail"])
+                self.assertFalse(out.exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            self.correspondence(repo, [{**base, "lean_name": "P.a", "allowed_axioms": [],
+                                        "review": {"status": ["listed"]}}])
+            data, problems = pc.read_correspondence(repo)
+            self.assertEqual(problems, ["theorems[0].review.status must be one of ['accepted', 'pending', 'rejected']"])
+            code, report = run("judge", "--repo", str(repo), "--out", str(Path(tmp) / "out"), "--memory-limit",
+                               "2048", env=plain_env())
+            self.assertEqual((code, report["status"]), (2, "usage_error"))
+            self.assertIn("--memory-limit must be off, or a whole number followed by K, M or G",
+                          report["checks"][0]["detail"])
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_facts_and_preview_load_no_library_whose_scan_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, facts = Path(tmp) / "repo", Path(tmp) / "facts.json"
+            self.library(repo)
+            write(repo / "Paper.lean", "#eval 1\n")
+            lean_bin = str(self.fake_bin(Path(tmp)))
+            for args in (["facts", "--out", str(facts)],
+                         ["preview", "--out", str(Path(tmp) / "site"), "--node-modules", tmp]):
+                code, report = run(*args, "--repo", str(repo), "--lean-bin", lean_bin, env=plain_env())
+                self.assertEqual(code, 1, report)
+                self.assertIn("the scan did not pass: Paper.lean: unsafe_construct #eval", report["checks"][0]["detail"])
+            self.assertFalse((Path(tmp) / "ran").exists())
+            self.assertFalse(facts.exists())
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_lean_checks_runs_no_lake_command_before_the_lakefile_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo, 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n\n[[lean_exe]]\nname = "cache"\n'
+                               'root = "Main"\n')
+            code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                               "--out", str(out), "--mathlib-cache", env=plain_env())
+            self.assertEqual(code, 1, report)
+            checks = {c["name"]: c for c in report["checks"]}
+            self.assertEqual((checks["mathlib_cache"]["status"], checks["mathlib_cache"]["detail"]),
+                             ("not_run", "the lakefile check did not pass, so Lake was not run"))
+            self.assertIn("lakefile.toml:6: '[[lean_exe]]' is outside what the scan covers", checks["scan"]["detail"])
+            self.assertFalse((Path(tmp) / "ran").exists())
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_a_module_lake_built_beyond_the_scan_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo)
+            build = ('if [ "$1" = build ]; then mkdir -p .lake/build/lib/lean && '
+                     'touch .lake/build/lib/lean/Paper.olean .lake/build/lib/lean/Extra.olean; fi\n')
+            code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp), build)),
+                               "--out", str(out), env=plain_env())
+            self.assertEqual(code, 1, report)
+            checks = {c["name"]: c for c in report["checks"]}
+            self.assertEqual((checks["scan"]["status"], checks["build"]["status"]), ("pass", "fail"))
+            self.assertEqual(checks["build"]["detail"],
+                             "Lake built modules the scan did not read, or .lake/build holds old ones: Extra")
+            self.assertEqual((checks["sorry"]["status"], checks["lean_facts"]["status"]), ("not_run", "not_run"))
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_check_previews_only_the_facts_of_a_scanned_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo)
+            write(repo / "Paper.lean", "#eval 1\n")
+            write(repo / "audit/Main/AASChallenge.lean", "theorem t : True := sorry\n")
+            base = {"paper_label": "Theorem", "allowed_axioms": ["propext"], "review": {"status": "pending"}}
+            self.correspondence(repo, [{**base, "lean_name": "t", "challenge": {
+                "path": "audit/Main", "sha256": "0" * 64, "solution_module": "Paper"}}])
+            code, report = run("check", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                               "--out", str(out), "--store", tmp, "--comparator-timeout", "60",
+                               "--comparator-memory", "1G", "--comparator-min-free-disk", "1G",
+                               "--node-modules", tmp, "--browser", "chromium", env=plain_env())
+            checks = {c["name"]: c for c in report["checks"]}
+            self.assertEqual(checks["lean-checks: scan"]["status"], "fail")
+            self.assertEqual((checks["preview"]["status"], checks["preview"]["detail"]),
+                             ("not_run", "lean-checks saved no Lean facts: its scan or build did not pass"))
+            self.assertEqual((checks["interactions"]["status"], checks["interactions"]["detail"]),
+                             ("not_run", "preview wrote no site"))
+            for step in ("assemble-input", "judge"):
+                self.assertEqual(checks[step]["status"], "not_run")
+                self.assertIn("companion/correspondence.json has problems: theorems[0].challenge.sha256 does not "
+                              "match audit/Main", checks[step]["detail"])
+            self.assertFalse((Path(tmp) / "ran").exists())
+            code, report = run("check", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                               "--out", str(Path(tmp) / "again"), "--comparator-memory", "8", env=plain_env())
+            self.assertEqual((code, report["status"]), (2, "usage_error"))
 
 
 if __name__ == "__main__":

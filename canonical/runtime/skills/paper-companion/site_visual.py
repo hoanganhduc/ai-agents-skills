@@ -54,6 +54,11 @@ REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref)\*?\s*\{([^{}]+)\}")
 CITE = re.compile(r"\\(?:cite|parencite|textcite)\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}")
 CREF_LABEL = re.compile(r"\\newlabel\{([^{}@]+)@cref\}\{\{\[([^\]]*)\]\[[^\]]*\]\[[^\]]*\]([^{}]*)\}\{\[[^\]]*\]\[(\d+)\]")
 PLAIN_LABEL = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{([^{}]*)\}\{(\d+)\}(?:\{[^{}]*\}\{([A-Za-z*]+)\.)?")
+# The 4th field of hyperref's \newlabel is the label's anchor in the PDF; `pdfinfo -dests` gives the page of
+# each anchor, counted from 1, which links into the PDF and the viewer use. The 2nd field is the page number as
+# printed (\thepage), which only the text shows.
+LABEL_ANCHOR = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{[^{}]*\}\{[^{}]*\}\{[^{}]*\}\{([^{}]+)\}")
+DESTINATION = re.compile(r'^\s*(\d+)\s+\[[^\]]*\]\s+"(.*)"\s*$', re.M)
 BIBCITE = re.compile(r"\\bibcite\{([^{}]+)\}\{([^{}]+)\}")
 BBL_ENTRY = re.compile(r"^\s*\\entry\{([^{}]+)\}", re.M)
 TOC = re.compile(r"\\contentsline \{section\}\{\\numberline \{([^{}]*)\}(.*?)\}\{(\d+)\}\{section\.")
@@ -367,7 +372,20 @@ def read_aux(aux: str, bbl: str = "") -> dict:
         first = bbl.split("\\datalist", 2)
         cites = {key: str(n) for n, key in enumerate(BBL_ENTRY.findall(first[1] if len(first) > 1 else bbl), start=1)}
     sections = [(m.group(1), int(m.group(3))) for m in TOC.finditer(aux)]
-    return {"labels": labels, "cites": cites, "sections": sections}
+    anchors = {m.group(1): m.group(2) for m in LABEL_ANCHOR.finditer(aux)}
+    return {"labels": labels, "cites": cites, "sections": sections, "anchors": anchors}
+
+
+def pdf_pages(aux: dict, pdf: Path, timeout: int) -> dict[str, int]:
+    """The page of ``pdf`` each label's anchor is on, read with `pdfinfo -dests`; a label without one has none."""
+    out = subprocess.run(["pdfinfo", "-dests", str(pdf)], check=True, capture_output=True, timeout=timeout)
+    pages = {name: int(page) for page, name in DESTINATION.findall(out.stdout.decode("utf-8", "replace"))}
+    return {label: pages[anchor] for label, anchor in aux["anchors"].items() if anchor in pages}
+
+
+def pdf_page(aux: dict, label: str) -> int:
+    """The page of the PDF, counted from 1, that a label points to; 0 when it has no anchor there."""
+    return aux.get("pdf_pages", {}).get(label, 0)
 
 
 # Kinds of labels that are not numbered results: hyperref anchor types and cleveref types, in lower case.
@@ -424,7 +442,8 @@ def prepare(tex: str, aux: dict, envs: dict[str, str], items: dict[str, Item], i
     def ref(m: re.Match) -> str:
         parts = []
         for target in (t.strip() for t in m.group(2).split(",") if t.strip()):
-            kind, number, page = aux["labels"].get(target, ("", "?", 0))
+            kind, number, _ = aux["labels"].get(target, ("", "?", 0))
+            page = pdf_page(aux, target)
             if m.group(1) == "ref":
                 text = number
             elif m.group(1) == "eqref":
@@ -688,8 +707,8 @@ def _relink(fragment: str, up: str) -> str:
     return re.sub(r'href="\.\./([^"/]+)/index\.html"', lambda m: f'href="{up}visual/r/{m.group(1)}/index.html"', fragment)
 
 
-def _fallback(item_part: str, tex: str, reason: str, page: int, up: str) -> str:
-    where = f' <a href="{up}paper.pdf#page={page}">See it as printed on page {page}</a>.' if page else ""
+def _fallback(item_part: str, tex: str, reason: str, printed: int, pdf: int, up: str) -> str:
+    where = f' <a href="{up}paper.pdf#page={pdf}">See it as printed on page {printed}</a>.' if pdf else ""
     why = f" ({site_build.esc(reason)})" if reason else ""
     return (f'<div class="fallback"><p class="note">This {item_part} could not be shown as HTML{why}; '
             f'its LaTeX source follows.{where}</p>'
@@ -777,6 +796,7 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
     up = "../../../"
     items = {i.label: i for i in found["items"] if i.label}
     page = aux["labels"].get(item.label, ("", "", 0))[2] if item.label else 0
+    pdf = pdf_page(aux, item.label) if item.label else 0
     badge = lean_label(item.lean_names, verification, review)
     badges = f'<span class="badge">{site_build.esc(item.kind)}</span>'
     if badge:
@@ -794,15 +814,15 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
              f'<p class="facts">{" · ".join(facts)}</p>']
     statement = done.get(f"{item.id}/statement")
     parts.append('<div class="statement">' + (statement if statement is not None else
-                 _fallback("statement", item.tex, failed.get(f"{item.id}/statement", ""), page, up)) + "</div>")
+                 _fallback("statement", item.tex, failed.get(f"{item.id}/statement", ""), page, pdf, up)) + "</div>")
     links = []
     mark = _mark_for(item, marks)
     if mark is not None:
         links.append(f'<a href="{up}lean/index.html#m{mark}">As printed, with its Lean card</a>')
-    elif page:
-        links.append(f'<a href="{up}lean/index.html#p{page}">As printed</a>')
-    if page:
-        links.append(f'<a href="{up}paper.pdf#page={page}">PDF page {page}</a>')
+    elif pdf:
+        links.append(f'<a href="{up}lean/index.html#p{pdf}">As printed</a>')
+    if pdf:
+        links.append(f'<a href="{up}paper.pdf#page={pdf}">PDF page {pdf}</a>')
     if links:
         parts.append(f'<p class="actions">{" · ".join(links)}</p>')
     parts.append(_source_details({"file": item.file, "begin": item.begin, "end": item.end, "sha256": item.sha256,
@@ -823,7 +843,8 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
     if item.proof:
         proof = done.get(f"{item.id}/proof")
         parts.append('<div class="proof">' + (proof if proof is not None else
-                     _fallback("proof", item.proof["tex"], failed.get(f"{item.id}/proof", ""), page, up)) + "</div>")
+                     _fallback("proof", item.proof["tex"], failed.get(f"{item.id}/proof", ""), page, pdf, up))
+                     + "</div>")
         parts.append(_source_details(item.proof, meta, "proof"))
     else:
         parts.append('<p class="note">No proof environment follows this statement in the paper.</p>')
@@ -835,9 +856,10 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
             if target in items:
                 entries.append(f'<li><a href="../{result_dir(items[target].id)}/index.html">{text}</a></li>')
             else:
-                ref_page = aux["labels"].get(target, ("", "", 0))[2]
-                entries.append(f'<li><a href="{up}paper.pdf#page={ref_page}">{text}</a>, page {ref_page}</li>'
-                               if ref_page else f"<li>{text} (not found in the .aux file)</li>")
+                ref_page, ref_pdf = aux["labels"].get(target, ("", "", 0))[2], pdf_page(aux, target)
+                entries.append(f'<li><a href="{up}paper.pdf#page={ref_pdf}">{text}</a>, page {ref_page}</li>'
+                               if ref_pdf else f"<li>{text}, page {ref_page}</li>" if ref_page
+                               else f"<li>{text} (not found in the .aux file)</li>")
         parts.append('<p class="note">Taken from the <code>\\ref</code> commands of the statement and proof; '
                      f'not checked.</p><ul>{"".join(entries)}</ul>')
     else:
