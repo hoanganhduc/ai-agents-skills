@@ -11,6 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -620,8 +621,18 @@ class VisualTests(unittest.TestCase):
             out = Path(tmp) / "site"
             site_build.write_site(out, positions=positions, pdf=pdf, infos=infos, code={}, meta=meta,
                                   verification=None, review={}, pdfjs=Path(NODE_MODULES) / "pdfjs-dist")
-            results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
+            # The visual view is written by site_visual; stubs stand in for its pages here.
+            for page in ("visual/index.html", "visual/checks/index.html"):
+                (out / page).parent.mkdir(parents=True, exist_ok=True)
+                (out / page).write_text("<!DOCTYPE html><title>Visual</title><p>Visual view</p>", encoding="utf-8")
+            # A proxy of the environment must not catch the requests to the local browser and site.
+            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
+                results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
             self.assertEqual({name for name, (status, _) in results.items() if status != "pass"}, set(), results)
+            # Every page has an anchor for links #p<n>, also without JavaScript.
+            self.assertEqual(site_build.link_problems(out, meta["repository_url"]), [])
+            self.assertIn('<li id="p1"><a href="../paper.pdf#page=1">Page 1</a></li>',
+                          (out / "lean/index.html").read_text(encoding="utf-8"))
             # An unlabelled region is what the check is there to catch.
             view = out / "assets/lean-view.mjs"
             view.write_text(view.read_text(encoding="utf-8").replace(

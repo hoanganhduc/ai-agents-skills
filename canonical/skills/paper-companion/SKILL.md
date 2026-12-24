@@ -235,7 +235,8 @@ of `verify-lean` and `comparator` whose saved fingerprint matches the commit,
 runs `verification` and `preview --facts`, writes a summary with failures first,
 and publishes to GitHub Pages only when started with "publish" ticked, in a job
 that has no checkout and only the Pages permissions. Without JavaScript, the
-`/lean/` page is a list of cards, each with its page and a link into the PDF;
+`/lean/` page is a list of cards, each with its page and a link into the PDF,
+and a list of the pages, where the links `#p<n>` of the visual view land;
 the `/visual/` pages need no JavaScript.
 
 The sha256 shown for a quoted passage is that of the filtered lines. The TeX

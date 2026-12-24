@@ -154,8 +154,9 @@ class _Site(http.server.SimpleHTTPRequestHandler):
 
 
 def browser_session(browser: str, profile: Path) -> tuple[subprocess.Popen, Session]:
+    # The site is local, so no proxy: an http_proxy of the environment would otherwise catch these requests.
     process = subprocess.Popen([browser, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-                                "--no-first-run", "--no-default-browser-check", "about:blank"],
+                                "--no-first-run", "--no-default-browser-check", "--no-proxy-server", "about:blank"],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + WAIT
     port_file = profile / "DevToolsActivePort"
@@ -164,7 +165,8 @@ def browser_session(browser: str, profile: Path) -> tuple[subprocess.Popen, Sess
             raise OSError(f"{browser} exited with status {process.returncode}")
         time.sleep(0.1)
     port = int(port_file.read_text().split()[0])
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=WAIT) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=WAIT) as response:
         targets = json.load(response)
     page = next(t for t in targets if t.get("type") == "page")
     return process, Session(page["webSocketDebuggerUrl"])

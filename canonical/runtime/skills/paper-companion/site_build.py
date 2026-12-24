@@ -288,6 +288,12 @@ def lean_index(positions: dict, infos: dict, code: dict[str, str], meta: dict, v
         '<div class="viewer" id="viewer" hidden><div class="pages" id="pages"></div>'
         '<ol class="rail" id="rail" aria-label="Lean cards"></ol></div>\n'
         f'<ol class="cards" id="cards" aria-label="Marked passages">\n{cards}\n</ol>\n'
+        # A link #p<n> from the visual view opens page n: the script scrolls to the drawn page, and without it
+        # this list gives the page with a link into the PDF.
+        '<nav class="page-index nojs-only" aria-label="Pages of the paper"><ol>'
+        + "".join(f'<li id="p{n}"><a href="../paper.pdf#page={n}">Page {n}</a></li>'
+                  for n in range(1, positions["pages"] + 1))
+        + "</ol></nav>\n"
         f'<script type="application/json" id="companion-data">{island}</script>'
     )
     return frame(f"Lean companion · {meta['title']}", body, meta=meta, depth=1, current="lean",

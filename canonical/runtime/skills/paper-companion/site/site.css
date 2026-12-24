@@ -54,6 +54,7 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem;
 
 .viewer[hidden] { display: none; }
 .js .nojs-only { display: none; }
+.page-index ol { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; list-style: none; padding: 0; }
 .js #cards { display: none; }
 .viewer { position: relative; display: grid; grid-template-columns: minmax(30rem, 1fr) minmax(20rem, 28rem);
   gap: 2rem; margin-top: 1rem; }
