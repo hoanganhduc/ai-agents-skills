@@ -1169,14 +1169,16 @@ def cmd_preview(args: argparse.Namespace) -> int:
                                    bbl.read_text(encoding="utf-8", errors="replace") if bbl.is_file() else "")
         unnumbered = [item.label for item in found["items"] if item.label and item.label not in aux["labels"]]
         sections = (len(found["section_titles"]), len(aux["sections"]))
-        if unnumbered or sections[0] != sections[1]:
+        aux_problems, aux_notes = site_visual.aux_mismatches(found, aux)
+        if unnumbered or sections[0] != sections[1] or aux_problems:
             checks.append(Check("visual_numbers", "fail",
-                                f"labels missing from the .aux file: {unnumbered}; sections in the source and in "
-                                f"the .aux file: {sections[0]} and {sections[1]}"))
+                                "; ".join([f"labels missing from the .aux file: {unnumbered}; sections in the source "
+                                           f"and in the .aux file: {sections[0]} and {sections[1]}", *aux_problems])))
             emit(Report("preview", "fail", checks))
             return 1
-        checks.append(Check("visual_numbers", "pass", f"numbers and pages of {len(found['items'])} results and "
-                            f"{sections[0]} sections read from the .aux file"))
+        checks.append(Check("visual_numbers", "warn" if aux_notes else "pass",
+                            "; ".join([f"numbers and pages of {len(found['items'])} results and {sections[0]} "
+                                       "sections read from the .aux file", *aux_notes])))
         try:
             done, failed = site_visual.convert(found, aux, site_visual.stored_macros(visual_dir), pandoc,
                                                node_modules, work, args.timeout)

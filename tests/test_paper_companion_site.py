@@ -368,6 +368,41 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(again.refs, ["lem:parity"])
         self.assertEqual(found["problems"], [])
 
+    def test_theorems_declared_with_thmtools_are_read(self):
+        main = VISUAL_MAIN.replace(
+            "\\newtheorem{definition}[theorem]{Definition}\n",
+            "\\newtheorem{definition}[theorem]{Definition}\n\\declaretheorem[name=Proposition, sibling=theorem]{prop}\n"
+            "\\declaretheorem[style=definition]{claim,fact}\n").replace(
+            "\\input{more}\n", "\\begin{prop}\\label{prop:a}\nA proposition.\n\\end{prop}\n"
+            "\\begin{claim}\\label{cl:b}\nA claim.\n\\end{claim}\n\\input{more}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = self.paper(tmp)
+            (paper / "main.tex").write_text(main, encoding="utf-8")
+            found = site_visual.extract(paper, "main.tex")
+        self.assertEqual({k: found["envs"][k] for k in ("prop", "claim", "fact")},
+                         {"prop": "Proposition", "claim": "Claim", "fact": "Fact"})
+        items = {item.id: item for item in found["items"]}
+        self.assertEqual((items["prop:a"].kind, items["cl:b"].kind), ("Proposition", "Claim"))
+
+    def test_the_aux_file_shows_results_the_extraction_missed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+        aux = site_visual.read_aux(VISUAL_AUX)
+        self.assertEqual(site_visual.aux_mismatches(found, aux), ([], []))
+        extra = ("\\newlabel{thm:ghost}{{3.1}{4}{}{theorem.3.1}{}}\n"
+                 "\\newlabel{thm:ghost@cref}{{[theorem][1][3]3.1}{[1][4][]4}}\n"
+                 "\\newlabel{alg:x}{{1}{2}{}{mystery.1}{}}\n"
+                 "\\newlabel{eq:y}{{5}{2}{}{equation.5}{}}\n")
+        problems, notes = site_visual.aux_mismatches(found, site_visual.read_aux(VISUAL_AUX + extra))
+        self.assertEqual(problems, ["numbered results in the .aux file that the source extraction did not find: "
+                                    "thm:ghost"])
+        self.assertEqual(notes, ["labels of kind mystery, which the visual view does not read: alg:x"])
+        wrong = VISUAL_AUX.replace("\\newlabel{lem:parity@cref}{{[lemma][2][1]1.2}",
+                                   "\\newlabel{lem:parity@cref}{{[equation][2][1]1.2}")
+        problems, _ = site_visual.aux_mismatches(found, site_visual.read_aux(wrong))
+        self.assertEqual(problems, ["lem:parity is a label of kind equation in the .aux file, not of the lemma "
+                                    "it stands in"])
+
     def test_records_show_what_changed(self):
         with tempfile.TemporaryDirectory() as tmp:
             paper = self.paper(tmp)

@@ -41,6 +41,9 @@ RECORD_KINDS = ("items", "steps", "macros")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 NEWTHEOREM = re.compile(r"\\newtheorem\{(\w+)\}(?:\[\w+\])?\{([^{}]+)\}")
+# thmtools: \declaretheorem[options]{name} or {name,name}; the printed name is name=... or the capitalised name.
+DECLARETHEOREM = re.compile(r"\\declaretheorem\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?\s*\{([\w\s,]+)\}")
+DECLARED_NAME = re.compile(r"(?:^|,)\s*name\s*=\s*(?:\{([^{}]*)\}|([^,]*))")
 MACRO_LINE = re.compile(r"^\s*\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator\*?)\b")
 OPTIONAL = r"\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?"
 # thmtools' restatable prints a theorem once where it stands and again wherever \macro* is used.
@@ -209,8 +212,14 @@ def extract(paper: Path, root: str) -> dict:
     if start is None:
         raise ValueError(f"{root} has no \\begin{{document}}")
     preamble = [l[2] for l in lines[:start]]
-    envs = {m.group(1): m.group(2).strip()
-            for m in NEWTHEOREM.finditer("\n".join(site_lean.code_part(l) for l in preamble))}
+    preamble_code = "\n".join(site_lean.code_part(l) for l in preamble)
+    envs = {m.group(1): m.group(2).strip() for m in NEWTHEOREM.finditer(preamble_code)}
+    for m in DECLARETHEOREM.finditer(preamble_code):
+        named = DECLARED_NAME.search(m.group(1) or "")
+        for env in (e.strip() for e in m.group(2).split(",")):
+            if env:
+                envs.setdefault(env, ((named.group(1) or named.group(2) or "").strip() if named else "")
+                                or env[:1].upper() + env[1:])
     macros = [l.strip() for l in preamble if MACRO_LINE.match(site_lean.code_part(l))
               and site_lean.code_part(l).count("{") == site_lean.code_part(l).count("}")]
     problems: list[str] = []  # make the build fail
@@ -359,6 +368,41 @@ def read_aux(aux: str, bbl: str = "") -> dict:
         cites = {key: str(n) for n, key in enumerate(BBL_ENTRY.findall(first[1] if len(first) > 1 else bbl), start=1)}
     sections = [(m.group(1), int(m.group(3))) for m in TOC.finditer(aux)]
     return {"labels": labels, "cites": cites, "sections": sections}
+
+
+# Kinds of labels that are not numbered results: hyperref anchor types and cleveref types, in lower case.
+NOT_RESULTS = {"equation", "ams", "align", "gather", "multline", "section", "subsection", "subsubsection",
+               "paragraph", "subparagraph", "chapter", "part", "appendix", "figure", "table", "subfigure",
+               "subtable", "footnote", "hfootnote", "mpfootnote", "enumi", "enumii", "enumiii", "enumiv", "item",
+               "page", "line", "lstnumber", "lstlisting", "listing", "algorithm", "algocf", "cite", "doc", "",
+               "subequation", "subequations"}
+
+
+def aux_mismatches(found: dict, aux: dict) -> tuple[list[str], list[str]]:
+    """What the .aux file says that the extraction from the source did not find; (problems, notes).
+
+    Problems: a label of a numbered result in the .aux that no extracted result holds, and an extracted
+    result whose label is, by the .aux, the label of another kind (the first \\label in the statement then
+    belongs to, say, an equation). Notes: labels of kinds the extraction does not read."""
+    envs = {env.lower() for env in found["envs"]}
+    extracted = {item.label: item for item in found["items"] if item.label}
+    problems, unknown = [], {}
+    for item in extracted.values():
+        kind = aux["labels"].get(item.label, ("", "", 0))[0]
+        if kind and kind not in envs:
+            problems.append(f"{item.label} is a label of kind {kind} in the .aux file, not of the "
+                            f"{item.environment} it stands in")
+    missing = sorted(label for label, (kind, _, _) in aux["labels"].items()
+                     if kind in envs and label not in extracted and not label.endswith("@cref"))
+    if missing:
+        problems.append("numbered results in the .aux file that the source extraction did not find: "
+                        + ", ".join(missing))
+    for label, (kind, _, _) in aux["labels"].items():
+        if kind not in envs and kind not in NOT_RESULTS and label not in extracted:
+            unknown.setdefault(kind, []).append(label)
+    notes = [f"labels of kind {kind}, which the visual view does not read: {', '.join(sorted(labels)[:5])}"
+             for kind, labels in sorted(unknown.items())]
+    return problems, notes
 
 
 def ref_text(target: str, aux: dict, envs: dict[str, str], items: dict[str, Item]) -> str:
