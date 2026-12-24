@@ -276,7 +276,7 @@ class GateBatchTests(unittest.TestCase):
         self.assertEqual(self.calls(), [
             ["axiom-audit", "--import", "M1", "--declaration", "a", "--declaration", "b", *tail],
             ["axiom-audit", "--import", "M1", "--import", "M3", "--declaration", "c", "--declaration", "d", *tail]])
-        self.assertTrue((self.base / "axiom-audit-2.json").is_file())
+        self.assertEqual(len(json.loads((self.base / "axiom-audit.json").read_text(encoding="utf-8"))), 2)
 
     def test_a_finding_fails_the_audit_and_a_timeout_is_no_verdict(self):
         with mock.patch.dict(os.environ, {"GATE_BAD": "c"}):
@@ -292,12 +292,13 @@ class GateBatchTests(unittest.TestCase):
             result, _ = lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
         self.assertEqual(result["result"], "failed")
 
-    def test_the_kernel_replays_every_module_in_batches(self):
+    def test_the_kernel_replays_every_module_one_per_run(self):
         result, replayed = lc.kernel_check(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
-        self.assertEqual(result, {"result": "passed", "modules": 3, "batches": 2})
+        self.assertEqual(result, {"result": "passed", "modules": 3})
         self.assertEqual(replayed, {"M1", "M2", "M3"})
-        self.assertEqual([c[:5] for c in self.calls()], [["kernel-check", "--module", "M1", "--module", "M2"],
-                                                         ["kernel-check", "--module", "M3", "--input", str(self.base)]])
+        tail = ["--input", str(self.base), "--strict"]
+        self.assertEqual(self.calls(), [["kernel-check", "--module", m, *tail] for m in ("M1", "M2", "M3")])
+        self.assertEqual(len(json.loads((self.base / "kernel-check.json").read_text(encoding="utf-8"))), 3)
         with mock.patch.dict(os.environ, {"GATE_MODE": "kernel-failed"}):
             result, replayed = lc.kernel_check(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
         self.assertEqual((result["result"], replayed), ("failed", {"M1", "M2"}))

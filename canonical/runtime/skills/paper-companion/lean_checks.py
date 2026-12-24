@@ -13,9 +13,9 @@ Mathlib and of the packages Mathlib pins (the roots of the trusted store, which 
 allows), and the Challenge's own files. The gate receives exactly the imported names the rule allows. Then the
 library is built with `lake build -q --iofail`, which fails on any warning or info message; Meta/AxiomsAudit.lean
 prints the axioms of every main theorem; the gate's `axiom-audit --strict` audits every theorem and lemma of the
-library's built modules, and every other marked declaration of the library, and `kernel-check --strict` replays
-every one of those modules, each split into batches within the gate's caps. A step that could not run says why,
-and nothing that did not run is reported as passed.
+library's built modules, and every other marked declaration of the library, in batches within the gate's cap, and
+`kernel-check --strict` replays every one of those modules, one module per run. A step that could not run says
+why, and nothing that did not run is reported as passed.
 
 A comparator run freezes one main theorem's Challenge directory on this machine with the gate's challenge-freeze
 and judges the library's proof with the gate's comparator, --paranoid. A theorem without a Challenge is "no frozen
@@ -320,37 +320,37 @@ def axiom_audit(repo: Path, lean_bin: Path, gate, gate_path: Path, scope: Scope,
     cap = gate.AXIOM_AUDIT_MAX_DECLARATIONS
     verdicts: list[tuple[str, dict]] = []
     audited: set[str] = set()
-    for index, start in enumerate(range(0, len(pairs), cap), start=1):
+    for start in range(0, len(pairs), cap):
         batch = pairs[start:start + cap]
         args = ["axiom-audit", *[a for m in dict.fromkeys(m for m, _ in batch) for a in ("--import", m)],
                 *[a for _, n in batch for a in ("--declaration", n)]]
         payload = gate_run(gate_path, args, repo, lean_bin)
-        (out / f"axiom-audit-{index}.json").write_text(json.dumps(payload, indent=1), encoding="utf-8")
         status = payload.get("axiom_audit_status")
         verdicts.append(("not run" if status != "audited" else "passed" if payload.get("ok") else "failed", payload))
         audited |= {d["declaration"] for d in payload.get("declarations", [])
                     if isinstance(d, dict) and d.get("status") == "sanctioned"}
+    (out / "axiom-audit.json").write_text(json.dumps([p for _, p in verdicts], indent=1), encoding="utf-8")
     return combine(verdicts, declarations=len(pairs), batches=len(verdicts)), audited
 
 
 def kernel_check(repo: Path, lean_bin: Path, gate, gate_path: Path, scope: Scope, out: Path) -> tuple[dict, set[str]]:
-    """`kernel-check --strict` on every built module of the library, in batches of at most
-    KERNEL_CHECK_MAX_MODULES; the result, and the modules the kernel replayed."""
+    """`kernel-check --strict` on every built module of the library, one module per run, so that each module has the
+    gate's whole time budget: a replay first loads the module's imports, and fifty modules of the first paper's
+    library, about 12 seconds each, needed more than the gate's default budget of one run. The result, and the
+    modules the kernel replayed."""
     if not scope.modules:
         return not_run("no module of the library is built"), set()
-    cap = gate.KERNEL_CHECK_MAX_MODULES
     verdicts: list[tuple[str, dict]] = []
     replayed: set[str] = set()
-    for index, start in enumerate(range(0, len(scope.modules), cap), start=1):
-        batch = scope.modules[start:start + cap]
-        payload = gate_run(gate_path, ["kernel-check", *[a for m in batch for a in ("--module", m)]], repo, lean_bin)
-        (out / f"kernel-check-{index}.json").write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    for module in scope.modules:
+        payload = gate_run(gate_path, ["kernel-check", "--module", module], repo, lean_bin)
         status = payload.get("kernel_check_status")
         verdicts.append(("passed" if status == "kernel_checked" and payload.get("ok")
                          else "failed" if status == "kernel_check_failed" else "not run", payload))
         replayed |= {m["module"] for m in payload.get("modules", [])
                      if isinstance(m, dict) and m.get("status") == "kernel_checked"}
-    return combine(verdicts, modules=len(scope.modules), batches=len(verdicts)), replayed
+    (out / "kernel-check.json").write_text(json.dumps([p for _, p in verdicts], indent=1), encoding="utf-8")
+    return combine(verdicts, modules=len(scope.modules)), replayed
 
 
 def unchecked(scope: Scope) -> list[str]:

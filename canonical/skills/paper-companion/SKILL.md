@@ -112,8 +112,10 @@ marked names; the axioms of each main theorem from `Meta/AxiomsAudit.lean`;
 the gate's `axiom-audit --strict` on every theorem and lemma of the built
 library modules and every other marked declaration of the library, in batches
 of at most the gate's 500 declarations; and `kernel-check --strict` on every
-built library module, in batches of at most the gate's 50 modules, each run
-with the gate's own time budget. A declaration the audit cannot name (private,
+built library module, one module per run so that each has the gate's whole
+time budget (a replay first loads the module's imports; fifty modules of the
+first paper, about 12 seconds each, needed more than the default budget of one
+run). A declaration the audit cannot name (private,
 in an unbuilt module, or on a line it cannot read) is recorded as `not checked
 individually`; a step that could not run is `not run` with its reason. `judge`
 freezes each main theorem's Challenge on this machine with the gate's
