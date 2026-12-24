@@ -1131,7 +1131,7 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
             axioms = lc.main_axioms(repo, lean_bin, audit_file, theorems, out / "axioms.txt")
         scope = lc.audit_scope(repo, library, facts, gate)
         audit, audited = lc.axiom_audit(repo, lean_bin, gate, LEAN_GATE, scope, out)
-        kernel, replayed = lc.kernel_check(repo, lean_bin, gate, LEAN_GATE, scope, out)
+        kernel, replayed = lc.kernel_check(repo, lean_bin, LEAN_GATE, scope, out)
         per_name = lc.name_results(names, facts, scope, audit, audited, kernel, replayed)
         unchecked = lc.unchecked(scope)
     else:

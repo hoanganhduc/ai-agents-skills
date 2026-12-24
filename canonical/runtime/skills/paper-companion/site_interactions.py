@@ -127,7 +127,7 @@ class Session:
             time.sleep(0.2)
         return False
 
-    def open(self, url: str) -> bool:
+    def goto(self, url: str) -> bool:
         self.call("Page.navigate", url=url)
         return self.wait("document.readyState === 'complete'")
 
@@ -149,7 +149,7 @@ class _Site(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path: str) -> str:
         return super().translate_path("/" + path[len(SUBPATH):])
 
-    def log_message(self, format: str, *args) -> None:  # noqa: A002 - the name of the base class
+    def log_message(self, *args) -> None:
         pass
 
 
@@ -160,11 +160,11 @@ def browser_session(browser: str, profile: Path) -> tuple[subprocess.Popen, Sess
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + WAIT
     port_file = profile / "DevToolsActivePort"
-    while time.monotonic() < deadline and not (port_file.is_file() and port_file.read_text().strip()):
+    while time.monotonic() < deadline and not (port_file.is_file() and port_file.read_text(encoding="ascii").strip()):
         if process.poll() is not None:
             raise OSError(f"{browser} exited with status {process.returncode}")
         time.sleep(0.1)
-    port = int(port_file.read_text().split()[0])
+    port = int(port_file.read_text(encoding="ascii").split()[0])
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=WAIT) as response:
         targets = json.load(response)
@@ -192,7 +192,7 @@ def check(site: Path, browser: str) -> list[tuple[str, str, str]]:
             lean = base + "lean/index.html"
             results.append(_no_js(page, lean))
             page.call("Emulation.setScriptExecutionDisabled", value=False)
-            ready = page.open(lean) and page.wait(
+            ready = page.goto(lean) and page.wait(
                 "document.documentElement.classList.contains('js') && document.querySelector('canvas') !== null"
                 " && document.querySelector('canvas').width > 0")
             state = page.evaluate(LEAN_STATE) if ready else None
@@ -225,7 +225,7 @@ def check(site: Path, browser: str) -> list[tuple[str, str, str]]:
 
 def _no_js(page: Session, url: str) -> tuple[str, str, str]:
     page.call("Emulation.setScriptExecutionDisabled", value=True)
-    if not page.open(url):
+    if not page.goto(url):
         return "no_js", "fail", "the page did not load"
     found = page.evaluate("""(() => {
       const cards = [...document.querySelectorAll('#cards > .card')];
@@ -320,9 +320,9 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
     shown = (f"document.getElementById('card-m{mark}') && document.getElementById('card-m{mark}').classList"
              f".contains('pinned') && (() => {{ const r = document.getElementById('m{mark}').getBoundingClientRect();"
              f" return r.bottom > 0 && r.top < innerHeight; }})()")
-    passage = page.open(f"{url}#m{mark}") and page.wait(shown)
+    passage = page.goto(f"{url}#m{mark}") and page.wait(shown)
     page.call("Page.navigate", url="about:blank")
-    at_page = page.open(f"{url}#p{number}") and page.wait(
+    at_page = page.goto(f"{url}#p{number}") and page.wait(
         f"(() => {{ const b = document.querySelector('.page[data-page=\"{number}\"]');"
         f" return b && Math.abs(b.getBoundingClientRect().top) < innerHeight / 2; }})()")
     ok = passage and at_page
@@ -334,7 +334,7 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
 def _narrow(page: Session, url: str, marks: list[dict]) -> tuple[str, str, str]:
     page.call("Emulation.setDeviceMetricsOverride", width=400, height=800, deviceScaleFactor=1, mobile=False)
     try:
-        if not page.open(url) or not page.wait("document.documentElement.classList.contains('js')"):
+        if not page.goto(url) or not page.wait("document.documentElement.classList.contains('js')"):
             return "narrow", "fail", "the page did not load"
         wrong = page.evaluate(f"""(() => {{
           const marks = {json.dumps(marks)};
@@ -354,7 +354,7 @@ def _narrow(page: Session, url: str, marks: list[dict]) -> tuple[str, str, str]:
 
 
 def _accessibility(page: Session, url: str) -> tuple[str, str, str]:
-    if not page.open(url) or not page.wait("document.documentElement.classList.contains('js')"):
+    if not page.goto(url) or not page.wait("document.documentElement.classList.contains('js')"):
         return "accessibility_basics", "fail", "the page did not load"
     found = page.evaluate("""(() => ({
       lang: document.documentElement.lang,
@@ -377,7 +377,7 @@ def _visual_without_scripts(page: Session, base: str, site: Path) -> tuple[str, 
     pages = sorted(p.relative_to(site).as_posix() for p in (site / "visual").rglob("*.html"))
     scripted = []
     for relative in pages:
-        if not page.open(base + relative):
+        if not page.goto(base + relative):
             scripted.append(f"{relative} did not load")
         elif page.evaluate("document.scripts.length"):
             scripted.append(relative)
@@ -387,10 +387,10 @@ def _visual_without_scripts(page: Session, base: str, site: Path) -> tuple[str, 
 
 def _requests(page: Session, base: str, site: Path) -> tuple[str, str, str]:
     for relative in ("index.html", "about.html", "lean/index.html"):
-        page.open(base + relative)
+        page.goto(base + relative)
     decl = next(iter(sorted((site / "lean" / "decl").glob("*.html"))), None)
     if decl is not None:
-        page.open(base + decl.relative_to(site).as_posix())
+        page.goto(base + decl.relative_to(site).as_posix())
     # The browser asks for /favicon.ico on its own; no page links it.
     failed = sorted({event["params"]["response"]["url"] for event in page.events
                      if event.get("method") == "Network.responseReceived"

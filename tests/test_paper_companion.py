@@ -221,14 +221,16 @@ class CheckTests(unittest.TestCase):
                 self.assertTrue(checks[name]["detail"].startswith("needs --lean-bin"), checks[name])
 
     def test_check_runs_the_workflow_steps_on_this_machine(self):
+        # check runs on the author's machine: inside GitHub Actions, verification would describe the runner's commit.
+        local = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
         with tempfile.TemporaryDirectory() as tmp:
             repo, out, lean_bin = self.make_repo(tmp), Path(tmp) / "out", Path(tmp) / "bin"
             lean_bin.mkdir()
             for tool in ("lake", "lean"):
                 (lean_bin / tool).write_text("", encoding="utf-8")
-            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin))
+            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), env=local)
             self.assertEqual((code, report["status"]), (2, "usage_error"))
-            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), "--out", str(out))
+            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), "--out", str(out), env=local)
             self.assertEqual((code, report["status"]), (1, "fail"), report)
             checks = checks_by_name(report)
             # The template library has no root file yet, so the scan fails and nothing is compiled.
@@ -242,7 +244,7 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(checks["preview"]["status"], "not_run")
             self.assertTrue(checks["interactions"]["detail"].endswith("to try the built site in a browser"))
             self.assertTrue((out / "verify-lean/verify-lean.json").is_file())
-            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), "--out", str(out))
+            code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), "--out", str(out), env=local)
             self.assertEqual((code, report["status"]), (2, "usage_error"))
 
     def test_init_writes_the_visual_records_and_check_sees_a_changed_statement(self):

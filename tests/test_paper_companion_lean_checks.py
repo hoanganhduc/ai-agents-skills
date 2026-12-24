@@ -306,24 +306,24 @@ class GateBatchTests(unittest.TestCase):
         self.assertEqual(result["result"], "failed")
 
     def test_the_kernel_replays_every_module_one_per_run(self):
-        result, replayed = lc.kernel_check(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+        result, replayed = lc.kernel_check(self.base, self.base, self.gate_path, self.scope, self.base)
         self.assertEqual(result, {"result": "passed", "modules": 3})
         self.assertEqual(replayed, {"M1", "M2", "M3"})
         tail = ["--input", str(self.base), "--strict"]
         self.assertEqual(self.calls(), [["kernel-check", "--module", m, *tail] for m in ("M1", "M2", "M3")])
         self.assertEqual(len(json.loads((self.base / "kernel-check.json").read_text(encoding="utf-8"))), 3)
         with mock.patch.dict(os.environ, {"GATE_MODE": "kernel-failed"}):
-            result, replayed = lc.kernel_check(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+            result, replayed = lc.kernel_check(self.base, self.base, self.gate_path, self.scope, self.base)
         self.assertEqual((result["result"], replayed), ("failed", {"M1", "M2"}))
         with mock.patch.dict(os.environ, {"GATE_MODE": "kernel-timeout"}):
-            result, _ = lc.kernel_check(self.base, self.base, self.gate, self.gate_path, self.scope, self.base)
+            result, _ = lc.kernel_check(self.base, self.base, self.gate_path, self.scope, self.base)
         self.assertEqual((result["result"], result["reason"]), ("not run", "kernel_check_timeout 600s budget"))
 
     def test_nothing_built_is_no_verdict(self):
         empty = lc.Scope([], {})
         self.assertEqual(lc.axiom_audit(self.base, self.base, self.gate, self.gate_path, empty, self.base),
                          ({"result": "not run", "reason": "no module of the library is built"}, set()))
-        self.assertEqual(lc.kernel_check(self.base, self.base, self.gate, self.gate_path, empty, self.base)[0],
+        self.assertEqual(lc.kernel_check(self.base, self.base, self.gate_path, empty, self.base)[0],
                          {"result": "not run", "reason": "no module of the library is built"})
         self.assertFalse(self.log.exists())
 

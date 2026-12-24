@@ -343,7 +343,7 @@ def axiom_audit(repo: Path, lean_bin: Path, gate, gate_path: Path, scope: Scope,
     return combine(verdicts, declarations=len(pairs), batches=len(verdicts)), audited
 
 
-def kernel_check(repo: Path, lean_bin: Path, gate, gate_path: Path, scope: Scope, out: Path) -> tuple[dict, set[str]]:
+def kernel_check(repo: Path, lean_bin: Path, gate_path: Path, scope: Scope, out: Path) -> tuple[dict, set[str]]:
     """`kernel-check --strict` on every built module of the library, one module per run, so that each module has the
     gate's whole time budget: a replay first loads the module's imports, and fifty modules of the first paper's
     library, about 12 seconds each, needed more than the gate's default budget of one run. The result, and the
