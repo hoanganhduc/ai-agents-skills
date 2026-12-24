@@ -26,7 +26,8 @@ Pages site. This first version has these commands:
   pins, under its module path.
 
 Every command prints one JSON object, except when argparse refuses its arguments,
-which exits 2 with a message only. Exit codes: 0 when nothing failed (for
+which exits 2 with a message only, and when an error no check foresaw stops it with
+a Python traceback and exit 1. Exit codes: 0 when nothing failed (for
 ``ready``, when every item passed; for ``lean-checks``, ``judge``, ``facts`` and
 ``interactions``, when every check passed, so a check that did not run also
 exits 1), 1 otherwise, 2 for a usage error.
@@ -648,10 +649,14 @@ INPUT_SKIPPED_DIRS = {".lake", ".git", "audit"}
 
 
 def manifest_packages(path: Path) -> list[dict]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    packages = data.get("packages")
-    if not isinstance(packages, list):
-        raise ValueError(f"{path}: no packages list")
+    """The package entries of a lake-manifest.json; ValueError when it is not an object with a list of them."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError(f"{path}: nested too deeply") from error
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, list) or not all(isinstance(entry, dict) for entry in packages):
+        raise ValueError(f"{path}: no list of package objects")
     return packages
 
 
@@ -1069,8 +1074,16 @@ def content_files(repo: Path) -> list[str]:
 
 def content_fingerprint(repo: Path) -> str:
     """The fingerprint of the Lean content and of what each main theorem is checked with: its name, allowed
-    axioms and Challenge in companion/correspondence.json. Its review status is not part of it."""
-    lines = "".join(f"{hashlib.sha256((repo / rel).read_bytes()).hexdigest()}  {rel}\n" for rel in content_files(repo))
+    axioms and Challenge in companion/correspondence.json. Its review status is not part of it. A tracked file
+    that cannot be read (missing from the work tree, a link that leads nowhere, a submodule left empty) counts by
+    its path alone, so the fingerprint differs from that of the committed content."""
+    def digest(rel: str) -> str:
+        try:
+            return hashlib.sha256((repo / rel).read_bytes()).hexdigest()
+        except OSError:
+            return "unreadable"
+
+    lines = "".join(f"{digest(rel)}  {rel}\n" for rel in content_files(repo))
     data, _ = read_correspondence(repo)
     settings = [[t.get("lean_name"), t.get("allowed_axioms"), t.get("challenge")]
                 for t in (data or {}).get("theorems", []) if isinstance(t, dict)]
@@ -1200,7 +1213,15 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
         build = sorry = lc.not_run("lake exe cache get did not pass, so nothing was compiled")
     else:
         build, sorry = lc.build(repo, lean_bin, out / "build.log")
-        extra = sorted(gate.built_module_names(repo) - set(lc.repo_modules(repo)))
+        try:
+            extra = sorted(gate.built_module_names(repo) - set(lc.repo_modules(repo)))
+        except gate.StableReadError as error:
+            # The gate reads build outputs only below a .lake that is no link.
+            extra = []
+            if build["result"] == "passed":
+                build = lc.failed(f"the build outputs could not be read: {error}")
+                if sorry["result"] == "passed":
+                    sorry = lc.not_run("the build did not pass")
         if build["result"] == "passed" and extra:
             build = lc.failed("Lake built modules the scan did not read, or .lake/build holds old ones: "
                               + ", ".join(extra[:10]) + (f", and {len(extra) - 10} more" if len(extra) > 10 else ""))
@@ -1411,11 +1432,18 @@ def cmd_verification(args: argparse.Namespace) -> int:
                "commit": git("rev-parse", "--verify", "-q", "HEAD")}
     if not re.fullmatch(r"[0-9a-f]{40}", run["commit"]):
         return usage_error("verification", "the repository has no commit to describe")
-    manifest = json.loads((repo / "lake-manifest.json").read_text(encoding="utf-8")) if (repo / "lake-manifest.json").is_file() else {}
-    mathlib = next((p.get("rev", "") for p in manifest.get("packages", []) if p.get("name") == "mathlib"), "")
+    try:
+        toolchain = (repo / "lean-toolchain").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as error:
+        return usage_error("verification", f"lean-toolchain could not be read: {error}")
+    try:
+        packages = manifest_packages(repo / "lake-manifest.json")
+    except (OSError, ValueError):
+        packages = []  # lean-checks reports the manifest
+    mathlib = next((str(p.get("rev", "")) for p in packages if p.get("name") == "mathlib"), "")
     content = {"fingerprint": fingerprint,
                "challenges": {t["challenge"]["path"]: t["challenge"]["sha256"] for t in data["theorems"] if t.get("challenge")},
-               "lean_toolchain": (repo / "lean-toolchain").read_text(encoding="utf-8").strip(),
+               "lean_toolchain": toolchain,
                "mathlib_commit": mathlib, "aas_commit": (lean_run or cmp_run or {}).get("aas_commit", "")}
     sources = [{k: str(r.get(k, "")) for k in ("workflow", "run_id", "run_attempt", "commit", "event", "runner")}
                for r in (lean_run, cmp_run) if r is not None]

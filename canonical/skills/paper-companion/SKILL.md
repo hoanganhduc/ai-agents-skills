@@ -103,7 +103,8 @@ the modules M over the paper and the sources of each dependency the trusted
 store does not hold, at the commit `lake-manifest.json` pins (from
 `.lake/packages`, which is trusted as Lake's own clone, or fetched with git
 over https). Output is one JSON object, except that arguments argparse refuses
-exit 2 with a message only; exit 0 means nothing failed (for `ready`, that
+exit 2 with a message only, and an error no check foresaw stops a command with a
+Python traceback and exit 1; exit 0 means nothing failed (for `ready`, that
 every item passed; for `lean-checks`, `judge`, `facts` and `interactions`, that
 every check passed, so a check that did not run also exits 1 and fails the
 workflows), 1 otherwise, 2 a usage error. `init` lists the template values it
@@ -131,9 +132,10 @@ not a path of the repository, a full commit, no `subDir`, plain file names for
 `configFile` and `manifestFile` and no keys Lake does not write, and each
 requirement of `lakefile.toml` must be its own entry with the same address and
 commit, since Lake takes every package from its manifest entry and only warns
-when that differs; every package name, in either file, must be plain (letters,
-digits, `_`, `.` and `-`), since Lake uses it as a folder name under
-`.lake/packages` without confining it. With `--mathlib-cache`, which also needs
+when that differs; every package name, in either file, must be plain: once
+Lake's `«»` escape is removed, a letter, digit or `_` followed by letters,
+digits, `_`, `.` or `-`, so not `.` or `..`, since Lake uses it as a folder
+name under `.lake/packages` without confining it. With `--mathlib-cache`, which also needs
 the top of a git checkout with a commit, only a repository that passed all of
 this runs `lake exe cache get`, and that step fails when it changed the commit
 checked out or its Lean files. The packages the manifest pins are trusted, not scanned:

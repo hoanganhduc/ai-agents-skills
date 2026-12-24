@@ -158,6 +158,28 @@ class ScanTests(unittest.TestCase):
             # Reported once, by the rule, not again as the gate's non_allowlisted_import.
             self.assertEqual(result["reason"].count("Other.Thing"), 1)
 
+    def test_a_package_folder_that_cannot_be_looked_at_gives_no_root_and_counts_as_unresolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo(Path(tmp))
+            looked_at, listed = Path.is_dir, Path.iterdir
+
+            def is_dir(path):
+                if path.name == "dep":
+                    raise OSError(36, "File name too long")
+                return looked_at(path)
+
+            def iterdir(path):
+                if path.name == "frontier":
+                    raise PermissionError(13, "Permission denied")
+                return listed(path)
+
+            with mock.patch.object(Path, "is_dir", is_dir), mock.patch.object(Path, "iterdir", iterdir):
+                self.assertEqual(lc.package_roots(repo, [("dep", None), ("frontier", None), ("mathlib", None)]),
+                                 {"Mathlib"})
+                self.assertEqual(lc.shadowed_roots(repo, ["Paper"]), [])
+                result, _ = self.scan(repo)
+            self.assertIn("packages of lake-manifest.json not resolved under .lake/packages: dep", result["reason"])
+
     def test_a_library_root_that_is_a_root_of_a_pinned_package_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.repo(Path(tmp))
@@ -281,6 +303,21 @@ class LakefileTests(unittest.TestCase):
             write(repo / ".lake/package-overrides.json", "{}")
             self.assertIn(".lake/package-overrides.json: Lake takes these packages in place of the pinned ones",
                           lc.lakefile(repo)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            write(repo / "lakefile.toml", 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n')
+            write(repo / "lake-manifest.json", json.dumps({"packages": []}))
+            write(repo / ".lake/build/x", "")
+            listed = Path.iterdir
+
+            def iterdir(path):
+                if path.name == ".lake":
+                    raise PermissionError(13, "Permission denied")
+                return listed(path)
+
+            with mock.patch.object(Path, "iterdir", iterdir):
+                self.assertIn(".lake could not be listed, so a package-overrides.json in it cannot be ruled out",
+                              "; ".join(lc.lakefile(repo)[1]))
         if POSIX:
             # A .lake linked to another disk is read through the link, as Lake reads it.
             with tempfile.TemporaryDirectory() as tmp:
@@ -453,7 +490,8 @@ class AxiomWalkTests(unittest.TestCase):
     FOUR = ("noncomputable def g : Nat := Classical.choice ⟨0⟩\n\nmutual\ninductive R where\n  | m1 : U → R\n"
             "  | m2 : X → R\ninductive U where\n  | m1 : W → U\n  | m2 : R → U\ninductive W where\n"
             "  | m : U → Fin (g + 1) → W\ninductive X where\n  | m : W → X\nend\n\n"
-            "theorem aaa (_ : R) : True := trivial\ntheorem zzz (_ : X) : True := trivial\n")
+            "theorem aaa (_ : R) : True := trivial\ntheorem zzz (_ : X) : True := trivial\n"
+            "theorem free : True := trivial\n")
 
     def library(self, base: Path, text: str) -> Path:
         lean_bin = Path(LEAN_BIN)
@@ -469,12 +507,13 @@ class AxiomWalkTests(unittest.TestCase):
         for text, first, second in ((self.MUTUAL, "aaa", "zzz"), (self.FOUR, "aaa", "zzz")):
             with tempfile.TemporaryDirectory() as tmp:
                 repo = self.library(Path(tmp), text)
-                # A walk with one cache read zzz short when it came after aaa, which reaches the block first.
-                for names in ([first, second, "gone"], [second, first, "gone"]):
+                # A walk with one cache read zzz short when it came after aaa, which reaches the block first; and
+                # a name walked after both keeps none of their axioms.
+                for names in ([first, second, "free", "gone"], [second, first, "free", "gone"]):
                     with self.subTest(names=names, block=text[60:90]):
                         found = lc.lean_axioms(repo, lean_bin, ["Probe"], names, repo / "axioms.txt")
                         self.assertEqual(found, {first: ["Classical.choice"], second: ["Classical.choice"],
-                                                 "gone": None})
+                                                 "free": [], "gone": None})
 
     def test_a_dense_mutual_block_is_walked_once(self):
         # Eight types whose three constructors each take all the others: a walk that reads a cycle's members again
@@ -1049,6 +1088,41 @@ class CommandTests(unittest.TestCase):
             self.assertEqual((checks["mathlib_cache"]["status"], checks["mathlib_cache"]["detail"]),
                              ("fail", "lake exe cache get changed the commit checked out or its Lean files"))
             self.assertEqual(checks["build"]["status"], "not_run")
+
+    @unittest.skipUnless(POSIX and shutil.which("git"), "the fake tools are shell scripts; needs git")
+    def test_a_tracked_file_that_cannot_be_read_still_gives_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo)
+            write(repo / "Paper/Gone.lean", "def gone := 1\n")
+            for args in (("init", "-q"), ("add", "-A"),
+                         ("-c", "user.name=test", "-c", "user.email=", "commit", "-q", "-m", "x")):
+                subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+            committed = pc.content_fingerprint(repo)
+            # Deleted from the work tree after the commit, as a dangling link or an empty submodule would read.
+            (repo / "Paper/Gone.lean").unlink()
+            self.assertNotEqual(pc.content_fingerprint(repo), committed)
+            code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                               "--out", str(out), "--mathlib-cache", env=plain_env())
+            self.assertEqual(report["command"], "lean-checks")
+            self.assertTrue((out / "scan.json").is_file())
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts; the .lake is a link")
+    def test_build_outputs_behind_a_linked_lake_fail_the_build_with_a_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo)
+            (Path(tmp) / "elsewhere").mkdir()
+            (repo / ".lake").symlink_to(Path(tmp) / "elsewhere", target_is_directory=True)
+            build = ('if [ "$1" = build ]; then mkdir -p .lake/build/lib/lean && '
+                     'touch .lake/build/lib/lean/Paper.olean; fi\n')
+            code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp), build)),
+                               "--out", str(out), env=plain_env())
+            self.assertEqual(code, 1, report)
+            checks = {c["name"]: c for c in report["checks"]}
+            self.assertEqual(checks["build"]["status"], "fail")
+            self.assertIn("the build outputs could not be read", checks["build"]["detail"])
+            self.assertTrue((out / "verify-lean.json").is_file())
 
     def test_the_members_of_a_marked_module_get_results_of_their_own(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -514,6 +514,24 @@ class ResultsTests(unittest.TestCase):
             self.assertEqual({c["result"] for c in record["theorems"][0]["checks"]}, {"missing"})
             self.assertIn("other Lean content", record["theorems"][0]["checks"][0]["reason"])
 
+    def test_verification_reports_what_it_cannot_read_as_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = CheckTests().make_repo(tmp)
+            (repo / "lake-manifest.json").write_text('{"packages": null}', encoding="utf-8")
+            git("init", "-q", cwd=repo)
+            git("add", "-A", cwd=repo)
+            git("commit", "-q", "-m", "x", cwd=repo)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            out = Path(tmp) / "verification.json"
+            code, report = run("verification", "--repo", str(repo), "--out", str(out), env=env)
+            self.assertEqual(code, 0, report)
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["content"]["mathlib_commit"], "")
+            out.unlink()
+            (repo / "lean-toolchain").unlink()
+            code, report = run("verification", "--repo", str(repo), "--out", str(out), env=env)
+            self.assertEqual((code, report["status"]), (2, "usage_error"))
+            self.assertIn("lean-toolchain could not be read", report["checks"][0]["detail"])
+
     def test_verification_never_uses_pull_request_runs_and_keeps_its_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
             checks = CheckTests()
@@ -694,6 +712,16 @@ class AssembleInputTests(unittest.TestCase):
         code, out = self._assemble("--fetch", env=self._fetching())
         self.assertEqual(code, 0, out)
         self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
+
+    def test_a_manifest_that_is_no_list_of_packages_is_reported(self) -> None:
+        for text, detail in (("[]", "no list of package objects"), ('{"packages": [5]}', "no list of package objects"),
+                             ('{"packages": ' + "[" * 100000 + "]" * 100000 + "}", "nested too deeply")):
+            with self.subTest(detail=detail, text=text[:20]):
+                (self.repo / "lake-manifest.json").write_text(text, encoding="utf-8")
+                code, out = self._assemble()
+                self.assertEqual(code, 1, out)
+                self.assertIn(detail, out["checks"][-1]["detail"])
+                self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(os.name == "posix", "the fsmonitor command is a shell command")
     def test_no_git_command_runs_a_command_the_checkouts_own_configuration_names(self) -> None:

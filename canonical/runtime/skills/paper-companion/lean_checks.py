@@ -271,7 +271,10 @@ def lakefile(repo: Path) -> tuple[list[str], list[str]]:
     if committed:
         problems.append("build outputs are committed, so Lake would compile nothing: " + ", ".join(committed[:10])
                         + (f", and {len(committed) - 10} more" if len(committed) > 10 else ""))
-    problems += [f"{path}: Lake takes these packages in place of the pinned ones" for path in lake_overrides(repo)]
+    try:
+        problems += [f"{path}: Lake takes these packages in place of the pinned ones" for path in lake_overrides(repo)]
+    except OSError as error:
+        problems.append(f".lake could not be listed, so a package-overrides.json in it cannot be ruled out: {error}")
     try:
         roots, requires, found = parse_lakefile((repo / "lakefile.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, RecursionError) as error:
@@ -357,16 +360,29 @@ def package_roots(repo: Path, packages: list[tuple[str, str | None]]) -> set[str
         directory = repo / ".lake" / "packages" / name
         if sub_dir:
             directory = directory / sub_dir
-        if not directory.is_dir():
-            continue
-        for entry in directory.iterdir():
-            if entry.name.startswith(".") or entry.is_symlink():
+        # A checkout that cannot be listed gives no root; lakefile() reports a subDir, and the scan an unresolved
+        # package.
+        try:
+            if not directory.is_dir():
                 continue
-            if entry.is_file() and entry.suffix == ".lean" and entry.stem.lower() != "lakefile":
-                roots.add(entry.stem)
-            elif entry.is_dir() and next(entry.rglob("*.lean"), None) is not None:
-                roots.add(entry.name)
+            for entry in directory.iterdir():
+                if entry.name.startswith(".") or entry.is_symlink():
+                    continue
+                if entry.is_file() and entry.suffix == ".lean" and entry.stem.lower() != "lakefile":
+                    roots.add(entry.stem)
+                elif entry.is_dir() and next(entry.rglob("*.lean"), None) is not None:
+                    roots.add(entry.name)
+        except OSError:
+            continue
     return roots
+
+
+def resolved(repo: Path, name: str) -> bool:
+    """Whether the package has a folder under .lake/packages that can be looked at."""
+    try:
+        return (repo / ".lake" / "packages" / name).is_dir()
+    except OSError:
+        return False
 
 
 def _scan_file(gate, repo: Path, path: Path, stage: str, roots: set[str], own: set[str]) -> dict:
@@ -410,7 +426,7 @@ def scan(repo: Path, library: dict[str, Path], problems: list[str], gate) -> tup
     library_roots = core | package_roots(repo, packages)
     challenge_roots = core | package_roots(repo, mathlib)
     findings: list[str] = list(problems)
-    unresolved = [name for name, _ in packages if not (repo / ".lake" / "packages" / name).is_dir()]
+    unresolved = [name for name, _ in packages if not resolved(repo, name)]
     if unresolved:
         findings.append("packages of lake-manifest.json not resolved under .lake/packages: " + ", ".join(unresolved))
     if not library:

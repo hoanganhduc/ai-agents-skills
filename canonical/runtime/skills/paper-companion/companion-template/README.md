@@ -61,19 +61,22 @@ accepts it.
    `lakefile.lean`, which Lake would run, commits nothing under `.lake` and no
    build output, and has no `.lake/package-overrides.json`; `lakefile.toml`, in
    printable ASCII, uses only `[[lean_lib]]` entries with a name and roots,
-   `[[require]]` entries with an https git address pinned to a commit,
-   `[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
+   `[[require]]` entries with a plain name, an https git address and a full
+   commit, `[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
    `allowNonModules` and descriptive keys, with no `srcDir`, `globs`,
    `buildDir`, `subDir`, extra Lean arguments or executables, and no library
    root under `Init`, `Lean`, `Std`, `Lake`, `Mathlib`, `Cache` or `Batteries`,
    which `lake exe cache get` compiles. In `lake-manifest.json`, `packagesDir`
-   is `.lake/packages` and `lakeDir` is `.lake`; every entry is a git package
-   with a plain name (letters, digits, `_`, `.` and `-`), an https address that
+   is `.lake/packages`, `lakeDir` is `.lake`, and there is no key Lake does not
+   write; every entry is a git package with a plain name, an https address that
    is no path of the repository, a full commit, no `subDir`, plain
-   `configFile` and `manifestFile` names and no keys Lake does not write; and
+   `configFile` and `manifestFile` names and no key Lake does not write; and
    each requirement of `lakefile.toml` is its own entry with the same address
-   and commit. Then fetch the prebuilt Mathlib files: `lake exe cache get`; it
-   must leave the commit checked out and its Lean files as they were.
+   and commit. A plain name, once Lake's `«»` escape is removed, is a letter,
+   digit or `_` followed by letters, digits, `_`, `.` or `-`, so not `.` or
+   `..`: Lake uses it as a folder name under `.lake/packages`. Then fetch the
+   prebuilt Mathlib files: `lake exe cache get`; it must leave the commit
+   checked out and its Lean files as they were.
 3. Before anything is compiled, scan every `.lean` file of the repository
    outside `.lake` and `.git` with the scan of the
    lean-strict-verification-gate of
