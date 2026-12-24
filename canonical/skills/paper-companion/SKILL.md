@@ -101,12 +101,15 @@ Commands: `init --repo R [values] [--apply]`, `check --repo R [--lean-bin BIN
 writes the solution directory the comparator gate reads: the import closure of
 the modules M over the paper and the sources of each dependency the trusted
 store does not hold, at the commit `lake-manifest.json` pins (from
-`.lake/packages`, or fetched with git over https). Output is one JSON object;
-exit 0 means nothing failed (for `ready`, that every item passed; for
-`lean-checks`, `judge`, `facts` and `interactions`, that every check passed, so
-a check that did not run also exits 1 and fails the workflows), 1 otherwise, 2
-a usage error, 3 a command this version does not implement. `init` lists the
-template values it still needs in `missing_values`.
+`.lake/packages`, which is trusted as Lake's own clone, or fetched with git
+over https). Output is one JSON object, except that arguments argparse refuses
+exit 2 with a message only; exit 0 means nothing failed (for `ready`, that
+every item passed; for `lean-checks`, `judge`, `facts` and `interactions`, that
+every check passed, so a check that did not run also exits 1 and fails the
+workflows), 1 otherwise, 2 a usage error. `init` lists the template values it
+still needs in `missing_values`. Outside the workflows, `.lake` content and the
+checkouts in `.lake/packages` count as the author's own build: check a
+repository received from someone else as a fresh clone of it.
 
 `lean-checks` runs the Lean checks of the `verify-lean` workflow, in the
 design's order, into the new directory DIR. Before any Lake command, it checks
@@ -128,9 +131,12 @@ not a path of the repository, a full commit, no `subDir`, plain file names for
 `configFile` and `manifestFile` and no keys Lake does not write, and each
 requirement of `lakefile.toml` must be its own entry with the same address and
 commit, since Lake takes every package from its manifest entry and only warns
-when that differs. With `--mathlib-cache`, which also needs the top of a git
-checkout with a commit, only a repository that passed all of this runs
-`lake exe cache get`. The packages the manifest pins are trusted, not scanned:
+when that differs; every package name, in either file, must be plain (letters,
+digits, `_`, `.` and `-`), since Lake uses it as a folder name under
+`.lake/packages` without confining it. With `--mathlib-cache`, which also needs
+the top of a git checkout with a commit, only a repository that passed all of
+this runs `lake exe cache get`, and that step fails when it changed the commit
+checked out or its Lean files. The packages the manifest pins are trusted, not scanned:
 Lake runs their configuration, a `lakefile.lean` included, and compiles them.
 Then come the scan of the lean-strict-verification-gate before anything is
 compiled, over every `.lean` file of the repository outside `.lake` and `.git`
@@ -146,8 +152,9 @@ since Lake would look that package's modules up in the repository first);
 did not read; the facts of the marked names, and of the declarations of marked
 modules; the axioms of each main theorem, read by
 `site/companion_axioms.lean` from the declarations themselves, in one walk
-for all names as `Lean.CollectAxioms` walks them but keeping no partial result
-for a constant met in a cycle, after importing the library without running its
+for all names as `Lean.CollectAxioms` walks them but gathering a cycle's
+axioms as one (Tarjan's algorithm), so that no constant keeps a partial result
+and each body is read once, after importing the library without running its
 initializers: never from printed output, which a
 library's macros or a `#print "..."` line can imitate, nor from the axioms
 Lean stores for each declaration of a built module, which `#print axioms`

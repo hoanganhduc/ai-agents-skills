@@ -12,8 +12,11 @@ link arguments, executables, path dependencies, subDir, native modules), any oth
 Lean or of what `lake exe cache get` compiles are findings. So are a lakefile.lean anywhere outside .lake and
 .git, committed .lake content and build outputs, a .lake/package-overrides.json, and a lake-manifest.json entry
 that could take a package from elsewhere than its pinned https address (Lake takes every package from its
-manifest entry and only warns when that differs from lakefile.toml). Only then may `lake exe cache get` fetch
-Mathlib's prebuilt files.
+manifest entry and only warns when that differs from lakefile.toml), and a package name that is not plain (Lake
+uses it as a folder name under .lake/packages without confining it). Only then may `lake exe cache get` fetch
+Mathlib's prebuilt files; it fails when it changed the commit checked out or its Lean files. Outside the
+workflow, .lake content is taken as the author's own build: a repository received from someone else is checked
+as a fresh clone of it.
 
 The packages lake-manifest.json pins are trusted, not scanned: Lake runs their configuration (a lakefile.lean
 included) and compiles them. The checks above only keep a package from being taken from the repository itself.
@@ -28,7 +31,8 @@ A library root that is also a module root of a pinned package is a finding: Lake
 modules up in the repository first. The gate receives exactly the imported names the rule allows. Then the
 library is built with `lake build -q --iofail`, which fails on any warning or info message, and fails too when
 Lake built a module the scan did not read. The axioms of each main theorem, and of every audited name, are read
-from the declarations themselves by site/companion_axioms.lean, which walks them as Lean.CollectAxioms does: never
+from the declarations themselves by site/companion_axioms.lean, which walks them as Lean.CollectAxioms does but
+gathers a cycle's axioms as one, so that no constant keeps a partial result: never
 from printed text, which a library's macros or a `#print "..."` line can imitate, nor from the axioms Lean stores
 for each declaration of a built module. The gate's `axiom-audit --strict` audits every theorem and lemma of the
 library's built modules, and every other marked declaration of the library, in batches within the gate's cap; a
@@ -98,6 +102,9 @@ MANIFEST_KEYS = {"version", "packagesDir", "packages", "name", "lakeDir", "fixed
 MANIFEST_ENTRY_KEYS = {"name", "type", "url", "rev", "subDir", "configFile", "manifestFile", "inherited", "scope",
                        "inputRev"}
 PLAIN_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# A package's name is the name of its folder under .lake/packages, which Lake does not confine: `../..` would
+# make the repository itself, or a folder of it, the package.
+PACKAGE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
 def parse_lakefile(text: str) -> tuple[list[str], list[dict], list[str]]:
@@ -134,6 +141,9 @@ def parse_lakefile(text: str) -> tuple[list[str], list[dict], list[str]]:
         elif section == "" and match["key"] == "defaultTargets":
             targets = value
     for require in requires:
+        name = require.get("name")
+        if not (isinstance(name, str) and PACKAGE_NAME.fullmatch(name.strip("«»"))):
+            problems.append(f"lakefile.toml: the requirement name {name!r} is not a plain package name")
         git, rev = require.get("git"), require.get("rev")
         if not (isinstance(git, str) and HTTPS.fullmatch(git) and isinstance(rev, str)
                 and re.fullmatch(r"[0-9a-f]{40}", rev)):
@@ -203,6 +213,8 @@ def manifest_problems(repo: Path, requires: list[dict]) -> list[str]:
             continue
         name = str(entry.get("name", "")).strip("«»") or "?"
         url, rev = entry.get("url"), entry.get("rev")
+        if not PACKAGE_NAME.fullmatch(name):
+            problems.append(f"lake-manifest.json: the package name {name!r} is not a plain package name")
         problems += [f"lake-manifest.json: {name}: {key} is a key Lake does not write"
                      for key in sorted(set(entry) - MANIFEST_ENTRY_KEYS)]
         if entry.get("type") != "git":
@@ -243,9 +255,9 @@ def lake_overrides(repo: Path) -> list[str]:
     packages."""
     if not repo.is_dir():
         return []
+    # A .lake linked to another disk is read through the link, as Lake reads it.
     return [f"{lake.name}/{entry.name}" for lake in repo.iterdir() if lake.name.casefold() == ".lake"
-            and lake.is_dir() and not lake.is_symlink()
-            for entry in lake.iterdir() if entry.name.casefold() == "package-overrides.json"]
+            and lake.is_dir() for entry in lake.iterdir() if entry.name.casefold() == "package-overrides.json"]
 
 
 def lakefile(repo: Path) -> tuple[list[str], list[str]]:
@@ -322,12 +334,19 @@ def module_name(repo: Path, path: Path) -> str:
 
 
 def manifest_packages(manifest: Path) -> list[tuple[str, str | None]]:
-    """(name, subDir) of every package a lake-manifest.json pins; none without the file."""
-    if not manifest.is_file():
+    """(name, subDir) of every package with a plain name that a lake-manifest.json pins; none without the file or
+    when it is not an object with a list of packages, which lakefile() reports."""
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return []
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    return [(str(entry.get("name", "")).strip("«»"), entry.get("subDir"))
-            for entry in data.get("packages", []) if isinstance(entry, dict)]
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, list):
+        return []
+    found = [(str(entry.get("name", "")).strip("«»"), entry.get("subDir")) for entry in packages
+             if isinstance(entry, dict)]
+    return [(name, sub_dir if isinstance(sub_dir, str) else None) for name, sub_dir in found
+            if PACKAGE_NAME.fullmatch(name)]
 
 
 def package_roots(repo: Path, packages: list[tuple[str, str | None]]) -> set[str]:
@@ -374,11 +393,7 @@ def repo_modules(repo: Path) -> dict[str, Path]:
 def shadowed_roots(repo: Path, roots: list[str]) -> list[str]:
     """The library roots that are also module roots of a pinned package: Lake looks a module up in the root
     package first, so the package's modules, and what Lake compiles with them, would come from this repository."""
-    try:
-        packages = manifest_packages(repo / "lake-manifest.json")
-    except (OSError, ValueError, AttributeError):
-        return []
-    taken = package_roots(repo, [("mathlib", None), *packages])
+    taken = package_roots(repo, [("mathlib", None), *manifest_packages(repo / "lake-manifest.json")])
     return [f"the library root {root} is a module root of a pinned package" for root in roots
             if root.split(".")[0] in taken]
 
@@ -388,12 +403,9 @@ def scan(repo: Path, library: dict[str, Path], problems: list[str], gate) -> tup
     outside .lake and .git is read: those of the Challenge directories in audit/ as stubs, all others (the
     library, its Meta/AxiomsAudit.lean and any other file) as final candidates. ``problems`` are those of what
     Lake reads and of finding the library's modules."""
-    try:
-        packages = manifest_packages(repo / "lake-manifest.json")
-        mathlib = [("mathlib", None),
-                   *manifest_packages(repo / ".lake" / "packages" / "mathlib" / "lake-manifest.json")]
-    except (OSError, ValueError, AttributeError):
-        packages, mathlib = [], [("mathlib", None)]  # lakefile() reports the manifest
+    packages = manifest_packages(repo / "lake-manifest.json")
+    mathlib = [("mathlib", None),
+               *manifest_packages(repo / ".lake" / "packages" / "mathlib" / "lake-manifest.json")]
     core = set(gate.CORE_IMPORT_ROOTS)
     library_roots = core | package_roots(repo, packages)
     challenge_roots = core | package_roots(repo, mathlib)

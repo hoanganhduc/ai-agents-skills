@@ -2,7 +2,10 @@
 build and axiom readers, the gate's batches, the result of each name and the comparator runs, with fake tools."""
 from __future__ import annotations
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -10,6 +13,7 @@ import subprocess
 import sys
 sys.dont_write_bytecode = True
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -183,15 +187,19 @@ class ScanTests(unittest.TestCase):
             git("add", "Paper.lean")
             self.assertEqual(lc.committed_build_outputs(repo), [])
             write(repo / "Paper/A.olean", "")
-            write(repo / "Paper/B.TRACE", "")
+            git("add", "-f", ".lake/packages/dep/Dep.lean", "Paper/A.olean")
+            self.assertEqual(lc.committed_build_outputs(repo), [".lake/packages/dep/Dep.lean", "Paper/A.olean"])
+            self.assertIn("build outputs are committed, so Lake would compile nothing: .lake/packages/dep/Dep.lean, "
+                          "Paper/A.olean", "; ".join(lc.lakefile(repo)[1]))
+        # Capitals, in a repository of their own: where names have no case, .LAKE is the .lake folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
             write(repo / ".LAKE/package-overrides.json", "{}")
-            git("add", "-f", ".lake/packages/dep/Dep.lean", "Paper/A.olean", "Paper/B.TRACE",
-                ".LAKE/package-overrides.json")
-            self.assertEqual(lc.committed_build_outputs(repo), [".LAKE/package-overrides.json",
-                                                                ".lake/packages/dep/Dep.lean", "Paper/A.olean",
-                                                                "Paper/B.TRACE"])
-            self.assertIn("build outputs are committed, so Lake would compile nothing: .LAKE/package-overrides.json, "
-                          ".lake/packages/dep/Dep.lean, Paper/A.olean, Paper/B.TRACE", "; ".join(lc.lakefile(repo)[1]))
+            write(repo / "Paper/B.TRACE", "")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-f", ".LAKE/package-overrides.json", "Paper/B.TRACE"],
+                           check=True, capture_output=True)
+            self.assertEqual(lc.committed_build_outputs(repo), [".LAKE/package-overrides.json", "Paper/B.TRACE"])
 
 
 class LakefileTests(unittest.TestCase):
@@ -236,6 +244,10 @@ class LakefileTests(unittest.TestCase):
             (base + '\n[[lean_lib]]\nname = "Cache"\n', "the library root Cache is a module root of Lean"),
             (base + '\n[[lean_lib]]\nname = "Extra"\nroots = ["Batteries.Tactic"]\n',
              "the library root Batteries.Tactic is a module root of Lean"),
+            # Lake uses a package's name as a folder name under .lake/packages without confining it.
+            *[(base + f'\n[[require]]\nname = "{name}"\ngit = "https://example.org/dep"\nrev = "{"a" * 40}"\n',
+               f"the requirement name {name!r} is not a plain package name")
+              for name in ("..", "../..", "../../vendor/x")],
             (base + '\n[[require]]\nname = "dep"\nscope = "x"\nversion = "1.0"\n', "version"),
             (base + "\n  [[lean_lib]]\n  name = \"Q\"\n", "[[lean_lib]]"),
             (base + "\n[[lean_lib]]\nname = 'Q'\n", "name = 'Q'"),
@@ -269,6 +281,16 @@ class LakefileTests(unittest.TestCase):
             write(repo / ".lake/package-overrides.json", "{}")
             self.assertIn(".lake/package-overrides.json: Lake takes these packages in place of the pinned ones",
                           lc.lakefile(repo)[1])
+        if POSIX:
+            # A .lake linked to another disk is read through the link, as Lake reads it.
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                write(repo / "lakefile.toml", 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n')
+                write(repo / "lake-manifest.json", json.dumps({"packages": []}))
+                write(Path(tmp) / "elsewhere/package-overrides.json", "{}")
+                (repo / ".lake").symlink_to(Path(tmp) / "elsewhere", target_is_directory=True)
+                self.assertEqual(lc.lakefile(repo)[1], [
+                    ".lake/package-overrides.json: Lake takes these packages in place of the pinned ones"])
 
     def test_the_manifest_must_take_every_package_from_its_pinned_https_address(self):
         rev, other = "a" * 40, "b" * 40
@@ -292,6 +314,14 @@ class LakefileTests(unittest.TestCase):
             ({"packages": [{**entry, "rev": other}, inherited]}, "does not pin dep as its own requirement"),
             ({"packages": [{**entry, "inherited": True}, inherited]}, "does not pin dep as its own requirement"),
             ({"packages": [inherited]}, "does not pin dep as its own requirement"),
+            ({"extra": 1}, "lake-manifest.json: extra is a key Lake does not write"),
+            ({"packages": [entry, {**inherited, "extra": 1}]}, "batteries: extra is a key Lake does not write"),
+            ({"lakeDir": "out"}, "lakeDir is not .lake"),
+            ({"packages": [entry, {**inherited, "manifestFile": "../m.json"}]},
+             "the manifestFile of batteries is not a plain file name"),
+            *[({"packages": [entry, {**inherited, "name": name}]},
+               f"the package name {name.strip('«»')!r} is not a plain package name")
+              for name in ("«..»", "«../..»", "«../../vendor/x»")],
         ]
         for change, needle in cases:
             with self.subTest(needle=needle), tempfile.TemporaryDirectory() as tmp:
@@ -418,21 +448,53 @@ class AxiomWalkTests(unittest.TestCase):
               "theorem aaa (_ : B) : True := trivial\ntheorem zzz (_ : A) : True := trivial\n"
               "theorem free : True := trivial\n")
 
+    # A block where a cycle found by stack depth rather than by entry number leaves X short: W ends with U's depth,
+    # and X, entered later at that depth, meets W and takes itself for the root of a cycle (found by a reviewer).
+    FOUR = ("noncomputable def g : Nat := Classical.choice ⟨0⟩\n\nmutual\ninductive R where\n  | m1 : U → R\n"
+            "  | m2 : X → R\ninductive U where\n  | m1 : W → U\n  | m2 : R → U\ninductive W where\n"
+            "  | m : U → Fin (g + 1) → W\ninductive X where\n  | m : W → X\nend\n\n"
+            "theorem aaa (_ : R) : True := trivial\ntheorem zzz (_ : X) : True := trivial\n")
+
+    def library(self, base: Path, text: str) -> Path:
+        lean_bin = Path(LEAN_BIN)
+        write(base / "lean-toolchain", "leanprover/lean4:v4.37.0\n")
+        write(base / "lakefile.toml", 'name = "Probe"\ndefaultTargets = ["Probe"]\n\n[[lean_lib]]\nname = "Probe"\n')
+        write(base / "Probe.lean", text)
+        subprocess.run([str(lean_bin / "lake"), "build", "-q"], cwd=base, check=True, capture_output=True,
+                       env=lc.toolchain_env(lean_bin), timeout=600)
+        return base
+
     def test_the_axioms_of_a_name_do_not_depend_on_the_names_walked_before_it(self):
         lean_bin = Path(LEAN_BIN)
+        for text, first, second in ((self.MUTUAL, "aaa", "zzz"), (self.FOUR, "aaa", "zzz")):
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = self.library(Path(tmp), text)
+                # A walk with one cache read zzz short when it came after aaa, which reaches the block first.
+                for names in ([first, second, "gone"], [second, first, "gone"]):
+                    with self.subTest(names=names, block=text[60:90]):
+                        found = lc.lean_axioms(repo, lean_bin, ["Probe"], names, repo / "axioms.txt")
+                        self.assertEqual(found, {first: ["Classical.choice"], second: ["Classical.choice"],
+                                                 "gone": None})
+
+    def test_a_dense_mutual_block_is_walked_once(self):
+        # Eight types whose three constructors each take all the others: a walk that reads a cycle's members again
+        # took about 300 s here, the walk with Tarjan's cycles about 2 s. The bound separates the two; it is a
+        # test bound, not a limit of the lane.
+        types = [f"T{i}" for i in range(1, 9)]
+        blocks = []
+        for name in types:
+            others = " → ".join(t for t in types if t != name)
+            extra = " → Fin (g + 1)" if name == "T8" else ""
+            blocks.append(f"inductive {name} where\n" + "".join(f"  | {c} : {others}{extra} → {name}\n"
+                                                                for c in ("a", "b", "c")))
+        text = ("noncomputable def g : Nat := Classical.choice ⟨0⟩\n\nmutual\n" + "".join(blocks) + "end\n\n"
+                + "".join(f"theorem t{name} (_ : {name}) : True := trivial\n" for name in types))
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            write(repo / "lean-toolchain", "leanprover/lean4:v4.37.0\n")
-            write(repo / "lakefile.toml", 'name = "Probe"\ndefaultTargets = ["Probe"]\n\n[[lean_lib]]\nname = "Probe"\n')
-            write(repo / "Probe.lean", self.MUTUAL)
-            subprocess.run([str(lean_bin / "lake"), "build", "-q"], cwd=repo, check=True, capture_output=True,
-                           env=lc.toolchain_env(lean_bin), timeout=600)
-            # A walk with one cache read zzz short when it came after aaa, which reaches the block through B.
-            for names in (["aaa", "zzz", "free", "gone"], ["zzz", "aaa", "free", "gone"]):
-                with self.subTest(names=names):
-                    found = lc.lean_axioms(repo, lean_bin, ["Probe"], names, repo / "axioms.txt")
-                    self.assertEqual(found, {"aaa": ["Classical.choice"], "zzz": ["Classical.choice"], "free": [],
-                                             "gone": None})
+            repo = self.library(Path(tmp), text)
+            started = time.monotonic()
+            found = lc.lean_axioms(repo, Path(LEAN_BIN), ["Probe"], [f"t{name}" for name in types], repo / "a.txt")
+            self.assertLess(time.monotonic() - started, 60)
+            self.assertEqual(found, {f"t{name}": ["Classical.choice"] for name in types})
 
 
 FAKE_GATE = r'''
@@ -935,6 +997,92 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(checks["mathlib_cache"]["status"], "not_run")
                 self.assertIn(needle, checks["scan"]["detail"])
                 self.assertFalse((Path(tmp) / "ran").exists())
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_a_manifest_lake_refuses_gives_a_report_not_a_traceback(self):
+        for label, manifest in (("null packages", '{"packages": null}'),
+                                ("a subDir that is no text", '{"packages": [{"name": "dep", "subDir": 5}]}'),
+                                ("deep nesting", '{"packages": ' + "[" * 100000 + "]" * 100000 + "}")):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+                self.library(repo)
+                write(repo / "lake-manifest.json", manifest)
+                write(repo / ".lake/packages/dep/Dep.lean", "")
+                for args in (["lean-checks", "--out", str(out)], ["facts", "--out", str(Path(tmp) / "facts.json")]):
+                    code, report = run(*args, "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                                       env=plain_env())
+                    self.assertEqual((code, report["status"]), (1, "fail"), args)
+                self.assertTrue((out / "verify-lean.json").is_file())
+                self.assertFalse((Path(tmp) / "ran").exists())
+
+    @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
+    def test_a_library_root_of_a_pinned_package_fails_lean_checks_and_facts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo, 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n')
+            write(repo / "lake-manifest.json", json.dumps({"packages": [{
+                "name": "dep", "type": "git", "url": "https://github.com/o/dep", "rev": "a" * 40, "subDir": None,
+                "configFile": "lakefile.toml", "manifestFile": "lake-manifest.json", "inherited": True,
+                "scope": "", "inputRev": "main"}]}))
+            write(repo / ".lake/packages/dep/Paper/X.lean", "")
+            for args in (["lean-checks", "--out", str(out)], ["facts", "--out", str(Path(tmp) / "facts.json")]):
+                code, report = run(*args, "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
+                                   env=plain_env())
+                self.assertEqual(code, 1, report)
+                self.assertIn("the library root Paper is a module root of a pinned package", json.dumps(report))
+            self.assertFalse((Path(tmp) / "ran").exists())
+
+    @unittest.skipUnless(POSIX and shutil.which("git"), "the fake tools are shell scripts; needs git")
+    def test_a_cache_step_that_changes_the_checkout_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out = Path(tmp) / "repo", Path(tmp) / "out"
+            self.library(repo)
+            for args in (("init", "-q"), ("add", "-A"),
+                         ("-c", "user.name=test", "-c", "user.email=", "commit", "-q", "-m", "x")):
+                subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+            # Lake run with a name such as `../..` checked another commit out over the repository.
+            lake = 'if [ "$1" = exe ]; then printf "%s\\n" "-- changed" >> Paper.lean; fi\n'
+            code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp), lake)),
+                               "--out", str(out), "--mathlib-cache", env=plain_env())
+            self.assertEqual(code, 1, report)
+            checks = {c["name"]: c for c in report["checks"]}
+            self.assertEqual((checks["mathlib_cache"]["status"], checks["mathlib_cache"]["detail"]),
+                             ("fail", "lake exe cache get changed the commit checked out or its Lean files"))
+            self.assertEqual(checks["build"]["status"], "not_run")
+
+    def test_the_members_of_a_marked_module_get_results_of_their_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, out, lean_bin = Path(tmp) / "repo", Path(tmp) / "out", Path(tmp) / "bin"
+            self.library(repo)
+            write(repo / "paper/main.tex", "% lax begin Paper\n\\begin{theorem}x\\end{theorem}\n% lax end\n")
+            write(repo / ".lake/build/lib/lean/Paper.olean", "")
+            for tool in ("lake", "lean"):
+                write(lean_bin / tool, "")
+            member = {"name": "Paper.member", "kind": "theorem", "module": "Paper"}
+            facts = {"Paper": {"name": "Paper", "kind": "module", "declarations": [
+                {"name": "t", "kind": "theorem", "module": "Paper"}, member]},
+                "t": {"name": "t", "kind": "theorem", "module": "Paper"}}
+            walked: list[list[str]] = []
+
+            def axioms(repo_, lean_bin_, roots, names, out_):
+                walked.append(list(names))
+                return {name: [] for name in names}
+
+            passed = {"result": "passed"}
+            with mock.patch.object(lc, "build", return_value=(dict(passed), dict(passed))), \
+                    mock.patch.object(pc, "save_facts", return_value=(pc.Check("lean_facts", "pass", ""), facts)), \
+                    mock.patch.object(lc, "lean_axioms", side_effect=axioms), \
+                    mock.patch.object(lc, "axiom_audit", return_value=({**passed, "declarations": 2, "batches": 1},
+                                                                       {"t", "Paper.member"})), \
+                    mock.patch.object(lc, "kernel_check", return_value=({**passed, "modules": 1}, {"Paper"})), \
+                    mock.patch.dict(os.environ, plain_env(), clear=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = pc.cmd_lean_checks(argparse.Namespace(repo=str(repo), out=str(out), lean_bin=str(lean_bin),
+                                                             mathlib_cache=False))
+            self.assertEqual(code, 0)
+            self.assertIn("Paper.member", walked[0])
+            record = json.loads((out / "verify-lean.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["names"]["Paper.member"], {"axiom-audit": passed, "kernel-check": passed})
 
     @unittest.skipUnless(POSIX, "the fake tools are shell scripts")
     def test_a_lakefile_outside_the_grammar_gives_a_report_not_a_traceback(self):

@@ -12,46 +12,51 @@ each name, one JSON object: {"name", "axioms"} with the axioms its declaration d
 axioms Lean stores for each declaration of a built module, which `#print axioms` reads.
 
 The walk follows `Lean.CollectAxioms` of Lean 4 (Apache-2.0, https://github.com/leanprover/lean4), whose
-walk with a cache shared across declarations is not public: one walk serves every name, so the body of a
-shared dependency is read once. Unlike that walk, it keeps no partial result for a constant met in a cycle, so
-the axioms of a name do not depend on the names walked before it.
+walk with a cache shared across declarations is not public: one walk serves every name, so each body is read
+once. Unlike that walk, it gathers the axioms of a cycle (an inductive type and its constructors, a mutual block)
+as one, with Tarjan's algorithm, and keeps no partial result for a constant met in a cycle, so the axioms of a
+name do not depend on the names walked before it.
 -/
 import Lean
 
 open Lean
 
-/-- The axioms of each constant whose walk is complete, the depth of each constant being walked, and the axioms
-gathered for the constant being walked. -/
+/-- The walk's state: the axioms of every constant whose cycle is closed; the entry number of every constant
+still open (being walked, or walked but in a cycle not yet closed), and the open constants in entry order; the
+next entry number; and the axioms gathered for the constant being walked. -/
 structure Walk where
   seen : NameMap (Array Name) := {}
-  active : NameMap Nat := {}
+  index : NameMap Nat := {}
+  stack : List Name := []
+  next : Nat := 0
   axioms : NameSet := {}
 
-/-- The lower of two depths of constants being walked; `none` is no such constant. -/
+/-- The lower of two entry numbers of open constants; `none` is no such constant. -/
 def lower : Option Nat → Option Nat → Option Nat
   | none, b => b
   | a, none => a
   | some a, some b => some (min a b)
 
-/-- Walk the constants `c` depends on, `c` being at depth `depth` of the walk, and merge its axioms into those of
-the constant above it. The result is the lowest depth of a constant being walked that the walk met: a constant
-met again while it is walked (an inductive type through its constructors, a mutual block) adds its axioms when
-its own walk ends. `c`'s axioms are complete, and kept in `seen`, only when the walk met no such constant above
-`c`; otherwise a later walk reads `c` again. `Lean.CollectAxioms` keeps a constant met in a cycle with the
-axioms found so far, which a later declaration walked with the same cache would read short. -/
-partial def walk (env : Environment) (depth : Nat) (c : Name) : StateM Walk (Option Nat) := do
+/-- Walk the constants `c` depends on and merge its axioms into those of the constant above it; the result is the
+lowest entry number of an open constant the walk met. The constants that reach each other (an inductive type and
+its constructors, a mutual block) form a cycle, found as in Tarjan's algorithm: an open constant met again is not
+walked again, and when the constant the cycle was entered at finishes, every constant of the cycle gets the axioms
+gathered for the whole cycle, which all of them reach. So each body is read once, and no constant keeps the
+partial result that `Lean.CollectAxioms` keeps for a constant met in a cycle. -/
+partial def walk (env : Environment) (c : Name) : StateM Walk (Option Nat) := do
   let s ← get
   if let some found := s.seen.find? c then
     set { s with axioms := found.foldl (·.insert ·) s.axioms }
     return none
-  if let some d := s.active.find? c then
-    return some d
+  if let some n := s.index.find? c then
+    return some n
+  let entry := s.next
   let saved := s.axioms
-  set { s with axioms := {}, active := s.active.insert c depth }
+  set { s with axioms := {}, index := s.index.insert c entry, stack := c :: s.stack, next := entry + 1 }
   let visit (names : Array Name) : StateM Walk (Option Nat) := do
     let mut low : Option Nat := none
     for d in names do
-      low := lower low (← walk env (depth + 1) d)
+      low := lower low (← walk env d)
     return low
   let mut low : Option Nat := none
   match env.find? c with
@@ -72,15 +77,32 @@ partial def walk (env : Environment) (depth : Nat) (c : Name) : StateM Walk (Opt
   | some (.inductInfo v) =>
     low ← visit (v.type.getUsedConstants ++ v.ctors.toArray)
   | none => pure ()
-  let found := (← get).axioms.toArray.qsort Name.lt
-  let above : Bool := match low with
-    | some d => d < depth
-    | none => false
-  modify fun s => { s with
-    active := s.active.erase c,
-    seen := if above then s.seen else s.seen.insert c found,
-    axioms := found.foldl (·.insert ·) saved }
-  return if above then low else none
+  let gathered := (← get).axioms
+  let root : Bool := match low with
+    | some n => n >= entry
+    | none => true
+  if root then
+    -- Close the cycle: pop the open constants down to `c`, each with the axioms of the whole cycle.
+    let found := gathered.toArray.qsort Name.lt
+    let mut stack := (← get).stack
+    let mut members : Array Name := #[]
+    let mut closed := false
+    while !closed do
+      match stack with
+      | x :: rest =>
+        stack := rest
+        members := members.push x
+        closed := x == c
+      | [] => closed := true
+    modify fun s => { s with
+      seen := members.foldl (fun m x => m.insert x found) s.seen,
+      index := members.foldl (fun m x => m.erase x) s.index,
+      stack := stack,
+      axioms := gathered.toArray.foldl (·.insert ·) saved }
+    return none
+  else
+    modify fun s => { s with axioms := gathered.toArray.foldl (·.insert ·) saved }
+    return low
 
 def main (args : List String) : IO UInt32 := do
   let modules := args.takeWhile (· != "--")
@@ -102,7 +124,7 @@ def main (args : List String) : IO UInt32 := do
   let lookup (name : String) : StateM Walk (Option (Array Name)) := do
     let n := name.toName
     if full.contains n then
-      discard <| walk full 0 n
+      discard <| walk full n
       return some ((← get).seen.find? n |>.getD #[])
     else
       return none

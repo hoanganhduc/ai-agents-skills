@@ -65,11 +65,15 @@ accepts it.
    `[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
    `allowNonModules` and descriptive keys, with no `srcDir`, `globs`,
    `buildDir`, `subDir`, extra Lean arguments or executables, and no library
-   named after Lean or Mathlib's cache tool; every entry of `lake-manifest.json`
-   is a git package at an https address pinned to a commit, with no `subDir`,
-   and each requirement of `lakefile.toml` is its own entry with the same
-   address and commit. Then fetch the prebuilt Mathlib files:
-   `lake exe cache get`.
+   root under `Init`, `Lean`, `Std`, `Lake`, `Mathlib`, `Cache` or `Batteries`,
+   which `lake exe cache get` compiles. In `lake-manifest.json`, `packagesDir`
+   is `.lake/packages` and `lakeDir` is `.lake`; every entry is a git package
+   with a plain name (letters, digits, `_`, `.` and `-`), an https address that
+   is no path of the repository, a full commit, no `subDir`, plain
+   `configFile` and `manifestFile` names and no keys Lake does not write; and
+   each requirement of `lakefile.toml` is its own entry with the same address
+   and commit. Then fetch the prebuilt Mathlib files: `lake exe cache get`; it
+   must leave the commit checked out and its Lean files as they were.
 3. Before anything is compiled, scan every `.lean` file of the repository
    outside `.lake` and `.git` with the scan of the
    lean-strict-verification-gate of
@@ -108,9 +112,11 @@ accepts it.
 The paper-companion lane of ai-agents-skills runs steps 2 to 6 with its command
 `lean-checks --mathlib-cache` and step 7 with `judge`, as the workflows below
 do; it reads the axioms of step 5 from the declarations themselves, walking
-them as Lean.CollectAxioms does, rather than from printed output, and a name
-passes step 6 only when the gate and that walk agree. Its `check` runs both on
-the author's machine, where Mathlib's files are already fetched.
+them as Lean.CollectAxioms does but gathering a cycle's axioms as one, rather
+than from printed output, and a name passes step 6 only when the gate and that
+walk agree. Its `check` runs both on the author's machine, where Mathlib's
+files are already fetched; there, .lake content counts as the author's own
+build, so check a repository received from someone else as a fresh clone of it.
 
 ## What GitHub Actions checks
 

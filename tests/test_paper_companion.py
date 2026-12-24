@@ -695,6 +695,18 @@ class AssembleInputTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
 
+    @unittest.skipUnless(os.name == "posix", "the fsmonitor command is a shell command")
+    def test_no_git_command_runs_a_command_the_checkouts_own_configuration_names(self) -> None:
+        # `git status` runs a checkout's core.fsmonitor; the files are read from the pinned commit's objects.
+        local = self.repo / ".lake/packages/dep"
+        local.parent.mkdir(parents=True)
+        shutil.copytree(self.dep, local)
+        marker = Path(self.tmp.name) / "fsmonitor-ran"
+        git("config", "core.fsmonitor", f"touch {marker}", cwd=local)
+        code, out = self._assemble()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(marker.exists())
+
     def test_a_dependency_git_could_read_as_an_option_is_refused(self) -> None:
         marker = Path(self.tmp.name) / "ran"
         for url, name, detail in ((f"--upload-pack=touch {marker}", "«dep»", "dep: the url must be an https address"),

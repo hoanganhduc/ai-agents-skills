@@ -25,11 +25,11 @@ Pages site. This first version has these commands:
   trusted Mathlib store does not hold, each at the commit lake-manifest.json
   pins, under its module path.
 
-Every command prints one JSON object. Exit codes: 0 when nothing failed (for
+Every command prints one JSON object, except when argparse refuses its arguments,
+which exits 2 with a message only. Exit codes: 0 when nothing failed (for
 ``ready``, when every item passed; for ``lean-checks``, ``judge``, ``facts`` and
 ``interactions``, when every check passed, so a check that did not run also
-exits 1), 1 otherwise, 2 for a usage error, 3 for a command that this version
-does not implement.
+exits 1), 1 otherwise, 2 for a usage error.
 """
 
 from __future__ import annotations
@@ -668,11 +668,13 @@ def git_output(*args: str, cwd: Path) -> str:
 def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
     """The source tree of a pinned git dependency at its pinned commit; raise ValueError otherwise.
 
-    .lake/packages/<name> is used when its HEAD is the pinned commit: its files are
-    read from that commit's objects, so its work tree does not count, and no
-    `git status` runs there, which would run commands a checkout's own git
-    configuration names. Otherwise, with ``fetch_root``, the commit is fetched
-    there, shallow.
+    .lake/packages/<name> is used when its HEAD is the pinned commit, and is then
+    trusted as Lake's own clone, which it is in a fresh clone of the repository;
+    in a folder received with its .lake, its .git is no more trusted than its
+    files. Its files are read from the pinned commit's objects, so its work tree
+    does not count, and no `git status` runs there, which would run commands a
+    checkout's own git configuration names. Otherwise, with ``fetch_root``, the
+    commit is fetched there, shallow.
     """
     rev, url, name = entry.get("rev", ""), entry.get("url", ""), package_name(entry)
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
@@ -1178,8 +1180,14 @@ def cmd_lean_checks(args: argparse.Namespace) -> int:
     if args.mathlib_cache:
         # The workflow runs on a fresh clone; elsewhere .lake content that came with the folder looks like Lake's.
         lake_problems += [problem for problem in [lc.checkout_problem(repo)] if problem]
-        cache = (lc.not_run("the lakefile check did not pass, so Lake was not run") if lake_problems
-                 else lc.mathlib_cache(repo, lean_bin, out / "cache.log"))
+        if lake_problems:
+            cache = lc.not_run("the lakefile check did not pass, so Lake was not run")
+        else:
+            # The checks are of the commit checked out: Lake must not change it, or its Lean files.
+            before = (git_head(repo), content_fingerprint(repo))
+            cache = lc.mathlib_cache(repo, lean_bin, out / "cache.log")
+            if (git_head(repo), content_fingerprint(repo)) != before:
+                cache = lc.failed("lake exe cache get changed the commit checked out or its Lean files")
     library, library_problems = lc.library_modules(repo, roots, gate)
     theorems = data["theorems"]
     main = [t["lean_name"] for t in theorems]
