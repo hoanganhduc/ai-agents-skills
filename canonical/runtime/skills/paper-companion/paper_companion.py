@@ -1075,8 +1075,10 @@ def content_files(repo: Path) -> list[str]:
 def content_fingerprint(repo: Path) -> str:
     """The fingerprint of the Lean content and of what each main theorem is checked with: its name, allowed
     axioms and Challenge in companion/correspondence.json. Its review status is not part of it. A tracked file
-    that cannot be read (missing from the work tree, a link that leads nowhere, a submodule left empty) counts by
-    its path alone, so the fingerprint differs from that of the committed content."""
+    that cannot be read (missing from the work tree, a link that leads nowhere, a submodule folder) counts as
+    "unreadable" with its path. So a file missing from the work tree changes the fingerprint, but a link that also
+    leads nowhere in a clean checkout, or a submodule entry, gives the same fingerprint as a clean checkout,
+    whatever the submodule holds."""
     def digest(rel: str) -> str:
         try:
             return hashlib.sha256((repo / rel).read_bytes()).hexdigest()

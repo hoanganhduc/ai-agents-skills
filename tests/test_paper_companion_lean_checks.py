@@ -158,7 +158,7 @@ class ScanTests(unittest.TestCase):
             # Reported once, by the rule, not again as the gate's non_allowlisted_import.
             self.assertEqual(result["reason"].count("Other.Thing"), 1)
 
-    def test_a_package_folder_that_cannot_be_looked_at_gives_no_root_and_counts_as_unresolved(self):
+    def test_a_package_folder_that_cannot_be_looked_at_or_listed_gives_no_root_and_counts_as_unresolved(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.repo(Path(tmp))
             looked_at, listed = Path.is_dir, Path.iterdir
@@ -174,11 +174,14 @@ class ScanTests(unittest.TestCase):
                 return listed(path)
 
             with mock.patch.object(Path, "is_dir", is_dir), mock.patch.object(Path, "iterdir", iterdir):
-                self.assertEqual(lc.package_roots(repo, [("dep", None), ("frontier", None), ("mathlib", None)]),
-                                 {"Mathlib"})
+                unread: list[str] = []
+                self.assertEqual(lc.package_roots(repo, [("dep", None), ("frontier", None), ("mathlib", None)],
+                                                  unread), {"Mathlib"})
+                self.assertEqual(unread, ["dep", "frontier"])
                 self.assertEqual(lc.shadowed_roots(repo, ["Paper"]), [])
                 result, _ = self.scan(repo)
-            self.assertIn("packages of lake-manifest.json not resolved under .lake/packages: dep", result["reason"])
+            self.assertIn("packages of lake-manifest.json not resolved under .lake/packages: dep, frontier",
+                          result["reason"])
 
     def test_a_library_root_that_is_a_root_of_a_pinned_package_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

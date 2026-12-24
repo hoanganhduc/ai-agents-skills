@@ -352,16 +352,16 @@ def manifest_packages(manifest: Path) -> list[tuple[str, str | None]]:
             if PACKAGE_NAME.fullmatch(name)]
 
 
-def package_roots(repo: Path, packages: list[tuple[str, str | None]]) -> set[str]:
+def package_roots(repo: Path, packages: list[tuple[str, str | None]], unread: list[str] | None = None) -> set[str]:
     """The module roots of these packages, from their checkouts under .lake/packages: each top-level .lean file, and
-    each top-level folder that holds .lean files, since a Lake library declared by globs has no root file."""
+    each top-level folder that holds .lean files, since a Lake library declared by globs has no root file. The
+    names of packages whose checkout cannot be looked at or listed go into unread."""
     roots: set[str] = set()
     for name, sub_dir in packages:
         directory = repo / ".lake" / "packages" / name
         if sub_dir:
             directory = directory / sub_dir
-        # A checkout that cannot be listed gives no root; lakefile() reports a subDir, and the scan an unresolved
-        # package.
+        # A checkout that cannot be looked at or listed gives no root; the scan reports it as unresolved.
         try:
             if not directory.is_dir():
                 continue
@@ -373,7 +373,8 @@ def package_roots(repo: Path, packages: list[tuple[str, str | None]]) -> set[str
                 elif entry.is_dir() and next(entry.rglob("*.lean"), None) is not None:
                     roots.add(entry.name)
         except OSError:
-            continue
+            if unread is not None:
+                unread.append(name)
     return roots
 
 
@@ -423,10 +424,11 @@ def scan(repo: Path, library: dict[str, Path], problems: list[str], gate) -> tup
     mathlib = [("mathlib", None),
                *manifest_packages(repo / ".lake" / "packages" / "mathlib" / "lake-manifest.json")]
     core = set(gate.CORE_IMPORT_ROOTS)
-    library_roots = core | package_roots(repo, packages)
+    unread: list[str] = []
+    library_roots = core | package_roots(repo, packages, unread)
     challenge_roots = core | package_roots(repo, mathlib)
     findings: list[str] = list(problems)
-    unresolved = [name for name, _ in packages if not resolved(repo, name)]
+    unresolved = [name for name, _ in packages if not resolved(repo, name) or name in unread]
     if unresolved:
         findings.append("packages of lake-manifest.json not resolved under .lake/packages: " + ", ".join(unresolved))
     if not library:
