@@ -118,23 +118,31 @@ def source_link(meta: dict, path: str | None, start: int | None, end: int | None
 def check_lines(name: str, verification: dict | None, review: dict) -> list[str]:
     """The check results shown for one Lean name, in words that say exactly what ran."""
     if verification is None:
-        theorem = None
+        theorem = declaration = None
     else:
         theorem = next((t for t in verification.get("theorems", []) if t["lean_name"] == name), None)
-    if name in review and theorem is None:
-        lines = ["Checks: not run (this site was built without a verification record)."]
-    elif theorem is None:
-        return ["Not checked individually."]
-    else:
+        declaration = next((d for d in verification.get("declarations", []) if d["lean_name"] == name), None)
+
+    def results(entry: dict) -> list[str]:
         run = verification["run"]
         where = "GitHub Actions" if run["where"] == "github-actions" else "the author's machine"
         lines = []
-        for check in theorem["checks"]:
+        for check in entry["checks"]:
             reason = f' ({check["reason"]})' if check.get("reason") else ""
             lines.append(f'{check["check"].capitalize()}: {check["result"]}{reason}')
-        if theorem.get("axioms"):
-            lines.append("Axioms: " + ", ".join(theorem["axioms"]))
-        lines.append(f'Run on {where}, commit {run["commit"][:12]}')
+        if entry.get("axioms"):
+            lines.append("Axioms: " + ", ".join(entry["axioms"]))
+        return lines + [f'Run on {where}, commit {run["commit"][:12]}']
+
+    if name in review and theorem is None:
+        lines = ["Checks: not run (this site was built without a verification record)."]
+    elif theorem is None and declaration is not None:
+        # A marked declaration that is not a main theorem: no Challenge, and no comparison of its meaning.
+        return results(declaration) + [MEANING]
+    elif theorem is None:
+        return ["Not checked individually."]
+    else:
+        lines = results(theorem)
     status = review.get(name, "pending")
     lines.append(f"Meaning compared with the paper: {status} (CORRESPONDENCE.md)")
     lines.append(MEANING)
@@ -297,10 +305,12 @@ def home_page(positions: dict, meta: dict, verification: dict | None, results: i
 def about_page(meta: dict) -> str:
     body = (
         '<h1>About this site</h1>\n<h2 id="checked">What was checked</h2>\n'
-        "<p>Each main theorem's card lists the checks that ran: whether the Lean library builds, whether "
-        "it contains <code>sorry</code>, which axioms the theorem uses, and whether the comparator "
-        "accepted the library against the frozen statement in <code>audit/</code>. A check that did not run "
-        "says <em>not run</em> with its reason; it is never shown as passed or rejected. "
+        "<p>Each card lists the checks that ran: whether the Lean sources passed the scan for forbidden "
+        "constructs, whether the library builds without a warning, whether it contains <code>sorry</code>, and "
+        "whether the axiom audit and the kernel replay passed for the declaration; a main theorem's card also "
+        "says which axioms the theorem uses and whether the comparator accepted the library against the frozen "
+        "statement in <code>audit/</code>. A check that did not run says <em>not run</em> with its reason; it is "
+        "never shown as passed or rejected. "
         f"{esc(MEANING)} Whether a statement means what the paper says is recorded by a person in "
         "CORRESPONDENCE.md.</p>\n"
         '<p>The visual view lists what it checked on <a href="visual/checks/index.html">its own page</a>.</p>\n'

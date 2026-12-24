@@ -2,13 +2,17 @@
 
 The lane builds a companion repository for a mathematics paper: the paper, an
 ordinary Lean project, GitHub Actions that check the Lean, and a two-part GitHub
-Pages site. This first version has four commands:
+Pages site. This first version has these commands:
 
 - ``init``: plan, then with ``--apply`` add, the template files that a paper
   repository lacks. Existing files are never overwritten.
-- ``check``: offline checks of a paper repository. The TeX check calls the TeX
-  filter of the lax-formalization lane unchanged. Checks that this version does
-  not implement are reported as ``not_run``, never as ``pass``.
+- ``check``: checks of a paper repository. The TeX check calls the TeX filter of
+  the lax-formalization lane unchanged. Given a Lean toolchain, it also runs
+  ``lean-checks``, ``judge``, ``verification`` and ``preview`` on this machine,
+  in the order of the workflows; a step it was not given what it needs for is
+  reported as ``not_run``, never as ``pass``.
+- ``lean-checks`` and ``judge``: the Lean checks of the verify-lean workflow and
+  the comparator runs of the comparator workflow (lean_checks.py).
 - ``ready``: the checklist before publication. It reports ``ready`` only when
   every item passes; items this version cannot check are ``not_run``.
 - ``preview``: build the site into a new directory: the paper filtered by the
@@ -466,9 +470,17 @@ def repo_checks(repo: Path) -> list[Check]:
     checks.append(check_tex(repo / "paper"))
     checks.append(check_correspondence(repo))
     checks.append(check_visual(repo))
-    for name in ("lean_build", "sorry_and_warnings", "axiom_audit", "comparator", "pdf_and_site"):
-        checks.append(Check(name, "not_run", NOT_IMPLEMENTED))
     return checks
+
+
+# What each step that `check` runs on this machine needs beyond --lean-bin and --out.
+LOCAL_STEPS = {
+    "lean-checks": "--lean-bin and --out, to scan, build and audit the library",
+    "judge": "--lean-bin, --out, --store, --comparator-timeout, --comparator-memory and "
+             "--comparator-min-free-disk, to judge the main theorems",
+    "verification": "--lean-bin and --out, to record the results in verification.json",
+    "preview": "--lean-bin, --out and --node-modules, to build the PDF and the site",
+}
 
 
 def overall(checks: list[Check]) -> str:
@@ -482,11 +494,82 @@ def existing_repo(value: str) -> Path | None:
     return repo if repo.is_dir() else None
 
 
+def lane(*args: str) -> tuple[int, dict | None]:
+    """Run another command of this lane, as the workflows do; its exit code and report."""
+    proc = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), *args], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        report = None
+    return proc.returncode, report if isinstance(report, dict) else None
+
+
+def step_checks(step: str, code: int, report: dict | None) -> list[Check]:
+    """The checks of one step's report, named after the step."""
+    if report is None:
+        return [Check(step, "fail", f"the step printed no report (exit {code})")]
+    return [Check(f"{step}: {c.get('name', '')}", c.get("status", "fail"), c.get("detail", ""))
+            for c in report.get("checks", [])] or [Check(step, "fail", f"the step reported no check (exit {code})")]
+
+
+def local_steps(repo: Path, args: argparse.Namespace, out: Path) -> list[Check]:
+    """lean-checks, judge, verification and preview on this machine, in the order of the workflows, with the
+    results under ``out``; a step without what it needs is not_run."""
+    checks: list[Check] = []
+    lean_dir, cmp_dir = out / "verify-lean", out / "comparator"
+    code, report = lane("lean-checks", "--repo", str(repo), "--lean-bin", args.lean_bin, "--out", str(lean_dir))
+    checks += step_checks("lean-checks", code, report)
+    limits = (args.comparator_timeout, args.comparator_memory, args.comparator_min_free_disk)
+    if args.store and all(limits):
+        data, _ = read_correspondence(repo)
+        modules = sorted({t["challenge"]["solution_module"] for t in (data or {}).get("theorems", [])
+                          if t.get("challenge")})
+        if modules:
+            code, report = lane("assemble-input", "--repo", str(repo), "--store", args.store, "--out",
+                                str(out / "input"), *[a for m in modules for a in ("--module", m)])
+            checks += step_checks("assemble-input", code, report)
+        code, report = lane("judge", "--repo", str(repo), "--store", args.store, "--input", str(out / "input"),
+                            "--out", str(cmp_dir), "--timeout", limits[0], "--memory-limit", limits[1],
+                            "--min-free-disk", limits[2])
+        checks += step_checks("judge", code, report)
+    else:
+        checks.append(Check("judge", "not_run", "needs " + LOCAL_STEPS["judge"]))
+    record = out / "verification.json"
+    code, report = lane("verification", "--repo", str(repo), "--verify-lean", str(lean_dir),
+                        *(["--comparator", str(cmp_dir)] if cmp_dir.is_dir() else []), "--out", str(record))
+    if code == 2 and report is not None:
+        # A repository without a commit has nothing for the record to describe.
+        checks.append(Check("verification", "not_run", "; ".join(c.get("detail", "") for c in report["checks"])))
+    else:
+        checks += step_checks("verification", code, report)
+    if args.node_modules:
+        facts = lean_dir / "facts.json"
+        code, report = lane("preview", "--repo", str(repo), "--out", str(out / "site"), "--node-modules",
+                            args.node_modules, *(["--facts", str(facts)] if facts.is_file() else
+                                                 ["--lean-bin", args.lean_bin]),
+                            *(["--verification", str(record)] if record.is_file() else []))
+        checks += step_checks("preview", code, report)
+    else:
+        checks.append(Check("preview", "not_run", "needs " + LOCAL_STEPS["preview"]))
+    return checks
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     repo = existing_repo(args.repo)
     if repo is None:
         return usage_error("check", f"{args.repo} is not a directory")
     checks = repo_checks(repo)
+    if not args.lean_bin:
+        checks += [Check(step, "not_run", "needs " + needs) for step, needs in LOCAL_STEPS.items()]
+    else:
+        if not args.out:
+            return usage_error("check", "--lean-bin needs --out, a new directory for the results")
+        out = Path(args.out).absolute()
+        if out.exists() or out.is_symlink():
+            return usage_error("check", f"{out} exists; give a new directory")
+        out.mkdir(parents=True)
+        checks += local_steps(repo, args, out)
     status = overall(checks)
     emit(Report("check", status, checks))
     return 1 if status == "fail" else 0
@@ -496,7 +579,8 @@ def cmd_ready(args: argparse.Namespace) -> int:
     repo = existing_repo(args.repo)
     if repo is None:
         return usage_error("ready", f"{args.repo} is not a directory")
-    check_status = overall(repo_checks(repo))
+    # ready runs no Lean step, so its check item is never more than incomplete; check runs them.
+    check_status = overall(repo_checks(repo) + [Check("lean steps", "not_run", "ready runs no Lean step")])
     items = [Check("check", {"pass": "pass", "fail": "fail"}.get(check_status, "not_run"),
                    "every check passed" if check_status == "pass" else f"check status: {check_status}")]
     data, problems = read_correspondence(repo)
@@ -703,7 +787,8 @@ def lean_libraries(repo: Path) -> list[str]:
     return roots
 
 
-def lean_facts(repo: Path, lean_bin: Path, modules: list[str], names: list[str], timeout: int) -> dict[str, dict]:
+def lean_facts(repo: Path, lean_bin: Path, modules: list[str], names: list[str],
+               timeout: int | None) -> dict[str, dict]:
     """Run site/companion_info.lean in the repository with that toolchain; facts by name."""
     argv = [str(lean_bin / "lake"), "env", str(lean_bin / "lean"), "--run",
             str(HERE / "site" / "companion_info.lean"), *modules, "--", *names]
@@ -930,20 +1015,158 @@ def cmd_facts(args: argparse.Namespace) -> int:
     if data is None:
         return usage_error("facts", "; ".join(problems))
     names = sorted(set(marked_names(repo / "paper")) | {t["lean_name"] for t in data["theorems"]})
-    try:
-        facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, args.timeout)
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        emit(Report("facts", "fail", [Check("lean_facts", "fail", str(error))]))
-        return 1
-    missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
     out.parent.mkdir(parents=True, exist_ok=True)
+    check, _ = save_facts(repo, lean_bin, names, out, args.timeout)
+    emit(Report("facts", check.status, [check]))
+    return 0 if check.status == "pass" else 1
+
+
+def save_facts(repo: Path, lean_bin: Path, names: list[str], out: Path, timeout: int | None) -> tuple[Check, dict]:
+    """Read the facts of these Lean names from the built library into the new file ``out``; the check and the
+    facts, none when Lean failed."""
+    try:
+        facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, timeout)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return Check("lean_facts", "fail", str(error)), {}
+    missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
     with open(out, "x", encoding="utf-8") as handle:
         json.dump({"schema_version": FACTS_SCHEMA, "fingerprint": content_fingerprint(repo), "names": names,
                    "facts": facts}, handle, ensure_ascii=False)
-    check = Check("lean_facts", "fail" if missing else "pass",
-                  f"names not found in the built library: {missing}" if missing else f"{len(names)} names found")
-    emit(Report("facts", check.status, [check]))
-    return 1 if missing else 0
+    return Check("lean_facts", "fail" if missing else "pass",
+                 f"names not found in the built library: {missing}" if missing else f"{len(names)} names found"), facts
+
+
+RESULT_STATUS = {"passed": "pass", "accepted": "pass", "failed": "fail", "rejected": "fail"}
+
+
+def result_check(name: str, result: dict) -> Check:
+    """A step result as a check: passed is pass, failed is fail, anything else (not run) is not_run."""
+    return Check(name, RESULT_STATUS.get(result.get("result", ""), "not_run"), str(result.get("reason", "")))
+
+
+def git_head(repo: Path) -> str:
+    """The commit checked out in ``repo``, or "" in a repository without commits."""
+    proc = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True,
+                          text=True, encoding="utf-8", timeout=60)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def cmd_lean_checks(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("lean-checks", f"{args.repo} is not a directory")
+    out, lean_bin = Path(args.out).absolute(), Path(args.lean_bin)
+    if out.exists() or out.is_symlink():
+        return usage_error("lean-checks", f"{out} exists; give a new directory")
+    if not (lean_bin / "lake").is_file() or not (lean_bin / "lean").is_file():
+        return usage_error("lean-checks", f"{lean_bin} has no lake and lean")
+    data, problems = read_correspondence(repo)
+    if data is None:
+        return usage_error("lean-checks", "; ".join(problems))
+    gate = load_module(LEAN_GATE, "_paper_companion_lean_gate")
+    if gate is None:
+        return usage_error("lean-checks", "the lean-strict-verification-gate runtime is not installed")
+    sys.path.insert(0, str(HERE))
+    import lean_checks as lc
+    out.mkdir(parents=True)
+    roots = lean_libraries(repo)
+    library, library_problems = lc.library_modules(repo, roots, gate)
+    audit_file, no_audit_file = lc.axioms_file(repo, roots)
+    theorems = data["theorems"]
+    names = sorted(set(marked_names(repo / "paper")) | {t["lean_name"] for t in theorems})
+    scan, records = lc.scan(repo, library, library_problems, audit_file, gate)
+    (out / "scan.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
+    if scan["result"] == "passed":
+        build, sorry = lc.build(repo, lean_bin, out / "build.log")
+    else:
+        build = sorry = lc.not_run("the scan did not pass, so nothing was compiled")
+    facts: dict[str, dict] = {}
+    if build["result"] == "passed":
+        facts_check, facts = save_facts(repo, lean_bin, names, out / "facts.json", None)
+        if audit_file is None:
+            axioms = {t["lean_name"]: lc.not_run(no_audit_file) for t in theorems}
+        else:
+            axioms = lc.main_axioms(repo, lean_bin, audit_file, theorems, out / "axioms.txt")
+        scope = lc.audit_scope(repo, library, facts, gate)
+        audit, audited = lc.axiom_audit(repo, lean_bin, gate, LEAN_GATE, scope, out)
+        kernel, replayed = lc.kernel_check(repo, lean_bin, gate, LEAN_GATE, scope, out)
+        per_name = lc.name_results(names, facts, scope, audit, audited, kernel, replayed)
+        unchecked = lc.unchecked(scope)
+    else:
+        skipped = lc.not_run("the build did not pass")
+        facts_check = Check("lean_facts", "not_run", "the build did not pass")
+        axioms = {t["lean_name"]: dict(skipped) for t in theorems}
+        audit = kernel = skipped
+        per_name = {name: {"axiom-audit": dict(skipped), "kernel-check": dict(skipped)} for name in names}
+        unchecked = []
+    record = {"scan": scan, "build": build, "sorry": sorry, "axioms": axioms, "axiom-audit": audit,
+              "kernel-check": kernel, "names": per_name, "not_checked_individually": unchecked}
+    (out / "verify-lean.json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
+    (out / "run.json").write_text(json.dumps(lc.run_record(content_fingerprint(repo), git_head(repo), "lean-checks"),
+                                             indent=1), encoding="utf-8")
+    if not theorems:
+        axioms_check = Check("axioms", "fail", "companion/correspondence.json lists no main theorem")
+    else:
+        parts = [(name, result_check(name, r)) for name, r in axioms.items()]
+        worst = overall([c for _, c in parts])
+        axioms_check = Check("axioms", {"incomplete": "not_run"}.get(worst, worst), "; ".join(
+            f"{name}: {c.detail or ', '.join(axioms[name].get('axioms', [])) or 'no axiom'}" for name, c in parts))
+    checks = [result_check("scan", scan), result_check("build", build), result_check("sorry", sorry), facts_check,
+              axioms_check, result_check("axiom_audit", audit), result_check("kernel_check", kernel)]
+    status = overall(checks)
+    emit(Report("lean-checks", status, checks))
+    return 0 if status == "pass" else 1
+
+
+def cmd_judge(args: argparse.Namespace) -> int:
+    repo = existing_repo(args.repo)
+    if repo is None:
+        return usage_error("judge", f"{args.repo} is not a directory")
+    data, problems = read_correspondence(repo)
+    if data is None:
+        return usage_error("judge", "; ".join(problems))
+    if not LEAN_GATE.is_file():
+        return usage_error("judge", "the lean-strict-verification-gate runtime is not installed")
+    sys.path.insert(0, str(HERE))
+    import lean_checks as lc
+    out = Path(args.out).absolute()
+    out.mkdir(parents=True, exist_ok=True)
+    store = Path(args.store).absolute() if args.store else None
+    input_dir = Path(args.input).absolute() if args.input else None
+    toolchain = (repo / "lean-toolchain").read_text(encoding="utf-8").strip() if (repo / "lean-toolchain").is_file() else ""
+    limits = ["--timeout", args.timeout, "--memory-limit", args.memory_limit, "--min-free-disk", args.min_free_disk]
+    if args.lean_threads:
+        limits += ["--lean-threads", args.lean_threads]
+    rows, checks = [], []
+    with tempfile.TemporaryDirectory(prefix="paper-companion-judge-") as work:
+        for index, theorem in enumerate(data["theorems"], start=1):
+            name, challenge = theorem["lean_name"], theorem.get("challenge") or {}
+            rows.append([name, challenge.get("path", ""), challenge.get("sha256", ""),
+                         challenge.get("solution_module", ""), " ".join(theorem["allowed_axioms"])])
+            if challenge and not (args.timeout and args.memory_limit and args.min_free_disk):
+                result = lc.verdict(name, "not run", "the comparator limits are not set")
+                (out / f"{index}-comparator.json").write_text(json.dumps(result) + "\n", encoding="utf-8")
+            else:
+                try:
+                    result = lc.judge_theorem(LEAN_GATE, repo, theorem, store=store, input_dir=input_dir,
+                                              toolchain=toolchain, limits=limits, memory_limit=args.memory_limit,
+                                              work=Path(work), index=index, out=out)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    result = lc.verdict(name, "not run", f"the judge stopped: {error}")
+                    (out / f"{index}-comparator.json").write_text(json.dumps(result) + "\n", encoding="utf-8")
+            status = str(result.get("comparator_status"))
+            why = ": ".join(str(x) for x in (result.get("comparator_rejection_kind"),
+                                             result.get("reason") or result.get("comparator_detail")) if x)
+            checks.append(Check(name, {"accepted": "pass", "rejected": "fail"}.get(status, "not_run"),
+                                f"{status} ({why})" if why else status))
+    # bash's read joins empty tab-separated fields, so an empty field is written as "-".
+    (out / "theorems.tsv").write_text("".join("\t".join(f or "-" for f in row) + "\n" for row in rows), encoding="utf-8")
+    (out / "run.json").write_text(json.dumps(lc.run_record(content_fingerprint(repo), git_head(repo), "judge"),
+                                             indent=1), encoding="utf-8")
+    ok = bool(checks) and all(c.status == "pass" for c in checks)
+    emit(Report("judge", "pass" if ok else overall(checks) if checks else "fail",
+                checks or [Check("theorems", "fail", "companion/correspondence.json lists no main theorem")]))
+    return 0 if ok else 1
 
 
 def _run_record(directory: Path | None, fingerprint: str, workflow: str) -> tuple[dict | None, str]:
@@ -1008,17 +1231,21 @@ def cmd_verification(args: argparse.Namespace) -> int:
             lean = json.loads((lean_dir / "verify-lean.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError) as error:
             lean_run, lean_why = None, f"verify-lean: no readable verify-lean.json ({error})"
+    def lean_results(name: str, main: bool) -> list[dict]:
+        # The scan, the build and sorry are results of the whole library; the axioms are those of a main
+        # theorem; the gate's axiom audit and kernel replay are the name's own results, never the library's.
+        names = ["scan", "build", "sorry", *(["axioms"] if main else []), "axiom-audit", "kernel-check"]
+        if lean_run is None:
+            return [{"check": c, "result": "missing", "reason": lean_why} for c in names]
+        own = {**((lean.get("names") or {}).get(name) or {}), "axioms": (lean.get("axioms") or {}).get(name)}
+        found = [(c, lean.get(c) if c in ("scan", "build", "sorry") else own.get(c)) for c in names]
+        return [{"check": c, **{k: v for k, v in (entry or {"result": "missing", "reason": "not recorded"}).items()
+                                if k in ("result", "reason")}} for c, entry in found]
+
     theorems = []
     for theorem in data["theorems"]:
-        name, checks = theorem["lean_name"], []
-        if lean_run is None:
-            checks += [{"check": c, "result": "missing", "reason": lean_why} for c in ("build", "sorry", "axioms")]
-        else:
-            for c in ("build", "sorry"):
-                entry = lean.get(c) or {"result": "missing", "reason": "not recorded"}
-                checks.append({"check": c, **{k: v for k, v in entry.items() if k in ("result", "reason")}})
-            entry = (lean.get("axioms") or {}).get(name) or {"result": "missing", "reason": "not recorded"}
-            checks.append({"check": "axioms", **{k: v for k, v in entry.items() if k in ("result", "reason")}})
+        name = theorem["lean_name"]
+        checks = lean_results(name, True)
         if theorem.get("challenge") is None:
             checks.append({"check": "comparator", "result": "no frozen statement"})
         elif cmp_run is None:
@@ -1051,13 +1278,19 @@ def cmd_verification(args: argparse.Namespace) -> int:
     sources = [{k: str(r.get(k, "")) for k in ("workflow", "run_id", "run_attempt", "commit", "event", "runner")}
                for r in (lean_run, cmp_run) if r is not None]
     main = {t["lean_name"] for t in data["theorems"]}
+    declarations = [{"lean_name": n, "checks": lean_results(n, False)} for n in marked_names(repo / "paper")
+                    if n not in main]
+    unchecked = [str(n) for n in lean.get("not_checked_individually", [])] if lean_run is not None else []
     record = {"schema_version": VERIFICATION_SCHEMA, "run": run, "content": content, "sources": sources,
-              "theorems": theorems, "unchecked_declarations": [n for n in marked_names(repo / "paper") if n not in main]}
+              "theorems": theorems, "declarations": declarations, "unchecked_declarations": unchecked}
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "x", encoding="utf-8") as handle:
         json.dump(record, handle, indent=1, ensure_ascii=False)
-    checks = [Check("verify_lean_results", "pass" if lean_run else "warn", lean_why or f"run {lean_run.get('run_id', '')}"),
-              Check("comparator_results", "pass" if cmp_run else "warn", cmp_why or f"run {cmp_run.get('run_id', '')}")]
+    def where(found: dict) -> str:
+        return f"run {found['run_id']}" if found.get("run_id") else f"{found.get('workflow', '')} on the author's machine"
+
+    checks = [Check("verify_lean_results", "pass" if lean_run else "warn", lean_why or where(lean_run)),
+              Check("comparator_results", "pass" if cmp_run else "warn", cmp_why or where(cmp_run))]
     emit(Report("verification", overall(checks), checks))
     return 0
 
@@ -1254,9 +1487,17 @@ def parser() -> argparse.ArgumentParser:
     for name, (_, meaning) in VALUE_RULES.items():
         init.add_argument("--" + name.lower().replace("_", "-"), default="", help=meaning)
     init.add_argument("--apply", action="store_true", help="write the planned files; existing files are kept")
-    for name, text in (("check", "offline checks of a paper repository"),
-                       ("ready", "the checklist before publication")):
-        sub.add_parser(name, help=text).add_argument("--repo", required=True)
+    check = sub.add_parser("check", help="checks of a paper repository; with --lean-bin, the workflows' steps too")
+    check.add_argument("--repo", required=True)
+    check.add_argument("--lean-bin", help="the bin directory of the pinned Lean toolchain: run lean-checks, judge, "
+                                          "verification and preview on this machine")
+    check.add_argument("--out", help="with --lean-bin: a new directory for their results")
+    check.add_argument("--store", help="the trusted Mathlib store of the comparator gate; needed by judge")
+    check.add_argument("--comparator-timeout", help="seconds of each freeze and judge run; needed by judge")
+    check.add_argument("--comparator-memory", help="memory limit of each run, such as 8G; needed by judge")
+    check.add_argument("--comparator-min-free-disk", help="free disk each run needs, such as 2G; needed by judge")
+    check.add_argument("--node-modules", help="the node_modules of tools/paper-companion; needed by preview")
+    sub.add_parser("ready", help="the checklist before publication").add_argument("--repo", required=True)
     preview = sub.add_parser("preview", help="build the site into a new directory")
     preview.add_argument("--repo", required=True)
     preview.add_argument("--out", required=True, help="a directory that does not exist yet")
@@ -1281,6 +1522,19 @@ def parser() -> argparse.ArgumentParser:
     verification.add_argument("--verify-lean", help="the files the verify-lean workflow saved")
     verification.add_argument("--comparator", help="the files the comparator workflow saved")
     verification.add_argument("--out", required=True, help="a file that does not exist yet")
+    checks = sub.add_parser("lean-checks", help="scan, build and audit the library, as the verify-lean workflow does")
+    checks.add_argument("--repo", required=True)
+    checks.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
+    checks.add_argument("--out", required=True, help="a directory that does not exist yet")
+    judge = sub.add_parser("judge", help="freeze and judge each main theorem, as the comparator workflow does")
+    judge.add_argument("--repo", required=True)
+    judge.add_argument("--store", default="", help="the trusted Mathlib store; without it, no theorem is judged")
+    judge.add_argument("--input", default="", help="the solution directory that assemble-input wrote")
+    judge.add_argument("--out", required=True, help="the directory of the results")
+    judge.add_argument("--timeout", default="", help="seconds of each freeze and judge run")
+    judge.add_argument("--memory-limit", default="", help="memory limit of each run, such as 8G")
+    judge.add_argument("--min-free-disk", default="", help="free disk each run needs, such as 2G")
+    judge.add_argument("--lean-threads", default="", help="threads of Lean in each run; default: the gate's")
     assemble = sub.add_parser("assemble-input", help="the solution directory the comparator gate reads")
     assemble.add_argument("--repo", required=True)
     assemble.add_argument("--store", required=True, help="the trusted Mathlib store whose packages stay out")
@@ -1296,7 +1550,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview,
                 "fingerprint": cmd_fingerprint, "facts": cmd_facts, "verification": cmd_verification,
-                "assemble-input": cmd_assemble_input}
+                "assemble-input": cmd_assemble_input, "lean-checks": cmd_lean_checks, "judge": cmd_judge}
     return handlers[args.command](args)
 
 

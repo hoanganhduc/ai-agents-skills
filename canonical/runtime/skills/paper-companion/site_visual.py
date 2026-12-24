@@ -542,7 +542,8 @@ def lean_label(names: list[str], verification: dict | None, review: dict) -> str
     if not names:
         return ""
     theorems = {t["lean_name"]: t for t in (verification or {}).get("theorems", [])}
-    results = [c["result"] for name in names if name in theorems for c in theorems[name]["checks"]]
+    declarations = {d["lean_name"]: d for d in (verification or {}).get("declarations", [])}
+    results = [c["result"] for name in names for c in (theorems.get(name) or declarations.get(name) or {}).get("checks", [])]
     if any(r in ("failed", "rejected") for r in results):
         return "Lean, check failed"
     complete = all(name in theorems and theorems[name]["checks"]
@@ -942,7 +943,8 @@ def expected_badge(names: list[str], verification: dict | None, review: dict) ->
     if not names:
         return ""
     theorems = {t["lean_name"]: t for t in (verification or {}).get("theorems", [])}
-    results = [c["result"] for name in names for c in theorems.get(name, {}).get("checks", [])]
+    others = {d["lean_name"]: d for d in (verification or {}).get("declarations", [])}
+    results = [c["result"] for name in names for c in (theorems.get(name) or others.get(name) or {}).get("checks", [])]
     if "failed" in results or "rejected" in results:
         return "Lean, check failed"
     if all(theorems.get(name, {}).get("checks") and review.get(name) == "accepted"

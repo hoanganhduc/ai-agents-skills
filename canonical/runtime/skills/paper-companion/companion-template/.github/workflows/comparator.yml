@@ -3,11 +3,12 @@ name: comparator
 
 # First version of the paper-companion template. For every main theorem in
 # companion/correspondence.json that has a Challenge directory audit/<Theorem>/,
-# the job freezes the Challenge on this runner with the lean-strict-verification-gate
-# of ai-agents-skills (challenge-freeze --source-dir builds and exports it in a
-# bubblewrap sandbox) and judges the library's proof with the gate's comparator,
-# with --paranoid. The job reads this repository as data: it runs no Lake command
-# in it before judging. It never runs for pull requests.
+# the judge command of the paper-companion lane of ai-agents-skills freezes the
+# Challenge on this runner with the lean-strict-verification-gate
+# (challenge-freeze --source-dir builds and exports it in a bubblewrap sandbox)
+# and judges the library's proof with the gate's comparator, with --paranoid.
+# The job reads this repository as data: it runs no Lake command in it before
+# judging. It never runs for pull requests.
 
 on:
   push:
@@ -137,119 +138,13 @@ jobs:
             python3 -I -B "$COMPANION" assemble-input --repo paper --store "$STORE" --out "$RUNNER_TEMP/input" --fetch "${modules[@]}" | tee results/assemble.json
           fi
 
+      # A theorem the gate does not judge, because a step before it failed, is "not run" with that reason.
       - name: Freeze and judge each main theorem
-        run: |
-          python3 -I - paper/companion/correspondence.json > "$RUNNER_TEMP/theorems.tsv" <<'PY'
-          import json
-          import re
-          import sys
-          for t in json.load(open(sys.argv[1], encoding="utf-8"))["theorems"]:
-              c = t.get("challenge") or {}
-              path = c.get("path", "")
-              if path and not re.fullmatch(r"audit/[A-Za-z0-9_][A-Za-z0-9_-]*", path):
-                  path = "!"
-              fields = [t["lean_name"], path, c.get("sha256", ""), c.get("solution_module", ""), " ".join(t["allowed_axioms"])]
-              # bash's read joins empty tab-separated fields, so an empty field is written as "-".
-              print("\t".join(field or "-" for field in fields))
-          PY
-          # A theorem the workflow does not hand to the judge has no receipt, and its reason says so.
-          verdict() { printf '{"theorem": "%s", "comparator_status": "%s", "reason": "%s"}\n' "$1" "$2" "$3${3:+; }no receipt" > "results/$4-comparator.json"; }
-          # A judge starts only when the 1-minute load is at most the number of cores minus 1 and MemAvailable
-          # is at least the memory limit. The freeze before it has just run Lean, so the check is repeated up
-          # to 10 times, 30 seconds apart (numbers chosen by the agent in the first GitHub trial; a template
-          # choice).
-          host_ready() {
-            for attempt in $(seq 1 10); do
-              python3 -I - "$JUDGE_MEMORY" <<'PY' && return 0
-          import os
-          import sys
-          units = {"K": 1, "M": 1024, "G": 1024 ** 2, "T": 1024 ** 3}
-          limit = sys.argv[1]
-          need = int(limit[:-1]) * units[limit[-1]] if limit[-1] in units else int(limit) // 1024
-          avail = int(next(l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemAvailable:")))
-          sys.exit(0 if os.getloadavg()[0] <= os.cpu_count() - 1 and avail >= need else 1)
-          PY
-              sleep 30
-            done
-            return 1
-          }
-          limits=(--timeout "$JUDGE_TIMEOUT" --memory-limit "$JUDGE_MEMORY" --min-free-disk "$JUDGE_MIN_FREE_DISK")
-          if [ -n "$LEAN_THREADS" ]; then limits+=(--lean-threads "$LEAN_THREADS"); fi
-          i=0
-          while IFS=$'\t' read -r name path sha solution axioms; do
-            i=$((i + 1))
-            for field in path sha solution axioms; do if [ "${!field}" = "-" ]; then printf -v "$field" '%s' ""; fi; done
-            if [ -z "$path" ]; then verdict "$name" "no frozen statement" "" "$i"; continue; fi
-            if [ "$path" = "!" ] || [ ! -f "paper/$path/AASChallenge.lean" ]; then verdict "$name" "not run" "the Challenge is not a directory audit/<name> with AASChallenge.lean" "$i"; continue; fi
-            work="$RUNNER_TEMP/theorem-$i"
-            mkdir -m 0700 "$work"
-            args=(--source-dir "paper/$path" --theorem "$name" --toolchain "$LEAN_TOOLCHAIN" --workspace "$STORE" --paranoid --out "$work/frozen" "${limits[@]}")
-            for a in $axioms; do args+=(--permitted-axiom "$a"); done
-            python3 -I -B "$GATE" challenge-freeze "${args[@]}" > "results/$i-freeze.json" || true
-            record_sha="$(python3 -I - "results/$i-freeze.json" "$work/frozen/challenge.json" "$name" "$sha" "$axioms" <<'PY'
-          import json
-          import sys
-          try:
-              freeze = json.load(open(sys.argv[1]))
-              record = json.load(open(sys.argv[2]))
-          except (OSError, ValueError):
-              sys.exit(0)
-          name, sha, axioms = sys.argv[3], sys.argv[4], sorted(sys.argv[5].split())
-          if (record.get("schema_version") == "aas_lean_challenge_files.v1"
-                  and record.get("theorem_names") == [name] and record.get("challenge_sha256") == sha
-                  and sorted(record.get("permitted_axioms") or []) == axioms and record.get("paranoid") is True):
-              print(freeze.get("record_sha256", ""))
-          PY
-            )"
-            if [ -z "$record_sha" ]; then verdict "$name" "not run" "the freeze was refused or its record differs from companion/correspondence.json" "$i"; continue; fi
-            if ! host_ready; then verdict "$name" "not run" "the runner stayed busy or short of memory" "$i"; continue; fi
-            if [ ! -d "$RUNNER_TEMP/input" ]; then verdict "$name" "not run" "the solution's files could not be assembled" "$i"; continue; fi
-            python3 -I -B "$GATE" comparator --input "$RUNNER_TEMP/input" --challenge-record "$work/frozen/challenge.json" \
-              --challenge-record-sha256 "$record_sha" --solution-module "$solution" --paranoid "${limits[@]}" \
-              > "results/$i-comparator.json" 2> "results/$i-comparator.err" || true
-          done < "$RUNNER_TEMP/theorems.tsv"
-
-      - name: Record the run
         if: always()
         run: |
-          mkdir -p results
-          if [ -f "$RUNNER_TEMP/theorems.tsv" ]; then cp "$RUNNER_TEMP/theorems.tsv" results/theorems.tsv; fi
-          # A theorem without a result, because a step before the judge failed or the gate printed nothing,
-          # is "not run" with that reason, so the site does not show it as missing.
-          python3 -I - paper/companion/correspondence.json <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-          results = Path("results")
-          rows = results / "theorems.tsv"
-          if rows.is_file():
-              names = [row.split("\t")[0] for row in rows.read_text(encoding="utf-8").splitlines()]
-          else:
-              try:
-                  names = [t["lean_name"] for t in json.load(open(sys.argv[1], encoding="utf-8"))["theorems"]]
-              except (OSError, ValueError, KeyError, TypeError):
-                  names = []
-              rows.write_text("".join(name + "\n" for name in names), encoding="utf-8")
-          for i, name in enumerate(names, 1):
-              path = results / f"{i}-comparator.json"
-              if not path.is_file() or not path.read_text(encoding="utf-8").strip():
-                  path.write_text(json.dumps({"theorem": name, "comparator_status": "not run", "reason":
-                      "no result was written for this theorem: a step before the judge failed or the gate printed "
-                      "nothing; see doctor.json and the log of this run; no receipt"}) + "\n", encoding="utf-8")
-          PY
-          fingerprint="$(python3 -I -B "$COMPANION" fingerprint --repo paper | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["checks"][0]["detail"])' || true)"
-          python3 -I - "$fingerprint" > results/run.json <<'PY'
-          import json
-          import os
-          import sys
-          print(json.dumps({
-              "where": "github-actions", "repository": os.environ["GITHUB_REPOSITORY"], "commit": os.environ["GITHUB_SHA"],
-              "event": os.environ["GITHUB_EVENT_NAME"], "workflow": os.environ["GITHUB_WORKFLOW_REF"],
-              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "runner": f'{os.environ.get("ImageOS", "")} {os.environ.get("ImageVersion", "")} {os.environ["RUNNER_ARCH"]}'.strip(),
-              "content_fingerprint": sys.argv[1], "aas_commit": os.environ["AAS_COMMIT"],
-          }, indent=1))
-          PY
+          python3 -I -B "$COMPANION" judge --repo paper --store "${STORE:-}" --input "$RUNNER_TEMP/input" \
+            --out results --timeout "$JUDGE_TIMEOUT" --memory-limit "$JUDGE_MEMORY" \
+            --min-free-disk "$JUDGE_MIN_FREE_DISK" --lean-threads "$LEAN_THREADS"
 
       - name: Summary
         if: always()

@@ -57,10 +57,15 @@
       }
     },
     "theorems": {"type": "array", "items": {"$ref": "#/$defs/theorem"}},
+    "declarations": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/declaration"},
+      "description": "the other declarations the paper marks, with the checks of the library and their own"
+    },
     "unchecked_declarations": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "declarations that were not checked individually"
+      "description": "declarations of the library the axiom audit could not name: private ones, those of unbuilt modules, and declaration lines it could not read"
     }
   },
   "$defs": {
@@ -70,7 +75,7 @@
       "additionalProperties": false,
       "required": ["check", "result"],
       "properties": {
-        "check": {"enum": ["build", "sorry", "axioms", "axiom-audit", "kernel-check", "comparator"]},
+        "check": {"enum": ["scan", "build", "sorry", "axioms", "axiom-audit", "kernel-check", "comparator"]},
         "result": {"$ref": "#/$defs/result"},
         "reason": {"type": "string", "description": "why the check failed, was rejected or did not run"},
         "rejection_kind": {"type": "string"}
@@ -85,6 +90,15 @@
         "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
         "axioms": {"type": "array", "items": {"type": "string"}},
         "review_status": {"enum": ["pending", "accepted", "rejected"], "description": "copied from companion/correspondence.json; never raised by CI"}
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lean_name", "checks"],
+      "properties": {
+        "lean_name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
       }
     }
   }

@@ -58,36 +58,58 @@ accepts it.
 
 1. Install the Lean release named in `lean-toolchain`.
 2. Fetch the prebuilt Mathlib files: `lake exe cache get`.
-3. Build the library: `lake build -q --iofail`. A good build prints no warning
+3. Before anything is compiled, scan the Lean sources with the scan of the
+   lean-strict-verification-gate of
+   [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
+   commit stored in the repository variable `AAS_COMMIT`. The scan refuses what
+   runs code, or widens what the proofs rest on, when Lean compiles or checks a
+   file: `#eval`, `#exit`, `#check_failure`, `#guard_msgs`, `IO.Process`,
+   `run_cmd`, `run_tac`, `elab`, `elab_rules`, `by_elab`, elaborator
+   attributes (`command_elab`, `term_elab`, `tactic`), `initialize`,
+   `@[extern]` and other foreign declarations, `axiom`, `unsafe`,
+   `native_decide`, `decide +native`, `ofReduceBool`, `ofReduceNat`,
+   `trustCompiler`, `reduceBool` and `reduceNat`; in the library, also
+   `sorry`, `admit` and `sorryAx`. A file of the library may import only Lean's
+   own modules, the packages `lake-manifest.json` pins and the library itself;
+   a Challenge file, only Lean's own modules, Mathlib, the packages Mathlib pins
+   and the files of its Challenge.
+4. Build the library: `lake build -q --iofail`. A good build prints no warning
    and no info message, so no declaration uses `sorry`; `--iofail` makes info
    messages, such as the output of `#eval`, fail the build, which `-q` alone
    would hide.
-4. Print the axioms of the main theorems:
+5. Print the axioms of the main theorems:
    `lake env lean {{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`. Each main theorem
    should depend on no axiom, or only on some of `propext`, `Classical.choice`
    and `Quot.sound`.
-5. Judge each main theorem with the lean-strict-verification-gate of
-   [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
-   commit stored in the repository variable `AAS_COMMIT`:
+6. Audit the axioms of every theorem and lemma of the library, and of every
+   other declaration the paper marks, with the gate's `axiom-audit --strict`,
+   and replay every module of the library in Lean's kernel with the gate's
+   `kernel-check --strict`.
+7. Judge each main theorem with the gate:
    `challenge-freeze --source-dir audit/<Theorem>`, which builds and exports
    the Challenge in a sandbox, then `comparator --paranoid`.
-   `.github/workflows/comparator.yml` shows the exact commands.
+
+The paper-companion lane of ai-agents-skills runs steps 3 to 6 with its command
+`lean-checks` and step 7 with `judge`, as the workflows below do; its `check`
+runs both on the author's machine.
 
 ## What GitHub Actions checks
 
 - `verify-lean.yml`, on every push to `main`, on pull requests and by hand:
-  installs the pinned Lean release, checked against its sha256; builds the
-  library and fails on any warning, info message or `sorry`; checks that every
-  main theorem in `companion/correspondence.json` appears exactly once in the
-  output of `AxiomsAudit.lean` and uses only the axioms listed for it. It saves
-  the results, with the fingerprint of the Lean content they belong to and the
-  facts of the marked Lean names that the site's cards show, as the artifact
+  installs the pinned Lean release, checked against its sha256, and runs steps 3
+  to 6 with `lean-checks`: it scans the sources before anything is compiled;
+  builds the library and fails on any warning, info message or `sorry`; checks
+  that every main theorem in `companion/correspondence.json` appears exactly
+  once in the output of `AxiomsAudit.lean` and uses only the axioms listed for
+  it; and runs the gate's axiom audit and kernel replay. It saves the results,
+  with the fingerprint of the Lean content they belong to and the facts of the
+  marked Lean names that the site's cards show, as the artifact
   `verify-lean-results`.
 - `comparator.yml`, on every push to `main` and by hand, never on pull requests:
-  freezes each Challenge on the runner, where the gate builds and exports it in
-  a bubblewrap sandbox, and judges the library's proof against it with the
-  gate, with `--paranoid`, in the same sandbox. A theorem without a Challenge is
-  reported as "no frozen statement".
+  runs step 7 with `judge`: it freezes each Challenge on the runner, where the
+  gate builds and exports it in a bubblewrap sandbox, and judges the library's
+  proof against it with the gate, with `--paranoid`, in the same sandbox. A
+  theorem without a Challenge is reported as "no frozen statement".
 - `site.yml`: by hand only, on `main`. It gathers the latest results of
   `verify-lean` and `comparator` whose Lean content matches this commit,
   including results that failed, from runs started by a push or by hand,
@@ -109,6 +131,8 @@ accepts it.
   [CORRESPONDENCE.md](CORRESPONDENCE.md) records who compared them, and when.
 - The comparator compares statements symbol by symbol, and it checks only the
   main theorems that have a Challenge.
+- The axiom audit names declarations one by one, so it cannot check a private
+  declaration; `verification.json` lists what it could not check individually.
 - A definition can be vacuous; see "Consistency checks of the definitions".
 - The sha256 of each Challenge is stored in this repository, so it only catches
   accidental edits. The author keeps the Challenges correct.

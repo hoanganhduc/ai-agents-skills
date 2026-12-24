@@ -30,7 +30,10 @@ Use the runtime `companion-template/`; do not keep a second copy of it here.
    own names), an entry in `companion/correspondence.json`.
    *Approval:* each Challenge and its sha256. The user compares each Lean
    statement with the paper and sets its status.
-5. Run `check`, then `ready`. Record every `not_run` with its reason.
+5. Run `check --lean-bin BIN --out DIR`, with the trusted store and the
+   comparator limits for `judge` and `--node-modules` for `preview`, so that it
+   runs every step of the workflows on this machine; then `ready`. Record every
+   `not_run` with its reason.
 6. *Approval for each:* push the AAS commit the workflows use; the privacy
    list; the first commit; creating the GitHub repository and setting its
    variables; the push; Pages; each publication.

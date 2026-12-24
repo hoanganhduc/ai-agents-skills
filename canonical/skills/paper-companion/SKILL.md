@@ -42,7 +42,8 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
    `companion/correspondence.json`. The user
    approves each Challenge and its sha256, and compares each Lean statement
    with the paper; only the user sets the comparison status to `accepted`.
-5. Run `check` until nothing fails, then `ready`. A step that did not run is
+5. Run `check` until nothing fails, then `ready`; with `--lean-bin` it also
+   runs the steps of the workflows on this machine. A step that did not run is
    `not_run`, never `pass`. The TeX filter stops at its first refusal; `check`
    and `preview` call it again with each refused line blanked, so they list
    every refusal as `file:line: reason` (a refusal after the first can be a
@@ -78,7 +79,11 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 & "$runtime\run_skill.ps1" "skills/paper-companion/run_paper_companion.ps1" check --repo <paper repository>
 ```
 
-Commands: `init --repo R [values] [--apply]`, `check --repo R`,
+Commands: `init --repo R [values] [--apply]`, `check --repo R [--lean-bin BIN
+--out DIR [--store S --comparator-timeout T --comparator-memory M
+--comparator-min-free-disk D] [--node-modules NM]]`, `lean-checks --repo R
+--lean-bin BIN --out DIR`, `judge --repo R --out DIR [--store S] [--input DIR]
+[--timeout T --memory-limit M --min-free-disk D] [--lean-threads N]`,
 `ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE)
 --node-modules NM [--verification FILE] [--repository-url URL] [--commit SHA]
 [--work DIR]`, `fingerprint --repo R`, `facts --repo R --lean-bin BIN --out FILE`,
@@ -91,6 +96,33 @@ store does not hold, at the commit `lake-manifest.json` pins (from
 means nothing failed (for `ready`, that every item passed), 1 a failure, 2 a
 usage error, 3 a command this version does not implement. `init` lists the
 template values it still needs in `missing_values`.
+
+`lean-checks` runs the Lean checks of the `verify-lean` workflow, in the
+design's order, into the new directory DIR: the scan of the
+lean-strict-verification-gate before anything is compiled (the library's
+modules, the import closure of the roots of its `[[lean_lib]]` entries, and
+its `Meta/AxiomsAudit.lean` as `final_candidate`; every file of `audit/` as
+`stub`; the imports each file may name come from a rule, not from the file:
+Lean's roots, the roots of the packages `lake-manifest.json` pins and the
+library's own modules, and for a Challenge Lean's roots, Mathlib, the packages
+Mathlib pins and its own files); `lake build -q --iofail`; the facts of the
+marked names; the axioms of each main theorem from `Meta/AxiomsAudit.lean`;
+the gate's `axiom-audit --strict` on every theorem and lemma of the built
+library modules and every other marked declaration of the library, in batches
+of at most the gate's 500 declarations; and `kernel-check --strict` on every
+built library module, in batches of at most the gate's 50 modules, each run
+with the gate's own time budget. A declaration the audit cannot name (private,
+in an unbuilt module, or on a line it cannot read) is recorded as `not checked
+individually`; a step that could not run is `not run` with its reason. `judge`
+freezes each main theorem's Challenge on this machine with the gate's
+`challenge-freeze --source-dir` and judges it with `comparator --paranoid`,
+waiting first until the 1-minute load is at most the number of cores minus one
+and the memory limit is available (checked up to 10 times, 30 seconds apart:
+numbers the agent chose in the first GitHub trial); a theorem it did not judge
+is `not run` with the reason and "no receipt". `check --lean-bin` runs
+`lean-checks`, then `assemble-input` and `judge` when given the store and the
+three limits, then `verification` and `preview` when given `--node-modules`,
+each into DIR.
 
 Check results belong to Lean content, not to a commit. `fingerprint` hashes the
 tracked `.lean` files and `lakefile.toml`, `lean-toolchain` and
@@ -177,9 +209,9 @@ The sha256 shown for a quoted passage is that of the filtered lines. The TeX
 filter keeps line numbers, so the lines match the repository; the sha256
 matches only when the repository holds the filtered text.
 
-This version does not run the Lean checks or take screenshots, and the visual
-paper has no explanations yet: `check` reports the Lean steps as `not_run` and
-`ready` cannot report `ready`. The repository template, the three workflows and
+This version takes no screenshots, and the visual paper has no explanations
+yet; `ready` runs no Lean step, and its other items are not implemented, so it
+cannot report `ready`. The repository template, the three workflows and
 the JSON schemas (`schemas/`) are in their first version.
 
 ## Credits

@@ -214,6 +214,16 @@ class SiteBuildTests(unittest.TestCase):
         self.assertEqual(lines[:3], ["Comparator: accepted", "Axioms: propext", "Run on GitHub Actions, commit aaaaaaaaaaaa"])
         self.assertIn("accepted", lines[3])
         self.assertEqual(lines[-1], site_build.MEANING)
+        # A marked declaration that is not a main theorem shows its own checks, and no comparison of its meaning.
+        record["declarations"] = [{"lean_name": "D", "checks": [
+            {"check": "kernel-check", "result": "passed"},
+            {"check": "axiom-audit", "result": "not checked individually",
+             "reason": "a private declaration, which the audit cannot name"}]}]
+        self.assertEqual(site_build.check_lines("D", record, {}), [
+            "Kernel-check: passed",
+            "Axiom-audit: not checked individually (a private declaration, which the audit cannot name)",
+            "Run on GitHub Actions, commit aaaaaaaaaaaa", site_build.MEANING])
+        self.assertEqual(site_build.check_lines("X", record, {}), ["Not checked individually."])
 
     def test_the_written_site_has_no_inline_code_and_links_every_card(self):
         positions = {"pages": 1, "page_sizes": [[612.0, 792.0]], "marks": [
@@ -498,6 +508,14 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(site_visual.lean_label(["A", "C"], record, {"A": "accepted"}), "Lean, partial")
         self.assertEqual(site_visual.lean_label(["A", "B"], record, {"A": "accepted"}), "Lean, check failed")
         self.assertEqual(site_visual.lean_label(["A"], None, {"A": "accepted"}), "Lean, partial")
+        # A failed check of another marked declaration shows too; it never makes a result "Lean".
+        record["declarations"] = [{"lean_name": "D", "checks": [{"check": "kernel-check", "result": "failed"}]},
+                                  {"lean_name": "E", "checks": [{"check": "kernel-check", "result": "passed"}]}]
+        cases = [(["A", "D"], {"A": "accepted"}, "Lean, check failed"), (["E"], {"E": "accepted"}, "Lean, partial"),
+                 (["A", "E"], {"A": "accepted"}, "Lean, partial")]
+        for names, review, label in cases:
+            self.assertEqual(site_visual.lean_label(names, record, review), label)
+            self.assertEqual(site_visual.expected_badge(names, record, review), label)
 
     def test_pages_link_every_result_quote_the_source_and_list_fallbacks(self):
         with tempfile.TemporaryDirectory() as tmp:
