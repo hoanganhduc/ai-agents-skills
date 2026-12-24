@@ -569,6 +569,23 @@ def package_source(repo: Path, entry: dict, fetch_root: Path | None) -> Path:
     return target
 
 
+def pinned_blobs(root: Path, rev: str) -> dict[str, str]:
+    """Path to git blob id of every file of commit ``rev`` in the checkout ``root``."""
+    listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], cwd=root, capture_output=True,
+                             check=True, timeout=600).stdout.decode("utf-8", "surrogateescape")
+    blobs = {}
+    for entry in listing.split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path] = meta.split()[2]
+    return blobs
+
+
+def blob_id(data: bytes, algorithm: str) -> str:
+    """The git object id of a file with these bytes."""
+    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+
+
 CORE_ROOTS = ("Init", "Lake", "Lean", "Std")
 
 
@@ -613,9 +630,12 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
         external = set(CORE_ROOTS) | store_roots(store)
         with tempfile.TemporaryDirectory(prefix="paper-companion-fetch-") as fetched:
             sources: list[tuple[str, Path, set[str]]] = [("paper", repo, INPUT_SKIPPED_DIRS)]
+            pinned: dict[str, tuple[Path, dict[str, str], str]] = {}
             for entry in imported:
                 root = package_source(repo, entry, Path(fetched) if args.fetch else None)
                 sources.append((package_name(entry), root, {".lake", ".git"}))
+                pinned[package_name(entry)] = (root, pinned_blobs(root, entry["rev"]),
+                                               git_output("rev-parse", "--show-object-format", cwd=root))
                 checks.append(Check(f"package {package_name(entry)}", "pass", entry["rev"]))
             closure: dict[str, tuple[str, Path]] = {}
             todo = list(dict.fromkeys(args.module))
@@ -634,10 +654,18 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
                 stripped, _ = gate._strip_comments_and_strings(found[0][1].read_text(encoding="utf-8"))
                 todo.extend(gate.imported_modules(stripped))
             out.mkdir(parents=True)
-            for module, (_, path) in closure.items():
+            for module, (origin, path) in closure.items():
+                data = path.read_bytes()
+                if origin in pinned:
+                    # A file of a dependency must be the file of its pinned commit: neither an untracked file
+                    # of a local checkout nor one changed since.
+                    root, blobs, algorithm = pinned[origin]
+                    relative = path.relative_to(root).as_posix()
+                    if blobs.get(relative) != blob_id(data, algorithm):
+                        raise ValueError(f"{module}: {origin}/{relative} is not the file of the pinned commit")
                 target = out.joinpath(*module.split(".")[:-1], module.split(".")[-1] + ".lean")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+                target.write_bytes(data)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         if out.exists():
             shutil.rmtree(out)

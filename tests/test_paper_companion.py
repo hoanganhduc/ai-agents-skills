@@ -655,6 +655,18 @@ class AssembleInputTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
 
+    def test_an_untracked_file_of_a_local_checkout_is_never_copied(self) -> None:
+        local = self.repo / ".lake/packages/dep"
+        local.parent.mkdir(parents=True)
+        shutil.copytree(self.dep, local)
+        (local / "Dep/Extra.lean").write_text("def extra := 1\n", encoding="utf-8")
+        (self.repo / "Paper/Main.lean").write_text("import Dep.Core\nimport Dep.Extra\ntheorem t : True := trivial\n",
+                                                   encoding="utf-8")
+        code, out = self._assemble()
+        self.assertEqual(code, 1)
+        self.assertIn("Dep.Extra: dep/Dep/Extra.lean is not the file of the pinned commit", out["checks"][-1]["detail"])
+        self.assertFalse(self.out.exists())
+
     def test_refusals(self) -> None:
         local = self.repo / ".lake/packages/dep"
         local.parent.mkdir(parents=True)

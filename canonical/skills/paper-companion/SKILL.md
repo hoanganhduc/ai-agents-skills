@@ -124,7 +124,10 @@ built with the toolchain whose `bin` is BIN. In order, it:
   unfiltered paper and compares it with the filtered one
   (`public_matches_author`);
 - fits each passage's region to the words between its two positions, as the
-  paper view of the Lax archive places passages; an end marker followed by a
+  paper view of the Lax archive places passages; the parts of a word above and
+  below its baseline (0.8 and 0.25 of the font size), the 2 pt margin around a
+  region and two matching tolerances are numbers the agent chose
+  (`site_lean.py`), and the author checks the regions on the page; an end marker followed by a
   blank line ends the paragraph, a passage marked inside a table or figure
   covers the whole float, and markers in display mathematics, verbatim text,
   two-column layouts or a box outside a float are refused;

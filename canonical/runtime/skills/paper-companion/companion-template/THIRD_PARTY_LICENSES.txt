@@ -1,3 +1,5 @@
+SPDX-License-Identifier: Apache-2.0
+
 Third-party files published with the website
 
 - pdf.js, files assets/pdfjs/pdf.min.mjs and assets/pdfjs/pdf.worker.min.mjs,
@@ -9,3 +11,5 @@ Third-party files published with the website
 
 Lean code is coloured with Shiki (MIT) and formulas are written with KaTeX (MIT)
 when the site is built; no file of either is published with the website.
+assets/code.css holds the colour values of Shiki's github-light theme (MIT),
+which the build moves out of the markup.
