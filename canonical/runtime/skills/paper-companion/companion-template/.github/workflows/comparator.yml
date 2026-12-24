@@ -148,9 +148,12 @@ jobs:
               path = c.get("path", "")
               if path and not re.fullmatch(r"audit/[A-Za-z0-9_][A-Za-z0-9_-]*", path):
                   path = "!"
-              print("\t".join([t["lean_name"], path, c.get("sha256", ""), c.get("solution_module", ""), " ".join(t["allowed_axioms"])]))
+              fields = [t["lean_name"], path, c.get("sha256", ""), c.get("solution_module", ""), " ".join(t["allowed_axioms"])]
+              # bash's read joins empty tab-separated fields, so an empty field is written as "-".
+              print("\t".join(field or "-" for field in fields))
           PY
-          verdict() { printf '{"theorem": "%s", "comparator_status": "%s", "reason": "%s"}\n' "$1" "$2" "$3" > "results/$4-comparator.json"; }
+          # A theorem the workflow does not hand to the judge has no receipt, and its reason says so.
+          verdict() { printf '{"theorem": "%s", "comparator_status": "%s", "reason": "%s"}\n' "$1" "$2" "$3${3:+; }no receipt" > "results/$4-comparator.json"; }
           # A judge starts only when the 1-minute load is at most the number of cores minus 1 and MemAvailable
           # is at least the memory limit. The freeze before it has just run Lean, so the check is repeated up
           # to 10 times, 30 seconds apart (numbers chosen by the agent in the first GitHub trial; a template
@@ -175,6 +178,7 @@ jobs:
           i=0
           while IFS=$'\t' read -r name path sha solution axioms; do
             i=$((i + 1))
+            for field in path sha solution axioms; do if [ "${!field}" = "-" ]; then printf -v "$field" '%s' ""; fi; done
             if [ -z "$path" ]; then verdict "$name" "no frozen statement" "" "$i"; continue; fi
             if [ "$path" = "!" ] || [ ! -f "paper/$path/AASChallenge.lean" ]; then verdict "$name" "not run" "the Challenge is not a directory audit/<name> with AASChallenge.lean" "$i"; continue; fi
             work="$RUNNER_TEMP/theorem-$i"
@@ -210,6 +214,29 @@ jobs:
         run: |
           mkdir -p results
           if [ -f "$RUNNER_TEMP/theorems.tsv" ]; then cp "$RUNNER_TEMP/theorems.tsv" results/theorems.tsv; fi
+          # A theorem without a result, because a step before the judge failed or the gate printed nothing,
+          # is "not run" with that reason, so the site does not show it as missing.
+          python3 -I - paper/companion/correspondence.json <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          results = Path("results")
+          rows = results / "theorems.tsv"
+          if rows.is_file():
+              names = [row.split("\t")[0] for row in rows.read_text(encoding="utf-8").splitlines()]
+          else:
+              try:
+                  names = [t["lean_name"] for t in json.load(open(sys.argv[1], encoding="utf-8"))["theorems"]]
+              except (OSError, ValueError, KeyError, TypeError):
+                  names = []
+              rows.write_text("".join(name + "\n" for name in names), encoding="utf-8")
+          for i, name in enumerate(names, 1):
+              path = results / f"{i}-comparator.json"
+              if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+                  path.write_text(json.dumps({"theorem": name, "comparator_status": "not run", "reason":
+                      "no result was written for this theorem: a step before the judge failed or the gate printed "
+                      "nothing; see doctor.json and the log of this run; no receipt"}) + "\n", encoding="utf-8")
+          PY
           fingerprint="$(python3 -I -B "$COMPANION" fingerprint --repo paper | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["checks"][0]["detail"])' || true)"
           python3 -I - "$fingerprint" > results/run.json <<'PY'
           import json
@@ -227,8 +254,8 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          touch "$RUNNER_TEMP/theorems.tsv"
-          python3 -I - "$RUNNER_TEMP/theorems.tsv" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p results && touch results/theorems.tsv
+          python3 -I - results/theorems.tsv <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json
           import sys
           from pathlib import Path

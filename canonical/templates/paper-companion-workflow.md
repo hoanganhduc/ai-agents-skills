@@ -24,7 +24,7 @@ Use the runtime `companion-template/`; do not keep a second copy of it here.
 2. Copy the paper source into `paper/`; run `check`. List every edit the TeX
    filter needs. *Approval:* the list of TeX edits.
 3. Prepare the Lean project: `allowNonModules = true` in `lakefile.toml`,
-   `lake-manifest.json` written before the first build, `lake build -q`.
+   `lake-manifest.json` written before the first build, `lake build -q --iofail`.
 4. For each main theorem: markers in `paper/`, a Challenge directory
    `audit/<Theorem>/` (`AASChallenge.lean` and the copied modules under their
    own names), an entry in `companion/correspondence.json`.

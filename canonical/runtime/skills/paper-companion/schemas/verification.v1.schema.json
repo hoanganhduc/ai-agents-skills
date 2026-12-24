@@ -34,8 +34,8 @@
           "description": "sha256 of each Challenge, by path"
         },
         "lean_toolchain": {"type": "string"},
-        "mathlib_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-        "aas_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "mathlib_commit": {"type": "string", "pattern": "^([0-9a-f]{40})?$", "description": "the Mathlib commit of lake-manifest.json; empty when the project does not use Mathlib"},
+        "aas_commit": {"type": "string", "pattern": "^([0-9a-f]{40})?$", "description": "the ai-agents-skills commit of the workflow runs; empty when no run result was found"},
         "bubblewrap": {"type": "string"}
       }
     },

@@ -58,8 +58,10 @@ accepts it.
 
 1. Install the Lean release named in `lean-toolchain`.
 2. Fetch the prebuilt Mathlib files: `lake exe cache get`.
-3. Build the library: `lake build -q`. A good build prints no warning and no
-   `declaration uses 'sorry'`.
+3. Build the library: `lake build -q --iofail`. A good build prints no warning
+   and no info message, so no declaration uses `sorry`; `--iofail` makes info
+   messages, such as the output of `#eval`, fail the build, which `-q` alone
+   would hide.
 4. Print the axioms of the main theorems:
    `lake env lean {{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`. Each main theorem
    should depend on no axiom, or only on some of `propext`, `Classical.choice`
@@ -88,7 +90,8 @@ accepts it.
   reported as "no frozen statement".
 - `site.yml`: by hand only, on `main`. It gathers the latest results of
   `verify-lean` and `comparator` whose Lean content matches this commit,
-  including results that failed, into `verification.json`; builds the PDF, the
+  including results that failed, from runs started by a push or by hand,
+  never from pull requests, into `verification.json`; builds the PDF, the
   Lean view and the visual view with the paper-companion lane of
   ai-agents-skills at the commit in `AAS_COMMIT`; and writes a summary that
   lists failures first. It publishes to GitHub Pages only when the run is

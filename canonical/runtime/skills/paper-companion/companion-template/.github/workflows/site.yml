@@ -69,8 +69,10 @@ jobs:
             texlive-bibtex-extra biber pandoc poppler-utils graphviz
           (cd "$RUNNER_TEMP/aas/tools/paper-companion" && npm ci --ignore-scripts --no-audit --no-fund)
 
-      # Looks back over the last 30 completed runs of each workflow on main (a template choice);
-      # runs of pull requests are never used.
+      # Looks back over the last 30 completed runs of each workflow on main (a template choice). Only runs
+      # started by a push or by hand are used: a pull request can change the workflow it runs, and one from a
+      # fork whose branch is named main would pass the branch filter. GitHub, not the run's own files, gives
+      # the event; the verification command refuses other events as well.
       - name: Find the results that belong to this Lean content
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,7 +81,8 @@ jobs:
           for workflow in verify-lean comparator; do
             mkdir -p "results/$workflow"
             for id in $(gh run list -R "$GITHUB_REPOSITORY" -w "$workflow.yml" -b main -s completed -L 30 \
-                          --json databaseId -q '.[].databaseId'); do
+                          --json databaseId,event \
+                          -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | .databaseId'); do
               rm -rf "$RUNNER_TEMP/try" && mkdir -p "$RUNNER_TEMP/try"
               gh run download "$id" -R "$GITHUB_REPOSITORY" -n "$workflow-results" -D "$RUNNER_TEMP/try" 2>/dev/null || continue
               found="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("content_fingerprint", ""))' "$RUNNER_TEMP/try/run.json" 2>/dev/null || true)"

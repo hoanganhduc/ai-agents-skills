@@ -2,7 +2,8 @@
 name: verify-lean
 
 # First version of the paper-companion template. It builds the library with the
-# pinned Lean release, fails on any warning, info message or `sorry`, and checks
+# pinned Lean release and `lake build -q --iofail`, which fails on any warning,
+# info message or `sorry`, also in dependencies built from source, and checks
 # the axioms of every main theorem listed in companion/correspondence.json. It
 # saves the results, with the fingerprint of the Lean content they belong to and
 # the facts of the marked Lean names that the site's cards show, as the artifact
@@ -68,27 +69,33 @@ jobs:
           set -o pipefail
           mkdir -p results
           status=0
-          lake build -q 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
+          # -q hides info messages unless --iofail makes them fail the build (Lake 4.37).
+          lake build -q --iofail 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
           python3 -I - "$RUNNER_TEMP/build.log" "$status" > results/build.json <<'PY'
           import json
           import re
           import sys
 
           log, status = open(sys.argv[1], encoding="utf-8", errors="replace").read(), int(sys.argv[2])
+          # "error: build failed" is Lake's summary; any other error line is an error of the build.
+          errors = re.search(r"error: (?!build failed)", log) is not None
           noisy = re.search(r"warning:|info:", log) is not None
-          if status:
+          if errors:
               build = {"result": "failed", "reason": "lake build failed"}
           elif noisy:
               build = {"result": "failed", "reason": "the build printed a warning or an info message"}
+          elif status:
+              build = {"result": "failed", "reason": "lake build failed"}
           else:
               build = {"result": "passed"}
-          if "declaration uses 'sorry'" in log:
+          # Lean 4.37 quotes sorry with backquotes, earlier releases with single quotes.
+          if re.search(r"declaration uses ['`]sorry['`]", log):
               sorry = {"result": "failed", "reason": "a declaration uses sorry"}
           else:
               sorry = {"result": "not run", "reason": "the build failed"} if status else {"result": "passed"}
           print(json.dumps({"build": build, "sorry": sorry}))
           PY
-          if [ "$status" -ne 0 ] || grep -E "warning:|info:|declaration uses 'sorry'" "$RUNNER_TEMP/build.log"; then
+          if [ "$status" -ne 0 ] || grep -E "warning:|info:|declaration uses .sorry." "$RUNNER_TEMP/build.log"; then
             echo "the build failed, or printed a warning, an info message or a sorry" >&2
             exit 1
           fi

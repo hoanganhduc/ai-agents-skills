@@ -103,6 +103,99 @@ class TemplateTests(unittest.TestCase):
             self.assertIn(needle, verify)
         self.assertIn("fingerprint --repo paper", (workflows / "comparator.yml").read_text(encoding="utf-8"))
 
+    @staticmethod
+    def step_script(workflow: str, step: str) -> str:
+        """The run: block of a step of a template workflow, without its indentation."""
+        lines = (pc.TEMPLATE_DIR / ".github/workflows" / workflow).read_text(encoding="utf-8").split("\n")
+        start = lines.index(f"      - name: {step}")
+        start = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |") + 1
+        body = []
+        for line in lines[start:]:
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            body.append(line[10:])
+        return "\n".join(body)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "the workflow steps are bash")
+    def test_comparator_reads_empty_fields_and_records_unjudged_theorems(self):
+        theorems = [{"paper_label": "Theorem 1", "lean_name": "P.noChallenge", "challenge": None,
+                     "allowed_axioms": ["propext"], "review": {"status": "pending"}},
+                    {"paper_label": "Theorem 2", "lean_name": "P.missingFiles",
+                     "challenge": {"path": "audit/Gone", "sha256": "0" * 64, "solution_module": "P.Main"},
+                     "allowed_axioms": [], "review": {"status": "pending"}},
+                    {"paper_label": "Theorem 3", "lean_name": "P.lost",
+                     "challenge": {"path": "audit/Lost", "sha256": "1" * 64, "solution_module": "P.Main"},
+                     "allowed_axioms": ["propext"], "review": {"status": "pending"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "paper/companion").mkdir(parents=True)
+            (base / "paper/companion/correspondence.json").write_text(json.dumps({"theorems": theorems}),
+                                                                     encoding="utf-8")
+            (base / "results").mkdir()
+            (base / "temp").mkdir()
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RUNNER_TEMP": str(base / "temp"),
+                   "GATE": "/nonexistent-gate", "COMPANION": "/nonexistent-companion", "STORE": str(base / "store"),
+                   "LEAN_TOOLCHAIN": "leanprover/lean4:v4.37.0", "JUDGE_TIMEOUT": "60", "JUDGE_MEMORY": "1G",
+                   "JUDGE_MIN_FREE_DISK": "1G", "LEAN_THREADS": "", "GITHUB_REPOSITORY": "o/r",
+                   "GITHUB_SHA": "c" * 40, "GITHUB_EVENT_NAME": "push", "GITHUB_WORKFLOW_REF": "o/r/w@main",
+                   "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ARCH": "X64", "AAS_COMMIT": "a" * 40,
+                   "GITHUB_STEP_SUMMARY": str(base / "summary.md")}
+            freeze = subprocess.run(["bash", "-e", "-o", "pipefail", "-c",
+                                     self.step_script("comparator.yml", "Freeze and judge each main theorem")],
+                                    cwd=base, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(freeze.returncode, 0, freeze.stderr)
+            first = json.loads((base / "results/1-comparator.json").read_text(encoding="utf-8"))
+            self.assertEqual((first["comparator_status"], first["reason"]), ("no frozen statement", "no receipt"))
+            second = json.loads((base / "results/2-comparator.json").read_text(encoding="utf-8"))
+            self.assertEqual(second["comparator_status"], "not run")
+            self.assertTrue(second["reason"].startswith("the Challenge is not a directory"), second)
+            self.assertTrue(second["reason"].endswith("; no receipt"), second)
+            (base / "results/3-comparator.json").unlink()
+            record = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.step_script("comparator.yml", "Record the run")],
+                                    cwd=base, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(record.returncode, 0, record.stderr)
+            third = json.loads((base / "results/3-comparator.json").read_text(encoding="utf-8"))
+            self.assertEqual((third["theorem"], third["comparator_status"]), ("P.lost", "not run"))
+            self.assertIn("no receipt", third["reason"])
+            self.assertEqual((base / "results/theorems.tsv").read_text(encoding="utf-8").split("\n")[0].split("\t"),
+                             ["P.noChallenge", "-", "-", "-", "propext"])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "the workflow steps are bash")
+    def test_verify_lean_fails_on_info_and_reads_the_sorry_warning_of_lean_4_37(self):
+        script = self.step_script("verify-lean.yml", "Build with no warning, info message or sorry")
+        cases = [
+            ("", 0, 0, {"result": "passed"}, {"result": "passed"}),
+            ("warning: A.lean:2:8: declaration uses `sorry`\nerror: build failed\n", 1, 1,
+             {"result": "failed", "reason": "the build printed a warning or an info message"},
+             {"result": "failed", "reason": "a declaration uses sorry"}),
+            ("warning: A.lean:2:8: declaration uses 'sorry'\n", 0, 1,
+             {"result": "failed", "reason": "the build printed a warning or an info message"},
+             {"result": "failed", "reason": "a declaration uses sorry"}),
+            ("info: A.lean:2:0: 2\nerror: build failed\n", 1, 1,
+             {"result": "failed", "reason": "the build printed a warning or an info message"},
+             {"result": "not run", "reason": "the build failed"}),
+            ("error: A.lean:1:7: unknown identifier 'x'\nerror: build failed\n", 1, 1,
+             {"result": "failed", "reason": "lake build failed"}, {"result": "not run", "reason": "the build failed"}),
+        ]
+        for log, status, step_status, build, sorry in cases:
+            with self.subTest(log=log), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                (base / "bin").mkdir()
+                (base / "temp").mkdir()
+                fake = base / "bin" / "lake"
+                fake.write_text('#!/bin/sh\necho "$@" > "$ARGS_FILE"\nprintf "%s" "$FAKE_LOG"\nexit "$FAKE_STATUS"\n',
+                                encoding="utf-8")
+                fake.chmod(0o755)
+                env = {"PATH": f"{base / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                       "RUNNER_TEMP": str(base / "temp"), "FAKE_LOG": log, "FAKE_STATUS": str(status),
+                       "ARGS_FILE": str(base / "args")}
+                proc = subprocess.run(["bash", "-e", "-c", script], cwd=base, env=env, capture_output=True,
+                                      text=True, encoding="utf-8", timeout=60)
+                self.assertEqual(proc.returncode, step_status, proc.stderr)
+                self.assertEqual((base / "args").read_text(encoding="utf-8").split(), ["build", "-q", "--iofail"])
+                self.assertEqual(json.loads((base / "results/build.json").read_text(encoding="utf-8")),
+                                 {"build": build, "sorry": sorry})
+
     def test_comparator_waits_for_a_quiet_runner_before_judging(self):
         comparator = (pc.TEMPLATE_DIR / ".github/workflows/comparator.yml").read_text(encoding="utf-8")
         self.assertIn("for attempt in $(seq 1 10); do", comparator)
@@ -430,6 +523,44 @@ class ResultsTests(unittest.TestCase):
             record = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual({c["result"] for c in record["theorems"][0]["checks"]}, {"missing"})
             self.assertIn("other Lean content", record["theorems"][0]["checks"][0]["reason"])
+
+    def test_verification_never_uses_pull_request_runs_and_keeps_its_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checks = CheckTests()
+            repo = checks.make_repo(tmp)
+            checks.add_theorem(repo, "theorem ExamplePaper.mainTheorem : True := sorry\n")
+            git("init", "-q", cwd=repo)
+            git("add", "-A", cwd=repo)
+            git("commit", "-q", "-m", "x", cwd=repo)
+            lean, judge = self.results(Path(tmp) / "results", pc.content_fingerprint(repo),
+                                       {"comparator_status": "accepted"})
+            for directory in (lean, judge):
+                run_file = directory / "run.json"
+                run = json.loads(run_file.read_text(encoding="utf-8"))
+                run_file.write_text(json.dumps({**run, "where": "github-actions", "event": "pull_request"}),
+                                    encoding="utf-8")
+            out = Path(tmp) / "verification.json"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "verification", "--repo", str(repo),
+                                   "--verify-lean", str(lean), "--comparator", str(judge), "--out", str(out)],
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            record = json.loads(out.read_text(encoding="utf-8"))
+        checks_found = record["theorems"][0]["checks"]
+        self.assertEqual({c["result"] for c in checks_found}, {"missing"})
+        self.assertIn("pull_request run, which is never used", checks_found[0]["reason"])
+        self.assertEqual((record["content"]["aas_commit"], record["sources"]), ("", []))
+        try:
+            from jsonschema import Draft202012Validator
+        except ImportError:
+            self.skipTest("optional schema test dependency unavailable")
+        schema = json.loads((RUNTIME / "schemas/verification.v1.schema.json").read_text(encoding="utf-8"))
+        Draft202012Validator(schema).validate(record)
+
+    def test_site_workflow_uses_only_push_and_manual_runs(self):
+        site = (pc.TEMPLATE_DIR / ".github/workflows/site.yml").read_text(encoding="utf-8")
+        self.assertIn("--json databaseId,event", site)
+        self.assertIn('select(.event == "push" or .event == "workflow_dispatch")', site)
 
     @unittest.skipUnless(shutil.which("pandoc") and shutil.which("dot"), "preview needs pandoc and Graphviz")
     def test_preview_refuses_records_of_other_content(self):

@@ -862,6 +862,10 @@ def _run_record(directory: Path | None, fingerprint: str, workflow: str) -> tupl
         return None, f"{workflow}: no readable run.json ({error})"
     if run.get("content_fingerprint") != fingerprint:
         return None, f"{workflow}: the results belong to other Lean content"
+    # A pull request can change the workflow it runs, so its results are never used, even from a fork
+    # whose branch is named main. Only people with write access start push and workflow_dispatch runs.
+    if run.get("where") == "github-actions" and run.get("event") not in ("push", "workflow_dispatch"):
+        return None, f"{workflow}: the results come from a {run.get('event') or 'unnamed'} run, which is never used"
     return run, ""
 
 

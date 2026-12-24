@@ -27,7 +27,8 @@ edits a file of that lane, and it calls that lane's TeX filter unchanged.
 3. Prepare the Lean project. In `lakefile.toml`, keep `allowNonModules = true`:
    with Lake 4.37, every file without a `module` header that imports Mathlib
    repeats a warning for every job, which filled 11 GB of log in one trial.
-   Write `lake-manifest.json` before the first build, build with `lake build -q`,
+   Write `lake-manifest.json` before the first build, build with
+   `lake build -q --iofail` (`-q` alone hides info messages such as `#eval` output),
    and do not keep the full Lake output on disk. Check free disk and memory
    first (`get-available-resources`); call Lean tools by the absolute path of
    the pinned toolchain, not through elan.
