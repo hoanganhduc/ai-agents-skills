@@ -81,11 +81,12 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 
 Commands: `init --repo R [values] [--apply]`, `check --repo R [--lean-bin BIN
 --out DIR [--store S --comparator-timeout T --comparator-memory M
---comparator-min-free-disk D [--comparator-lean-threads N]] [--node-modules NM]]`,
+--comparator-min-free-disk D [--comparator-lean-threads N]] [--node-modules NM
+[--browser B]]]`, `interactions --site DIR --browser B`,
 `lean-checks --repo R
 --lean-bin BIN --out DIR`, `judge --repo R --out DIR [--store S] [--input DIR]
 [--timeout T --memory-limit M --min-free-disk D] [--lean-threads N]`,
-`ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE)
+`ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE) [--reference-pdf PDF]
 --node-modules NM [--verification FILE] [--repository-url URL] [--commit SHA]
 [--work DIR]`, `fingerprint --repo R`, `facts --repo R --lean-bin BIN --out FILE`,
 `verification --repo R [--verify-lean DIR] [--comparator DIR] --out FILE`, and
@@ -123,7 +124,18 @@ numbers the agent chose in the first GitHub trial); a theorem it did not judge
 is `not run` with the reason and "no receipt". `check --lean-bin` runs
 `lean-checks`, then `assemble-input` and `judge` when given the store and the
 three limits, then `verification` and `preview` when given `--node-modules`,
-each into DIR.
+each into DIR, and `interactions` on the built site when given `--browser`.
+`interactions` serves a built site from a local address under a subpath, as
+GitHub Pages serves a project site, and drives a headless Chromium through
+the Chrome DevTools Protocol: without JavaScript the `/lean/` page lists every
+card with its page; `#m<n>` pins the card of passage n and shows its region,
+and `#p<n>` shows page n; the pointer over a region lights its card; Details
+pins and unpins a card; Tab reaches a region, which lights its card, and Enter
+pins it; at 400 pixels each card sits under the page of its passage; every
+request of the pages is answered; regions, Details buttons and drawings carry
+the attributes a screen reader uses; and the `/visual/` pages run no script.
+It waits at most 30 seconds for a page (a number the agent chose). No screen
+reader runs, and no browser other than Chromium.
 
 Check results belong to Lean content, not to a commit. `fingerprint` hashes the
 tracked `.lean` files and `lakefile.toml`, `lean-toolchain` and
@@ -155,18 +167,24 @@ built with the toolchain whose `bin` is BIN. In order, it:
   (`site/companionpos.sty`), and reports every page whose image at 50 dpi or
   whose words differ (`marks_change_nothing`); it also compiles the author's
   unfiltered paper and compares it with the filtered one
-  (`public_matches_author`);
+  (`public_matches_author`), and, with `--reference-pdf`, compares the public
+  build with the author's own PDF or the arXiv PDF the same way
+  (`reference_pdf`);
 - fits each passage's region to the words between its two positions, as the
   paper view of the Lax archive places passages; the parts of a word above and
   below its baseline (0.8 and 0.25 of the font size), the 2 pt margin around a
   region and two matching tolerances are numbers the agent chose
-  (`site_lean.py`), and the author checks the regions on the page; an end marker followed by a
+  (`site_lean.py`), and the author checks the regions on the page; a passage
+  that fits no words of the page fails `positions` and is named; an end marker followed by a
   blank line ends the paragraph, a passage marked inside a table or figure
   covers the whole float, and markers in display mathematics, verbatim text,
   two-column layouts or a box outside a float are refused;
 - reads each marked name from the built library with
   `site/companion_info.lean` (`lake env lean --run`): kind, statement,
-  docstring and source lines; a module name lists its declarations;
+  docstring and source lines; a module name lists its declarations; a name
+  that is both a module and a declaration fails, like a name not found; a
+  declaration of a pinned dependency on GitHub links to that repository at the
+  commit `lake-manifest.json` pins;
 - colours Lean code with Shiki at build time and moves its colours into a
   stylesheet, so the pages need no inline style or script under their
   Content-Security-Policy;
@@ -187,6 +205,9 @@ built with the toolchain whose `bin` is BIN. In order, it:
   sha256, the Lean names marked in the statement with their checks, the proof,
   and the references taken from `\ref`, marked as not checked), and a page
   that says what was checked.
+- reads every result page back and checks that it shows each converted
+  statement and proof byte for byte, and each title as set inline
+  (`visual_fragments`);
 - reads the written pages back and compares them with the records on disk
   (`pages_match_records`): the badge of every result, on the map and on its
   page, with `verification.json` and `correspondence.json`; every quoted TeX
@@ -194,6 +215,15 @@ built with the toolchain whose `bin` is BIN. In order, it:
   check results and the statement of every Lean card with `verification.json`
   and the facts of the build. A passage shown as HTML is checked through its
   quoted source.
+- compares `THIRD_PARTY_LICENSES.txt` with the published files
+  (`third_party`): every third-party file under `assets/` must be listed and
+  every listed file published, and the pdfjs-dist version it gives must be the
+  installed one and the one the lock file pins;
+- checks every link of the written pages (`links`): a relative link must reach
+  a file of the site and its fragment an id of that page, no link may start at
+  the root of the server (GitHub Pages serves the site under a subpath), and a
+  link to the repository's source must name a full commit; other addresses on
+  the web are not fetched.
 
 Without `--verification`, the cards of the main theorems say that the checks
 did not run, and the visual labels say `Lean, partial`.

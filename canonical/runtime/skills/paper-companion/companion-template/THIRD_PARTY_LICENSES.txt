@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0
 Third-party files published with the website
 
 - pdf.js, files assets/pdfjs/pdf.min.mjs and assets/pdfjs/pdf.worker.min.mjs,
-  from the npm package pdfjs-dist at the version that
+  from the npm package pdfjs-dist 6.5.438, the version that
   tools/paper-companion/package-lock.json of ai-agents-skills pins at the commit
   in the repository variable AAS_COMMIT; https://mozilla.github.io/pdf.js/.
   Licence: Apache License 2.0. Its full text is published with the files as

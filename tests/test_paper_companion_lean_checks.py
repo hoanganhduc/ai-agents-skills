@@ -236,9 +236,16 @@ elif args[0] == "challenge-freeze":
         json.dump(record, handle)
     print(json.dumps({"ok": True, "record_sha256": "r" * 64}))
 elif args[0] == "comparator":
+    receipt = {}
+    if os.environ.get("RECEIPT"):
+        import hashlib
+        with open(os.environ["RECEIPT"], "wb") as handle:
+            handle.write(b'{"run": "receipt"}')
+        receipt = {"path": os.environ["RECEIPT"], "sha256": os.environ.get("RECEIPT_SHA") or
+                   hashlib.sha256(b'{"run": "receipt"}').hexdigest()}
     if mode != "silent":
         print(json.dumps({"comparator_status": os.environ.get("JUDGE_STATUS", "accepted"),
-                          "comparator_rejection_kind": os.environ.get("JUDGE_KIND", "")}))
+                          "comparator_rejection_kind": os.environ.get("JUDGE_KIND", ""), "receipt": receipt}))
 '''
 
 
@@ -438,6 +445,14 @@ class JudgeTests(unittest.TestCase):
             result = self.judge(index=3)
         self.assertEqual((result["comparator_status"], result["reason"]),
                          ("not run", "the gate printed no result; no receipt"))
+        # The receipt stays with the results when it is the file the gate hashed.
+        receipt = self.out.parent / "receipt.json"
+        with mock.patch.dict(os.environ, {"RECEIPT": str(receipt)}):
+            self.judge(index=4)
+        self.assertEqual((self.out / "4-receipt.json").read_bytes(), b'{"run": "receipt"}')
+        with mock.patch.dict(os.environ, {"RECEIPT": str(receipt), "RECEIPT_SHA": "0" * 64}):
+            self.judge(index=5)
+        self.assertFalse((self.out / "5-receipt.json").exists())
 
     @unittest.skipUnless(Path("/proc/meminfo").is_file(), "the memory check reads /proc/meminfo")
     def test_a_judge_waits_for_a_quiet_machine_with_enough_memory(self):

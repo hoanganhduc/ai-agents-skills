@@ -216,7 +216,7 @@ class CheckTests(unittest.TestCase):
                          "visual_records"):
                 self.assertEqual(checks[name]["status"], "pass", checks[name])
             # Without a Lean toolchain, the steps of the workflows do not run, and each says what it needs.
-            for name in ("lean-checks", "judge", "verification", "preview"):
+            for name in ("lean-checks", "judge", "verification", "preview", "interactions"):
                 self.assertEqual(checks[name]["status"], "not_run")
                 self.assertTrue(checks[name]["detail"].startswith("needs --lean-bin"), checks[name])
 
@@ -240,6 +240,7 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(checks["verification"]["status"], "not_run")
             self.assertIn("no commit", checks["verification"]["detail"])
             self.assertEqual(checks["preview"]["status"], "not_run")
+            self.assertTrue(checks["interactions"]["detail"].endswith("to try the built site in a browser"))
             self.assertTrue((out / "verify-lean/verify-lean.json").is_file())
             code, report = run("check", "--repo", str(repo), "--lean-bin", str(lean_bin), "--out", str(out))
             self.assertEqual((code, report["status"]), (2, "usage_error"))
@@ -428,7 +429,8 @@ class ResultsTests(unittest.TestCase):
             git("commit", "-q", "-m", "x", cwd=repo)
             lean, judge = self.results(Path(tmp) / "results", pc.content_fingerprint(repo),
                                        {"comparator_status": "rejected", "comparator_detail": "statement_mismatch",
-                                        "comparator_rejection_kind": "statement_mismatch", "receipt": {"path": "/x"}})
+                                        "comparator_rejection_kind": "statement_mismatch",
+                                        "receipt": {"path": "/x/receipt.json", "sha256": "e" * 64}})
             out = Path(tmp) / "verification.json"
             env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
             proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "verification", "--repo", str(repo),
@@ -445,6 +447,7 @@ class ResultsTests(unittest.TestCase):
                              [("scan", "passed"), ("build", "passed"), ("sorry", "passed"), ("axioms", "passed"),
                               ("axiom-audit", "passed"), ("kernel-check", "passed"), ("comparator", "rejected")])
             self.assertEqual(theorem["checks"][6]["rejection_kind"], "statement_mismatch")
+            self.assertEqual(theorem["checks"][6]["receipt_sha256"], "e" * 64)
             # A marked declaration that is not a main theorem has its own audit results, and no comparator.
             self.assertEqual(record["declarations"], [{"lean_name": "ExamplePaper.helper", "checks": [
                 {"check": "scan", "result": "passed"}, {"check": "build", "result": "passed"},
@@ -453,7 +456,14 @@ class ResultsTests(unittest.TestCase):
                  "reason": "a private declaration, which the audit cannot name"},
                 {"check": "kernel-check", "result": "passed"}]}])
             self.assertEqual(record["unchecked_declarations"], ["ExamplePaper.hidden"])
-            self.assertNotIn("receipt", json.dumps(record), "only a bounded summary of the comparator is kept")
+            self.assertNotIn("/x/receipt.json", json.dumps(record), "only a bounded summary of the comparator is kept")
+            try:
+                from jsonschema import Draft202012Validator
+            except ImportError:
+                Draft202012Validator = None
+            if Draft202012Validator is not None:
+                Draft202012Validator(json.loads((RUNTIME / "schemas/verification.v1.schema.json").read_text(
+                    encoding="utf-8"))).validate(record)
             self.assertEqual((theorem["axioms"], theorem["review_status"]), (["propext"], "pending"))
             schema = json.loads((RUNTIME / "schemas/verification.v1.schema.json").read_text(encoding="utf-8"))
             self.assertLessEqual(set(record), set(schema["properties"]))
@@ -533,6 +543,40 @@ class ResultsTests(unittest.TestCase):
             self.assertEqual((code, out["status"]), (2, "usage_error"))
             self.assertIn("belongs to other Lean content", out["checks"][0]["detail"])
             self.assertFalse((Path(tmp) / "o").exists())
+
+
+class FactsTests(unittest.TestCase):
+    """Where a marked declaration's source is, and which marked names have no single meaning."""
+
+    def test_a_declaration_of_a_pinned_dependency_points_to_its_repository_at_the_pinned_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            rev = "a" * 40
+            (repo / "lake-manifest.json").write_text(json.dumps({"packages": [
+                {"name": "«dep»", "type": "git", "url": "https://github.com/o/dep.git", "rev": rev, "subDir": "lib"},
+                {"name": "other", "type": "git", "url": "https://example.org/other", "rev": rev}]}), encoding="utf-8")
+            for path in (".lake/packages/dep/lib/Dep/Core.lean", ".lake/packages/other/Other.lean", "Paper/X.lean"):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text("", encoding="utf-8")
+            facts = {"Dep.core": {"kind": "def", "module": "Dep.Core"}, "Paper.x": {"kind": "theorem", "module": "Paper.X"},
+                     "Other.y": {"kind": "def", "module": "Other"}, "Mathlib.z": {"kind": "def", "module": "Mathlib.Z"},
+                     "Dep.Core": {"kind": "module", "declarations": [{"kind": "def", "name": "Dep.core",
+                                                                      "module": "Dep.Core"}]}}
+            pc.dependency_sources(repo, facts)
+            expected = {"package": "dep", "repository": "https://github.com/o/dep", "commit": rev,
+                        "path": "lib/Dep/Core.lean"}
+            self.assertEqual(facts["Dep.core"]["source"], expected)
+            self.assertEqual(facts["Dep.Core"]["declarations"][0]["source"], expected)
+            # In this repository, on a host other than GitHub, or not pinned here: no dependency link.
+            for name in ("Paper.x", "Other.y", "Mathlib.z", "Dep.Core"):
+                self.assertNotIn("source", facts[name])
+
+    def test_a_marked_name_must_name_one_thing(self):
+        facts = {"A": {"kind": "theorem"}, "B": {"kind": "ambiguous"}, "C": {"kind": "missing"}}
+        self.assertEqual(pc.unresolved(["A"], facts), "")
+        self.assertEqual(pc.unresolved(["A", "B", "C", "D"], facts),
+                         "names not found in the built library: ['C', 'D']; "
+                         "names of both a module and a declaration: ['B']")
 
 
 @unittest.skipUnless(shutil.which("git"), "assemble-input copies pinned git dependencies")
@@ -711,6 +755,20 @@ class PreviewInputTests(unittest.TestCase):
             code, out = run(*base, "--commit", "abc1234")
             self.assertEqual(code, 2)
             self.assertIn("40 hexadecimal", out["checks"][0]["detail"])
+            code, out = run(*base, "--reference-pdf", str(Path(tmp) / "none.pdf"))
+            self.assertEqual(code, 2)
+            self.assertIn("give the reference PDF", out["checks"][0]["detail"])
+
+    def test_interactions_needs_a_built_site_and_a_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out = run("interactions", "--site", tmp, "--browser", "chromium")
+            self.assertEqual(code, 2)
+            self.assertIn("not a site that preview built", out["checks"][0]["detail"])
+            (Path(tmp) / "lean").mkdir()
+            (Path(tmp) / "lean/index.html").write_text("<p>x</p>", encoding="utf-8")
+            code, out = run("interactions", "--site", tmp, "--browser", "no-such-browser-here")
+            self.assertEqual(code, 2)
+            self.assertIn("not a browser on this machine", out["checks"][0]["detail"])
 
     def test_build_copies_leave_out_build_outputs_but_keep_a_shipped_bbl(self):
         with tempfile.TemporaryDirectory() as tmp:

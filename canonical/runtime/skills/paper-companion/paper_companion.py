@@ -480,6 +480,7 @@ LOCAL_STEPS = {
              "--comparator-min-free-disk, to judge the main theorems",
     "verification": "--lean-bin and --out, to record the results in verification.json",
     "preview": "--lean-bin, --out and --node-modules, to build the PDF and the site",
+    "interactions": "--lean-bin, --out, --node-modules and --browser, to try the built site in a browser",
 }
 
 
@@ -552,6 +553,11 @@ def local_steps(repo: Path, args: argparse.Namespace, out: Path) -> list[Check]:
         checks += step_checks("preview", code, report)
     else:
         checks.append(Check("preview", "not_run", "needs " + LOCAL_STEPS["preview"]))
+    if args.browser and (out / "site").is_dir():
+        code, report = lane("interactions", "--site", str(out / "site"), "--browser", args.browser)
+        checks += step_checks("interactions", code, report)
+    else:
+        checks.append(Check("interactions", "not_run", "needs " + LOCAL_STEPS["interactions"]))
     return checks
 
 
@@ -800,7 +806,44 @@ def lean_facts(repo: Path, lean_bin: Path, modules: list[str], names: list[str],
         if line.startswith("{"):
             item = json.loads(line)
             facts[item["name"]] = item
+    dependency_sources(repo, facts)
     return facts
+
+
+def dependency_sources(repo: Path, facts: dict[str, dict]) -> None:
+    """Add to each declaration of a pinned dependency on GitHub where its source is: the package, its repository,
+    the commit lake-manifest.json pins and the file in that repository. The site links there."""
+    manifest = repo / "lake-manifest.json"
+    entries = json.loads(manifest.read_text(encoding="utf-8")).get("packages", []) if manifest.is_file() else []
+    packages = [(package_name(e), str(e.get("url", "")).removesuffix(".git"), str(e.get("rev", "")), e.get("subDir") or "")
+                for e in entries if isinstance(e, dict) and e.get("type") == "git"]
+    packages = [p for p in packages if p[1].startswith("https://github.com/") and re.fullmatch(r"[0-9a-f]{40}", p[2])]
+
+    def visit(item: dict) -> None:
+        for declaration in item.get("declarations", []) if item.get("kind") == "module" else []:
+            visit(declaration)
+        module = item.get("module")
+        if item.get("kind") == "module" or not module:
+            return
+        relative = module.replace(".", "/") + ".lean"
+        if (repo / relative).is_file():
+            return
+        for name, url, rev, sub in packages:
+            if (repo / ".lake" / "packages" / name / sub / relative).is_file():
+                item["source"] = {"package": name, "repository": url, "commit": rev,
+                                  "path": f"{sub.strip('/')}/{relative}" if sub else relative}
+                return
+
+    for item in facts.values():
+        visit(item)
+
+
+def unresolved(names: list[str], facts: dict[str, dict]) -> str:
+    """Why some marked names have no single declaration or module in the built library; empty when all do."""
+    missing = [n for n in names if facts.get(n, {}).get("kind", "missing") == "missing"]
+    ambiguous = [n for n in names if facts.get(n, {}).get("kind") == "ambiguous"]
+    return "; ".join(part for part in (missing and f"names not found in the built library: {missing}",
+                                       ambiguous and f"names of both a module and a declaration: {ambiguous}") if part)
 
 
 def attach_sources(repo: Path, facts: dict[str, dict]) -> dict[str, str]:
@@ -814,7 +857,7 @@ def attach_sources(repo: Path, facts: dict[str, dict]) -> dict[str, str]:
             for declaration in item.get("declarations", []):
                 visit(declaration)
             return
-        if item.get("kind") in (None, "missing"):
+        if item.get("kind") in (None, "missing", "ambiguous"):
             return
         keyword = item["kind"] if item["kind"] in keywords else ""
         code[f"sig:{item['name']}"] = f"{keyword} {item['signature']}".strip()
@@ -1028,12 +1071,11 @@ def save_facts(repo: Path, lean_bin: Path, names: list[str], out: Path, timeout:
         facts = lean_facts(repo, lean_bin, lean_libraries(repo), names, timeout)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return Check("lean_facts", "fail", str(error)), {}
-    missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
+    problem = unresolved(names, facts)
     with open(out, "x", encoding="utf-8") as handle:
         json.dump({"schema_version": FACTS_SCHEMA, "fingerprint": content_fingerprint(repo), "names": names,
                    "facts": facts}, handle, ensure_ascii=False)
-    return Check("lean_facts", "fail" if missing else "pass",
-                 f"names not found in the built library: {missing}" if missing else f"{len(names)} names found"), facts
+    return Check("lean_facts", "fail" if problem else "pass", problem or f"{len(names)} names found"), facts
 
 
 RESULT_STATUS = {"passed": "pass", "accepted": "pass", "failed": "fail", "rejected": "fail"}
@@ -1199,6 +1241,9 @@ def _comparator_check(directory: Path, name: str) -> dict:
     status = record.get("comparator_status")
     if status in ("accepted", "rejected"):
         check = {"check": "comparator", "result": status}
+        receipt = record.get("receipt") if isinstance(record.get("receipt"), dict) else {}
+        if re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("sha256", ""))):
+            check["receipt_sha256"] = receipt["sha256"]
         if status == "rejected":
             check["reason"] = str(record.get("comparator_detail") or "")[:300]
             if record.get("comparator_rejection_kind"):
@@ -1306,6 +1351,9 @@ def cmd_preview(args: argparse.Namespace) -> int:
     if work_dir is not None and (work_dir.is_symlink() or (work_dir.exists() and (not work_dir.is_dir()
                                                                                     or any(work_dir.iterdir())))):
         return usage_error("preview", f"{work_dir} exists and is not an empty directory; give a new or empty one")
+    reference = Path(args.reference_pdf).absolute() if args.reference_pdf else None
+    if reference is not None and not reference.is_file():
+        return usage_error("preview", f"{reference} is not a file; give the reference PDF of the paper")
     if args.commit and not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         return usage_error("preview", "--commit must be a full commit: 40 hexadecimal characters")
     lean_bin, node_modules = (Path(args.lean_bin) if args.lean_bin else None), Path(args.node_modules)
@@ -1377,11 +1425,15 @@ def cmd_preview(args: argparse.Namespace) -> int:
             if fatal:
                 raise ValueError(f"the author's build: {'; '.join(fatal)}")
             differing = site_lean.differing_pages(Path(positions["pdf"]), Path(author.pdf_path), work)
+            unlike = site_lean.differing_pages(Path(positions["pdf"]), reference, work) if reference else None
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             checks.append(Check("positions", "fail", str(error)))
             emit(Report("preview", "fail", checks))
             return 1
-        checks.append(Check("positions", "pass", f"{len(positions['marks'])} marked passages on {positions['pages']} pages"))
+        unplaced = site_lean.unplaced_marks(positions)
+        checks.append(Check("positions", "fail" if unplaced else "pass",
+                            "marked passages that fit no words of the page: " + "; ".join(unplaced) if unplaced else
+                            f"{len(positions['marks'])} marked passages on {positions['pages']} pages"))
         notes = positions["compile_notes"] + [w for w in said if w not in positions["compile_notes"]]
         if notes:
             checks.append(Check("compile_notes", "warn", "; ".join(notes)))
@@ -1389,6 +1441,9 @@ def cmd_preview(args: argparse.Namespace) -> int:
                             f"pages that differ with marks: {positions['differing_pages'] or 'none'}"))
         checks.append(Check("public_matches_author", "fail" if differing else "pass",
                             f"pages of the public build that differ from the author's: {differing or 'none'}"))
+        if reference is not None:
+            checks.append(Check("reference_pdf", "fail" if unlike else "pass",
+                                f"pages of the public build that differ from {reference.name}: {unlike or 'none'}"))
         try:
             found = site_visual.extract(work / "public", roots[0])
         except (ValueError, OSError, UnicodeDecodeError) as error:
@@ -1450,9 +1505,8 @@ def cmd_preview(args: argparse.Namespace) -> int:
             checks.append(Check("lean_facts", "fail", str(error)))
             emit(Report("preview", "fail", checks))
             return 1
-        missing = [name for name in names if facts.get(name, {}).get("kind", "missing") == "missing"]
-        checks.append(Check("lean_facts", "fail" if missing else "pass",
-                            f"names not found in the built library: {missing}" if missing else f"{len(names)} names found"))
+        problem = unresolved(names, facts)
+        checks.append(Check("lean_facts", "fail" if problem else "pass", problem or f"{len(names)} names found"))
         url, commit = git_source(repo)
         meta = {"title": data["paper"]["title"], "arxiv_id": data["paper"].get("arxiv_id", ""),
                 "authors": citation_authors(repo),
@@ -1466,17 +1520,47 @@ def cmd_preview(args: argparse.Namespace) -> int:
                                            marks=positions["marks"], meta=meta, verification=verification,
                                            review=review, svg=svg, arrows=arrows)
         checks.append(Check("site", "pass", f"{len(written)} files in {out}"))
+        changed = site_visual.fragments_on_pages(out, found, done)
+        checks.append(Check("visual_fragments", "fail" if changed else "pass", "; ".join(changed) if changed else
+                            "every converted statement, proof and title is on its page as converted"))
         mismatches = site_visual.pages_against_records(out, repo / "companion" / "visual", work / "public", roots[0],
                                                        facts, verification, review)
         more = f"; and {len(mismatches) - 20} more" if len(mismatches) > 20 else ""
         checks.append(Check("pages_match_records", "fail" if mismatches else "pass",
                             "; ".join(mismatches[:20]) + more if mismatches else
                             "badges, check results, quoted TeX and Lean statements agree with the records"))
+        notice = repo / "THIRD_PARTY_LICENSES.txt"
+        listing = (site_build.third_party_problems(out, notice.read_text(encoding="utf-8"), node_modules)
+                   if notice.is_file() else ["THIRD_PARTY_LICENSES.txt is missing"])
+        checks.append(Check("third_party", "fail" if listing else "pass", "; ".join(listing) if listing else
+                            "THIRD_PARTY_LICENSES.txt lists every published third-party file and the locked pdf.js"))
+        broken = site_build.link_problems(out, meta["repository_url"])
+        more = f"; and {len(broken) - 20} more" if len(broken) > 20 else ""
+        checks.append(Check("links", "fail" if broken else "pass", "; ".join(broken[:20]) + more if broken else
+                            "every link inside the site resolves, and every link to the source names a full commit"))
         checks.append(Check("verification", "pass" if verification else "warn",
                             "record given" if verification else "no verification record: cards say the checks did not run"))
     status = overall(checks)
     emit(Report("preview", status, checks))
     return 0 if status != "fail" else 1
+
+
+def cmd_interactions(args: argparse.Namespace) -> int:
+    site = existing_repo(args.site)
+    if site is None or not (site / "lean" / "index.html").is_file():
+        return usage_error("interactions", f"{args.site} is not a site that preview built")
+    browser = shutil.which(args.browser) if args.browser else None
+    if browser is None:
+        return usage_error("interactions", f"{args.browser} is not a browser on this machine")
+    sys.path.insert(0, str(HERE))
+    import site_interactions
+    try:
+        checks = [Check(*result) for result in site_interactions.check(site, browser)]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        checks = [Check("browser", "fail", f"the browser could not be driven: {error}")]
+    status = overall(checks)
+    emit(Report("interactions", status, checks))
+    return 0 if status == "pass" else 1
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1498,6 +1582,7 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--comparator-min-free-disk", help="free disk each run needs, such as 2G; needed by judge")
     check.add_argument("--comparator-lean-threads", help="threads of Lean in each judge run; default: the gate's")
     check.add_argument("--node-modules", help="the node_modules of tools/paper-companion; needed by preview")
+    check.add_argument("--browser", help="a Chromium to try the built site in; needed by interactions")
     sub.add_parser("ready", help="the checklist before publication").add_argument("--repo", required=True)
     preview = sub.add_parser("preview", help="build the site into a new directory")
     preview.add_argument("--repo", required=True)
@@ -1510,6 +1595,8 @@ def parser() -> argparse.ArgumentParser:
     preview.add_argument("--repository-url", default="", help="https address of the repository; default: git origin")
     preview.add_argument("--commit", default="", help="the commit the pages describe; default: git HEAD")
     preview.add_argument("--work", help="keep the intermediate files in this directory")
+    preview.add_argument("--reference-pdf", help="the author's PDF of the paper, or the arXiv PDF, to compare the "
+                                                 "public build with, page by page")
     preview.add_argument("--timeout", type=int, default=1800, help="seconds for each Lean or Node step")
     sub.add_parser("fingerprint", help="the fingerprint of the Lean content that check results belong to"
                    ).add_argument("--repo", required=True)
@@ -1527,6 +1614,9 @@ def parser() -> argparse.ArgumentParser:
     checks.add_argument("--repo", required=True)
     checks.add_argument("--lean-bin", required=True, help="the bin directory of the pinned Lean toolchain")
     checks.add_argument("--out", required=True, help="a directory that does not exist yet")
+    interactions = sub.add_parser("interactions", help="try a built site in a headless Chromium")
+    interactions.add_argument("--site", required=True, help="the directory preview wrote")
+    interactions.add_argument("--browser", required=True, help="Chromium or Chrome: a path or a name on PATH")
     judge = sub.add_parser("judge", help="freeze and judge each main theorem, as the comparator workflow does")
     judge.add_argument("--repo", required=True)
     judge.add_argument("--store", default="", help="the trusted Mathlib store; without it, no theorem is judged")
@@ -1551,7 +1641,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview,
                 "fingerprint": cmd_fingerprint, "facts": cmd_facts, "verification": cmd_verification,
-                "assemble-input": cmd_assemble_input, "lean-checks": cmd_lean_checks, "judge": cmd_judge}
+                "assemble-input": cmd_assemble_input, "lean-checks": cmd_lean_checks, "judge": cmd_judge,
+                "interactions": cmd_interactions}
     return handlers[args.command](args)
 
 

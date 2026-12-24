@@ -23,6 +23,7 @@ statement"; one the gate did not judge is "not run" with its reason.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -506,4 +507,12 @@ def judge_theorem(gate_path: Path, repo: Path, theorem: dict, *, store: Path | N
     if not isinstance(result, dict) or not result.get("comparator_status"):
         return keep(verdict(name, "not run", "the gate printed no result"))
     (out / f"{index}-comparator.json").write_text(proc.stdout, encoding="utf-8")
+    # The receipt names paths and files of this machine: it stays with the results (on GitHub, an artifact that
+    # expires), and only its sha256 is published.
+    receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+    source = Path(str(receipt.get("path") or ""))
+    if receipt.get("path") and source.is_file():
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() == receipt.get("sha256"):
+            (out / f"{index}-receipt.json").write_bytes(data)
     return result

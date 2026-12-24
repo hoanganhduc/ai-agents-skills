@@ -78,7 +78,8 @@
         "check": {"enum": ["scan", "build", "sorry", "axioms", "axiom-audit", "kernel-check", "comparator"]},
         "result": {"$ref": "#/$defs/result"},
         "reason": {"type": "string", "description": "why the check failed, was rejected or did not run"},
-        "rejection_kind": {"type": "string"}
+        "rejection_kind": {"type": "string"},
+        "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the gate's receipt of a comparator run; the receipt itself stays with the run's results"}
       }
     },
     "theorem": {

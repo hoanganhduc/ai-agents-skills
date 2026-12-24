@@ -127,7 +127,7 @@ function setActive(mark, on) {
   for (const link of regions.get(mark) ?? []) link.classList.toggle('active', on);
 }
 
-function pin(mark, { scroll } = {}) {
+function pin(mark, { scroll = false } = {}) {
   for (const [other, card] of cards) {
     const open = other === mark ? !card.classList.contains('pinned') || scroll : false;
     card.classList.toggle('pinned', open);

@@ -109,7 +109,9 @@ runs both on the author's machine.
   runs step 7 with `judge`: it freezes each Challenge on the runner, where the
   gate builds and exports it in a bubblewrap sandbox, and judges the library's
   proof against it with the gate, with `--paranoid`, in the same sandbox. A
-  theorem without a Challenge is reported as "no frozen statement".
+  theorem without a Challenge is reported as "no frozen statement". The gate's
+  receipt of each run stays with the results; `verification.json` gives only
+  its sha256.
 - `site.yml`: by hand only, on `main`. It gathers the latest results of
   `verify-lean` and `comparator` whose Lean content matches this commit,
   including results that failed, from runs started by a push or by hand,
@@ -119,6 +121,10 @@ runs both on the author's machine.
   lists failures first. It publishes to GitHub Pages only when the run is
   started with "publish" ticked; give the `github-pages` environment a required
   reviewer so that publishing also waits for the author's approval.
+
+The results that `verify-lean` and `comparator` save are artifacts, which GitHub
+deletes after the repository's retention period (90 days unless the repository
+sets fewer). Run `site.yml` before then, or keep the results elsewhere.
 
 ## Limits of the Lean checks
 

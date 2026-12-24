@@ -49,6 +49,9 @@ def listed (env : Environment) (name : Name) : Bool :=
 partial def describe (env : Environment) (name : Name) : IO Json := do
   match env.find? name with
   | some info =>
+    -- A mark names one thing: a declaration whose name is also a module's is reported, not guessed.
+    if env.header.moduleNames.contains name then
+      return Json.mkObj [("name", toJson name.toString), ("kind", toJson "ambiguous")]
     let doc ← findDocString? env name
     let moduleName := (env.getModuleIdxFor? name).map fun idx => env.header.moduleNames[idx.toNat]!
     let ranges ← runMeta env (findDeclarationRanges? name)

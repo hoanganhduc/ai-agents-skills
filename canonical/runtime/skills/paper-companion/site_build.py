@@ -115,6 +115,21 @@ def source_link(meta: dict, path: str | None, start: int | None, end: int | None
     return f'{meta["repository_url"]}/blob/{meta["commit"]}/{path}{lines}'
 
 
+def source_anchor(meta: dict, info: dict, text: str) -> str:
+    """A link to the declaration's source: in this repository at the page's commit, or in the repository of the
+    pinned dependency that declares it, at the commit lake-manifest.json pins; empty without either."""
+    start, end = info.get("start_line"), info.get("end_line")
+    url = source_link(meta, info.get("path"), start, end)
+    if url:
+        return f'<a href="{esc(url)}">{esc(text)} at {esc(meta["commit"][:12])}</a>'
+    source = info.get("source") or {}
+    if source.get("repository") and source.get("commit") and source.get("path"):
+        lines = f"#L{start}-L{end}" if start and end else ""
+        url = f'{source["repository"]}/blob/{source["commit"]}/{source["path"]}{lines}'
+        return f'<a href="{esc(url)}">{esc(text)} in {esc(source.get("package", ""))} at {esc(source["commit"][:12])}</a>'
+    return ""
+
+
 def check_lines(name: str, verification: dict | None, review: dict) -> list[str]:
     """The check results shown for one Lean name, in words that say exactly what ran."""
     if verification is None:
@@ -185,20 +200,23 @@ def card(mark: dict, info: dict, code: dict[str, str], meta: dict, verification:
     pages = sorted({region["page"] for region in mark["regions"]})
     where = f"p. {pages[0]}" if len(pages) == 1 else f"pp. {pages[0]}–{pages[-1]}" if pages else "not located"
     kind = info.get("kind", "missing")
-    if kind == "missing":
+    if kind in ("missing", "ambiguous"):
         head_name = f'<span class="card-name">{esc(name)}</span>'
     else:
         head_name = f'<a class="card-name" href="decl/{esc(page_file(name))}">{esc(name)}</a>'
     body = []
     if kind == "missing":
         body.append("<p>No Lean declaration or module of this name was found in the built library.</p>")
+    elif kind == "ambiguous":
+        body.append("<p>This name is both a Lean module and a declaration; the mark must name one of them.</p>")
     elif kind == "module":
         decls = info.get("declarations", [])
         noun = "declaration" if len(decls) == 1 else "declarations"
         body.append(f"<p>Lean module with {len(decls)} {noun}:</p><ul class=\"card-decls\">")
         for decl in decls:
-            body.append(f'<li><a href="decl/{esc(page_file(decl["name"]))}">{esc(decl["name"])}</a> '
-                        f'<span class="note">{esc(decl["kind"])}</span></li>')
+            shown = (esc(decl["name"]) if decl["kind"] == "ambiguous" else
+                     f'<a href="decl/{esc(page_file(decl["name"]))}">{esc(decl["name"])}</a>')
+            body.append(f'<li>{shown} <span class="note">{esc(decl["kind"])}</span></li>')
         body.append("</ul>")
     else:
         if info.get("doc"):
@@ -209,9 +227,9 @@ def card(mark: dict, info: dict, code: dict[str, str], meta: dict, verification:
     links = [f'<a href="#m{number}">Link to this passage</a>']
     if pages:
         links.append(f'<a href="../paper.pdf#page={pages[0]}">PDF page {pages[0]}</a>')
-    url = source_link(meta, info.get("path"), info.get("start_line"), info.get("end_line"))
-    if url:
-        links.append(f'<a href="{esc(url)}">Lean source at {esc(meta["commit"][:12])}</a>')
+    anchor = source_anchor(meta, info, "Lean source")
+    if anchor:
+        links.append(anchor)
     links.append(f'TeX: {esc(mark["file"])}, lines {mark["begin_line"]}–{mark["end_line"]}')
     body.append('<p class="card-links">' + " · ".join(links) + "</p>")
     return (f'<li class="card kind-{esc(kind)}" id="m{number}" data-mark="{number}">'
@@ -227,9 +245,9 @@ def declaration_page(name: str, info: dict, marks: list[dict], code: dict[str, s
     if info.get("doc"):
         parts.append(f"<p>{inline_doc(info['doc'])}</p>")
     parts.append(code.get(f"src:{name}") or code.get(f"sig:{name}", ""))
-    url = source_link(meta, info.get("path"), info.get("start_line"), info.get("end_line"))
-    if url:
-        parts.append(f'<p><a href="{esc(url)}">This declaration on GitHub at {esc(meta["commit"][:12])}</a></p>')
+    anchor = source_anchor(meta, info, "This declaration on GitHub")
+    if anchor:
+        parts.append(f"<p>{anchor}</p>")
     parts.append("<h2>Checks</h2><ul>" + "".join(f"<li>{esc(line)}</li>"
                                                     for line in check_lines(name, verification, review)) + "</ul>")
     parts.append("<h2>Marked in the paper</h2>")
@@ -343,10 +361,11 @@ def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict
     by_name: dict[str, list[dict]] = {}
     for mark in positions["marks"]:
         by_name.setdefault(mark["name"], []).append(mark)
-    pages_for = {name: info for name, info in infos.items() if info.get("kind") not in ("module", "missing")}
+    pages_for = {name: info for name, info in infos.items() if info.get("kind") not in ("module", "missing", "ambiguous")}
     for info in infos.values():
         for decl in info.get("declarations", []):
-            pages_for.setdefault(decl["name"], decl)
+            if decl.get("kind") != "ambiguous":
+                pages_for.setdefault(decl["name"], decl)
     for name, info in sorted(pages_for.items()):
         put(f"lean/decl/{page_file(name)}", declaration_page(name, info, by_name.get(name, []), code, meta,
                                                              verification, review))
@@ -363,6 +382,75 @@ def write_site(out: Path, *, positions: dict, pdf: Path, infos: dict, code: dict
     shutil.copyfile(pdf, out / "paper.pdf")
     written.append("paper.pdf")
     return written
+
+
+LINK = re.compile(r'\b(?:href|src)="([^"]*)"')
+ANCHOR = re.compile(r'\b(?:id|name)="([^"]*)"')
+URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def link_problems(site: Path, repository_url: str) -> list[str]:
+    """Every link of the written pages that does not resolve: a relative link must reach a file of the site (a
+    directory serves its index.html), and its fragment an id of that page; a link from the root of the server
+    would break under the subpath where GitHub Pages serves the site; a link to the repository's source must name
+    a full commit. Other addresses on the web are not fetched."""
+    root = site.resolve()
+    anchors: dict[Path, set[str]] = {}
+    problems = []
+    for page in sorted(site.rglob("*.html")):
+        name = page.relative_to(site).as_posix()
+        for link in (html.unescape(raw) for raw in LINK.findall(page.read_text(encoding="utf-8"))):
+            if URL_SCHEME.match(link) or link.startswith("//"):
+                prefix = repository_url.rstrip("/") + "/"
+                if repository_url and link.startswith(prefix) and link[len(prefix):].split("/")[0] in ("blob", "tree"):
+                    commit = link[len(prefix):].split("/")[1:2]
+                    if not commit or not re.fullmatch(r"[0-9a-f]{40}", commit[0]):
+                        problems.append(f"{name}: {link} names no full commit")
+                continue
+            if link.startswith("/"):
+                problems.append(f"{name}: {link} starts at the root of the server, which breaks under a subpath")
+                continue
+            target, _, fragment = link.partition("#")
+            path = (page.parent / target.split("?")[0]).resolve() if target else page.resolve()
+            if path.is_dir():
+                path = path / "index.html"
+            if not path.is_relative_to(root):
+                problems.append(f"{name}: {link} leaves the site")
+            elif not path.is_file():
+                problems.append(f"{name}: {link} does not exist")
+            elif fragment and path.suffix == ".html":
+                if path not in anchors:
+                    anchors[path] = set(ANCHOR.findall(path.read_text(encoding="utf-8")))
+                if html.unescape(fragment) not in anchors[path]:
+                    problems.append(f"{name}: {link} names no id of that page")
+    return problems
+
+
+# The site's own assets, written by this lane; every other file under assets/ comes from a third party.
+OWN_ASSETS = {"assets/lean-view.mjs", "assets/site.css"}
+NOTICE_PATH = re.compile(r"assets/[A-Za-z0-9_./-]*[A-Za-z0-9_]")
+
+
+def third_party_problems(site: Path, notice: str, node_modules: Path) -> list[str]:
+    """Where THIRD_PARTY_LICENSES.txt (``notice``) and the published files disagree: every third-party file under
+    assets/ must be listed and every listed file published, and the pdfjs-dist version the notice gives must be the
+    installed one and the one the lock file next to ``node_modules`` pins."""
+    listed = set(NOTICE_PATH.findall(notice))
+    published = {p.relative_to(site).as_posix() for p in (site / "assets").rglob("*") if p.is_file()} - OWN_ASSETS
+    problems = [f"{path} is published but not listed" for path in sorted(published - listed)]
+    problems += [f"{path} is listed but not published" for path in sorted(listed - published)]
+    stated = re.search(r"pdfjs-dist (\d+\.\d+\.\d+)", notice)
+    try:
+        installed = json.loads((node_modules / "pdfjs-dist" / "package.json").read_text(encoding="utf-8"))["version"]
+        locked = json.loads((node_modules.parent / "package-lock.json").read_text(encoding="utf-8"))[
+            "packages"]["node_modules/pdfjs-dist"]["version"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return problems + [f"the pdfjs-dist version could not be read: {error}"]
+    if stated is None:
+        problems.append("the notice gives no pdfjs-dist version")
+    elif {stated.group(1), installed, locked} != {stated.group(1)}:
+        problems.append(f"the notice gives pdfjs-dist {stated.group(1)}; installed {installed}, locked {locked}")
+    return problems
 
 
 def built_now() -> str:

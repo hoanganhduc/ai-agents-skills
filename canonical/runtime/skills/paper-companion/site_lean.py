@@ -450,6 +450,13 @@ def compile_problems(warnings: list[str]) -> tuple[list[str], list[str]]:
     return fatal, notes
 
 
+def unplaced_marks(positions: dict) -> list[str]:
+    """The marked passages that fit no words of the printed page, so that no region could be drawn; they are
+    reported, never guessed."""
+    return [f"{m['name']} ({m['file']}, lines {m['begin_line']}-{m['end_line']})"
+            for m in positions["marks"] if not m["regions"]]
+
+
 def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
     """Compile the paper with and without marks and return the positions of its marked passages.
 

@@ -37,6 +37,8 @@ def generated_doc_texts(manifests: dict[str, Any]) -> dict[str, str]:
         "research-jobs.md": research_jobs_text(),
         "lax-formalization.md": lax_formalization_text(),
         "lax-paper-workflow.md": (REPO_ROOT / "canonical/templates/lax-paper-workflow.md").read_text(encoding="utf-8"),
+        "paper-companion-workflow.md": (REPO_ROOT / "canonical/templates/paper-companion-workflow.md").read_text(
+            encoding="utf-8"),
         "workflow-overview.md": workflow_overview_text(),
         "multi-agent-examples.md": multi_agent_examples_text(),
         "system-profile.md": system_profile_text(),
@@ -220,6 +222,9 @@ behavior but lighter platform-specific guidance.
 - [docs/lax-paper-workflow.md](docs/lax-paper-workflow.md): executable job runbook
   for a new public repository, selected Lean reuse, TeX sanitation, paper versions
   and controller-bound readiness. Generated from the canonical workflow template.
+- [docs/paper-companion-workflow.md](docs/paper-companion-workflow.md): job
+  runbook for the companion repository and website of one paper, with the
+  approval steps. Generated from the canonical workflow template.
 - [docs/lean-formalization-benchmarks.md](docs/lean-formalization-benchmarks.md):
   dated Lean benchmark survey and the separate bounded Lax workflow test.
 - [docs/restore-target-contract.md](docs/restore-target-contract.md): restore
@@ -269,7 +274,9 @@ copies under both `docs/` and `docs/source/` are
 `lean-formalization-benchmarks.md`; keep each pair in sync. `docs-check` checks
 generated text consistency, not the factual correctness of the instructions.
 The Lax paper workflow page is rendered from
-`canonical/templates/lax-paper-workflow.md`; edit that template for its contents.
+`canonical/templates/lax-paper-workflow.md`, and the paper companion workflow
+page from `canonical/templates/paper-companion-workflow.md`; edit those templates
+for their contents.
 
 ## Acknowledgements
 

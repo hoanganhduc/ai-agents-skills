@@ -31,7 +31,8 @@ Latest update: {sub-ref}`today`
 - Lean paper formalization: start with [Native Lean Formalization](lean-formalization.md)
   for ordinary Lean/Lake and local or authorized remote verification.
   [Lax Formalization And Zenodo Archival](lax-formalization.md) and
-  [Lax Paper Workflow](lax-paper-workflow.md) cover optional Lax artifacts and publication preparation.
+  [Lax Paper Workflow](lax-paper-workflow.md) cover optional Lax artifacts and publication preparation;
+  [Paper Companion Workflow](paper-companion-workflow.md) covers a paper's companion repository and website.
 - Runtime-backed skill questions: use [Installation](installation.md) for
   runtime roots and inventory boundaries, then [Dependencies](dependencies.md)
   for Docling/OCR and local config notes.
@@ -92,6 +93,7 @@ multi-agent-examples
 lean-formalization
 lax-formalization
 lax-paper-workflow
+paper-companion-workflow
 lean-formalization-benchmarks
 submission-venue-selector-plan
 course-management

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -28,6 +29,30 @@ def load(name: str):
 site_lean = load("site_lean")
 site_build = load("site_build")
 site_visual = load("site_visual")
+site_interactions = load("site_interactions")
+BROWSER = next((found for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
+                if (found := shutil.which(name))), None)
+NODE_MODULES = os.environ.get("PAPER_COMPANION_NODE_MODULES", "")
+if NODE_MODULES and not (Path(NODE_MODULES) / "pdfjs-dist").is_dir():
+    NODE_MODULES = ""
+
+
+def one_page_pdf(text: str) -> bytes:
+    """A valid one-page PDF that shows ``text`` in Helvetica, for pdf.js to draw."""
+    stream = f"BT /F1 12 Tf 60 700 Td ({text}) Tj ET".encode("latin-1")
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+               b"/Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
 
 
 class MarkSourceTests(unittest.TestCase):
@@ -413,6 +438,27 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(problems, ["lem:parity is a label of kind equation in the .aux file, not of the lemma "
                                     "it stands in"])
 
+    def test_a_marked_passage_that_fits_no_words_is_reported(self):
+        marks = [{"name": "A.t", "file": "main.tex", "begin_line": 3, "end_line": 5, "regions": [{"page": 1}]},
+                 {"name": "B.t", "file": "sec.tex", "begin_line": 7, "end_line": 9, "regions": []}]
+        self.assertEqual(site_lean.unplaced_marks({"marks": marks}), ["B.t (sec.tex, lines 7-9)"])
+        self.assertEqual(site_lean.unplaced_marks({"marks": marks[:1]}), [])
+
+    def test_every_converted_fragment_is_on_its_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+            item = next(i for i in found["items"] if i.id == "thm:main")
+            done = {f"{item.id}/statement": "<p>Every example <em>works</em>.</p>"}
+            meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+            out = Path(tmp) / "site"
+            site_visual.write_pages(out, found=found, aux=site_visual.read_aux(VISUAL_AUX), done=done, failed={},
+                                    marks=[], meta=meta, verification=None, review={})
+            self.assertEqual(site_visual.fragments_on_pages(out, found, done), [])
+            page = out / "visual/r/thm~3a~main/index.html"
+            page.write_text(page.read_text(encoding="utf-8").replace("<em>works</em>", "works"), encoding="utf-8")
+            self.assertEqual(site_visual.fragments_on_pages(out, found, done),
+                             ["thm:main: the page does not show its statement as converted"])
+
     def test_pages_are_read_back_against_the_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             paper = self.paper(tmp)
@@ -498,6 +544,87 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(out, "<mi>\U0001d49e</mi><mi>\u211d</mi><mi>\U0001d5af</mi><mi mathvariant=\"normal\">dist</mi>")
         self.assertEqual(missing, [])
         self.assertEqual(site_visual.styled_letters('<mi mathvariant="bold-italic">\u03b1</mi>')[1], ["bold-italic '\u03b1'"])
+
+    def test_every_link_of_the_pages_resolves_under_a_subpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "visual/r/a").mkdir(parents=True)
+            (site / "visual/r/a/index.html").write_text('<h1 id="top">A</h1>', encoding="utf-8")
+            (site / "paper.pdf").write_bytes(b"%PDF")
+            repo = "https://github.com/o/r"
+            good = ('<a href="r/a/index.html#top">a</a><a href="r/a/">dir</a><a href="../paper.pdf#page=2">pdf</a>'
+                    f'<a href="{repo}/blob/{"a" * 40}/X.lean#L1-L2">src</a><a href="https://example.org/x">web</a>'
+                    '<a href="#here">self</a><p id="here"></p>')
+            (site / "visual/index.html").write_text(good, encoding="utf-8")
+            self.assertEqual(site_build.link_problems(site, repo), [])
+            bad = ('<a href="r/b/index.html">b</a><a href="r/a/index.html#gone">a</a><a href="/visual/index.html">x</a>'
+                   f'<a href="{repo}/blob/main/X.lean">src</a><a href="../../outside.html">out</a>')
+            (site / "visual/index.html").write_text(good + bad, encoding="utf-8")
+            self.assertEqual(site_build.link_problems(site, repo), [
+                "visual/index.html: r/b/index.html does not exist",
+                "visual/index.html: r/a/index.html#gone names no id of that page",
+                "visual/index.html: /visual/index.html starts at the root of the server, which breaks under a subpath",
+                f"visual/index.html: {repo}/blob/main/X.lean names no full commit",
+                "visual/index.html: ../../outside.html leaves the site"])
+
+    def test_the_licence_notice_lists_every_published_third_party_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site, modules = Path(tmp) / "site", Path(tmp) / "deps" / "node_modules"
+            for name in ("pdfjs/pdf.min.mjs", "pdfjs/LICENSE", "code.css", "site.css", "lean-view.mjs"):
+                (site / "assets" / name).parent.mkdir(parents=True, exist_ok=True)
+                (site / "assets" / name).write_text("x", encoding="utf-8")
+            (modules / "pdfjs-dist").mkdir(parents=True)
+            (modules / "pdfjs-dist/package.json").write_text('{"version": "6.5.438"}', encoding="utf-8")
+            (modules.parent / "package-lock.json").write_text(
+                '{"packages": {"node_modules/pdfjs-dist": {"version": "6.5.438"}}}', encoding="utf-8")
+            notice = ("pdf.js, files assets/pdfjs/pdf.min.mjs, from the npm package pdfjs-dist 6.5.438; its licence "
+                      "is assets/pdfjs/LICENSE. assets/code.css holds Shiki's colours.")
+            self.assertEqual(site_build.third_party_problems(site, notice, modules), [])
+            (site / "assets/pdfjs/extra.js").write_text("x", encoding="utf-8")
+            self.assertEqual(site_build.third_party_problems(site, notice.replace("6.5.438", "6.5.0") + " assets/gone.js",
+                                                             modules),
+                             ["assets/pdfjs/extra.js is published but not listed", "assets/gone.js is listed but not published",
+                              "the notice gives pdfjs-dist 6.5.0; installed 6.5.438, locked 6.5.438"])
+
+    def test_a_card_links_a_dependency_declaration_and_explains_an_ambiguous_name(self):
+        mark = {"number": 1, "name": "Dep.core", "file": "main.tex", "begin_line": 3, "end_line": 5,
+                "regions": [{"page": 1, "rects": [[90, 600, 300, 20]]}]}
+        meta = {"repository_url": "https://github.com/o/r", "commit": "c" * 40}
+        info = {"name": "Dep.core", "kind": "def", "signature": "Dep.core : Nat", "module": "Dep.Core",
+                "start_line": 3, "end_line": 4, "source": {"package": "dep", "repository": "https://github.com/o/dep",
+                                                           "commit": "a" * 40, "path": "lib/Dep/Core.lean"}}
+        card = site_build.card(mark, info, {}, meta, None, {})
+        self.assertIn(f'href="https://github.com/o/dep/blob/{"a" * 40}/lib/Dep/Core.lean#L3-L4">Lean source in dep at '
+                      f'{"a" * 12}</a>', card)
+        ambiguous = site_build.card({**mark, "name": "Foo.Bar"}, {"name": "Foo.Bar", "kind": "ambiguous"}, {}, meta,
+                                    None, {})
+        self.assertIn("both a Lean module and a declaration", ambiguous)
+        self.assertNotIn('href="decl/', ambiguous)
+
+    @unittest.skipUnless(BROWSER and NODE_MODULES, "needs Chromium and PAPER_COMPANION_NODE_MODULES with pdfjs-dist")
+    def test_the_lean_view_works_in_a_browser_and_says_where_it_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "paper.pdf"
+            pdf.write_bytes(one_page_pdf("Theorem 1. Every example works. Lemma 2. Every lemma holds."))
+            positions = {"pages": 1, "page_sizes": [[612.0, 792.0]], "marks": [
+                {"number": 1, "name": "A.thm", "file": "main.tex", "begin_line": 3, "end_line": 5,
+                 "regions": [{"page": 1, "rects": [[60, 690, 200, 30]]}]},
+                {"number": 2, "name": "A.lem", "file": "main.tex", "begin_line": 7, "end_line": 9,
+                 "regions": [{"page": 1, "rects": [[300, 690, 200, 30]]}]}]}
+            infos = {name: {"name": name, "kind": "theorem", "signature": f"{name} : True", "module": "A",
+                            "start_line": 1, "end_line": 2} for name in ("A.thm", "A.lem")}
+            meta = {"title": "T", "repository_url": "https://github.com/o/r", "commit": "c" * 40, "built": "now"}
+            out = Path(tmp) / "site"
+            site_build.write_site(out, positions=positions, pdf=pdf, infos=infos, code={}, meta=meta,
+                                  verification=None, review={}, pdfjs=Path(NODE_MODULES) / "pdfjs-dist")
+            results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
+            self.assertEqual({name for name, (status, _) in results.items() if status != "pass"}, set(), results)
+            # An unlabelled region is what the check is there to catch.
+            view = out / "assets/lean-view.mjs"
+            view.write_text(view.read_text(encoding="utf-8").replace(
+                "link.setAttribute('aria-label',", "void ("), encoding="utf-8")
+            results = {name: status for name, status, _ in site_interactions.check(out, BROWSER)}
+            self.assertEqual(results["accessibility_basics"], "fail")
 
     def test_lean_labels_say_what_was_recorded(self):
         record = {"theorems": [{"lean_name": "A", "checks": [{"check": "comparator", "result": "accepted"}]},

@@ -658,6 +658,29 @@ def _inline(fragment: str) -> str:
     return match.group(1) if match and "<p>" not in match.group(1) else fragment
 
 
+def fragments_on_pages(site: Path, found: dict, done: dict[str, str]) -> list[str]:
+    """Read every result page back and list each converted fragment that it does not show as converted: the
+    statement and the proof byte for byte, the titles of the result and its section as they are set inline."""
+    problems = []
+    for item in found["items"]:
+        path = site / "visual" / "r" / result_dir(item.id) / "index.html"
+        page = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if not page:
+            problems.append(f"{item.id}: no page")
+            continue
+        for part in ("statement", "proof"):
+            fragment = done.get(f"{item.id}/{part}")
+            if fragment is not None and fragment not in page:
+                problems.append(f"{item.id}: the page does not show its {part} as converted")
+        titles = [("title", done.get(f"{item.id}/title"))]
+        if item.section:
+            titles.append(("section title", done.get(f"section-{item.section}/title")))
+        for part, fragment in titles:
+            if fragment is not None and _inline(fragment) not in page:
+                problems.append(f"{item.id}: the page does not show its {part} as converted")
+    return problems
+
+
 def _relink(fragment: str, up: str) -> str:
     """Rewrite the links of a fragment written for a result page to a page ``up`` below the site root."""
     fragment = fragment.replace('href="../../../', f'href="{up}')
@@ -1034,7 +1057,7 @@ def pages_against_records(site: Path, visual: Path, public: Path, root: str, fac
                 name, verification, review):
             problems.append(f"/lean/ card of {name}: it does not show the recorded checks")
         info = _fact(facts, name)
-        if info is None or info.get("kind") in ("module", "missing", None):
+        if info is None or info.get("kind") in ("module", "missing", "ambiguous", None):
             continue
         keyword = info["kind"] if info["kind"] in ("theorem", "def", "axiom", "opaque", "inductive") else ""
         code = CARD_CODE.search(chunk)
