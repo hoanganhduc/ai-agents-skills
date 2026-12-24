@@ -46,9 +46,9 @@ TEX = r"""\documentclass{article}
 """
 
 
-def run(*args: str) -> tuple[int, dict]:
+def run(*args: str, env: dict[str, str] | None = None) -> tuple[int, dict]:
     proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args],
-                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
     return proc.returncode, json.loads(proc.stdout)
 
 
@@ -624,9 +624,9 @@ class AssembleInputTests(unittest.TestCase):
                     {"name": "«dep»", "type": "git", "url": str(self.dep), "rev": rev}]
         (self.repo / "lake-manifest.json").write_text(json.dumps({"packages": packages}), encoding="utf-8")
 
-    def _assemble(self, *extra: str) -> tuple[int, dict]:
+    def _assemble(self, *extra: str, env: dict[str, str] | None = None) -> tuple[int, dict]:
         return run("assemble-input", "--repo", str(self.repo), "--store", str(self.store),
-                   "--out", str(self.out), "--module", "Paper.Main", *extra)
+                   "--out", str(self.out), "--module", "Paper.Main", *extra, env=env)
 
     def _files(self) -> list[str]:
         return sorted(p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file())
@@ -654,6 +654,32 @@ class AssembleInputTests(unittest.TestCase):
         code, out = self._assemble("--fetch")
         self.assertEqual(code, 0, out)
         self.assertEqual(self._files(), ["Dep/Core.lean", "Paper/Main.lean"])
+
+    def test_a_checkout_that_converts_line_endings_still_gives_the_pinned_bytes(self) -> None:
+        # Git for Windows converts LF to CRLF when it checks files out (core.autocrlf), in a local checkout
+        # and in a fetched one alike; the comparator must still read the bytes of the pinned commit.
+        converting = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf",
+                      "GIT_CONFIG_VALUE_0": "true"}
+        pinned = subprocess.run(["git", "cat-file", "blob", f"{self.rev}:Dep/Core.lean"], cwd=self.dep,
+                                capture_output=True, check=True, timeout=60).stdout
+        local = self.repo / ".lake/packages/dep"
+        local.parent.mkdir(parents=True)
+        shutil.copytree(self.dep, local)
+        (local / "Dep/Core.lean").unlink()
+        subprocess.run(["git", "checkout", "--", "."], cwd=local, env=converting, capture_output=True,
+                       check=True, timeout=60)
+        self.assertIn(b"\r\n", (local / "Dep/Core.lean").read_bytes())
+        code, out = self._assemble(env=converting)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.out / "Dep/Core.lean").read_bytes(), pinned)
+        shutil.rmtree(self.out)
+        for item in local.rglob("*"):
+            if item.is_file():
+                item.chmod(0o600)
+        shutil.rmtree(local)
+        code, out = self._assemble("--fetch", env=converting)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.out / "Dep/Core.lean").read_bytes(), pinned)
 
     def test_an_untracked_file_of_a_local_checkout_is_never_copied(self) -> None:
         local = self.repo / ".lake/packages/dep"

@@ -581,9 +581,10 @@ def pinned_blobs(root: Path, rev: str) -> dict[str, str]:
     return blobs
 
 
-def blob_id(data: bytes, algorithm: str) -> str:
-    """The git object id of a file with these bytes."""
-    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+def blob_bytes(root: Path, oid: str) -> bytes:
+    """The bytes of a git blob of the checkout ``root``, as committed: no checkout conversion applies."""
+    return subprocess.run(["git", "cat-file", "blob", oid], cwd=root, capture_output=True, check=True,
+                          timeout=600).stdout
 
 
 CORE_ROOTS = ("Init", "Lake", "Lean", "Std")
@@ -630,14 +631,27 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
         external = set(CORE_ROOTS) | store_roots(store)
         with tempfile.TemporaryDirectory(prefix="paper-companion-fetch-") as fetched:
             sources: list[tuple[str, Path, set[str]]] = [("paper", repo, INPUT_SKIPPED_DIRS)]
-            pinned: dict[str, tuple[Path, dict[str, str], str]] = {}
+            pinned: dict[str, tuple[Path, dict[str, str]]] = {}
             for entry in imported:
                 root = package_source(repo, entry, Path(fetched) if args.fetch else None)
                 sources.append((package_name(entry), root, {".lake", ".git"}))
-                pinned[package_name(entry)] = (root, pinned_blobs(root, entry["rev"]),
-                                               git_output("rev-parse", "--show-object-format", cwd=root))
+                pinned[package_name(entry)] = (root, pinned_blobs(root, entry["rev"]))
                 checks.append(Check(f"package {package_name(entry)}", "pass", entry["rev"]))
+
+            def source_bytes(module: str, origin: str, path: Path) -> bytes:
+                # A file of a dependency is read from its pinned commit, never from the working tree: an
+                # untracked file of a local checkout is refused, and Git's line-ending conversion on checkout
+                # (core.autocrlf) does not change what the comparator reads.
+                if origin not in pinned:
+                    return path.read_bytes()
+                root, blobs = pinned[origin]
+                relative = path.relative_to(root).as_posix()
+                if relative not in blobs:
+                    raise ValueError(f"{module}: {origin}/{relative} is not the file of the pinned commit")
+                return blob_bytes(root, blobs[relative])
+
             closure: dict[str, tuple[str, Path]] = {}
+            contents: dict[str, bytes] = {}
             todo = list(dict.fromkeys(args.module))
             while todo:
                 module = todo.pop()
@@ -651,21 +665,14 @@ def cmd_assemble_input(args: argparse.Namespace) -> int:
                 if len(found) > 1:
                     raise ValueError(f"{module} is in both {found[0][0]} and {found[1][0]}")
                 closure[module] = found[0]
-                stripped, _ = gate._strip_comments_and_strings(found[0][1].read_text(encoding="utf-8"))
+                contents[module] = source_bytes(module, *found[0])
+                stripped, _ = gate._strip_comments_and_strings(contents[module].decode("utf-8"))
                 todo.extend(gate.imported_modules(stripped))
             out.mkdir(parents=True)
-            for module, (origin, path) in closure.items():
-                data = path.read_bytes()
-                if origin in pinned:
-                    # A file of a dependency must be the file of its pinned commit: neither an untracked file
-                    # of a local checkout nor one changed since.
-                    root, blobs, algorithm = pinned[origin]
-                    relative = path.relative_to(root).as_posix()
-                    if blobs.get(relative) != blob_id(data, algorithm):
-                        raise ValueError(f"{module}: {origin}/{relative} is not the file of the pinned commit")
+            for module in closure:
                 target = out.joinpath(*module.split(".")[:-1], module.split(".")[-1] + ".lean")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
+                target.write_bytes(contents[module])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         if out.exists():
             shutil.rmtree(out)
