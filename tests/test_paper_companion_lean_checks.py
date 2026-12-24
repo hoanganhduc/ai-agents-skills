@@ -927,7 +927,7 @@ class CommandTests(unittest.TestCase):
                     git("add", "-f", path)
                 if label != "no commit":
                     git("add", "-A")
-                    git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "x")
+                    git("-c", "user.name=test", "-c", "user.email=", "commit", "-q", "-m", "x")
                 code, report = run("lean-checks", "--repo", str(repo), "--lean-bin", str(self.fake_bin(Path(tmp))),
                                    "--out", str(out), "--mathlib-cache", env=plain_env())
                 self.assertEqual(code, 1, report)

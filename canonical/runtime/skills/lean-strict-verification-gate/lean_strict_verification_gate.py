@@ -2269,6 +2269,16 @@ def strip_comments_and_strings(text: str) -> str:
     return _strip_comments_and_strings(text)[0]
 
 
+# Words that begin a command after the header; Lean refuses them as module names.
+_HEADER_END_WORDS = frozenset(
+    "theorem lemma def example abbrev instance structure class inductive axiom opaque namespace section end open "
+    "variable universe set_option noncomputable protected attribute mutual macro macro_rules syntax elab "
+    "elab_rules notation infix infixl infixr prefix postfix initialize builtin_initialize export omit include "
+    "deriving".split()
+)
+_HEADER_MODULE_RE = re.compile(r"[A-Za-z_«][^\s]*")
+
+
 def _header_imports(text: str) -> list[str]:
     """The imports of the header as Lean reads it, a stream of tokens in any layout of lines: an optional
     `module`, an optional `prelude`, then `[public] [meta] import [all] <name>` repeated. So
@@ -2288,7 +2298,11 @@ def _header_imports(text: str) -> list[str]:
         cursor += 1
         if cursor < len(tokens) and tokens[cursor] == "all":
             cursor += 1
-        modules.append(tokens[cursor] if cursor < len(tokens) else "")
+        # `import` with no module name ends the header here; the line reading below reports it.
+        if (cursor >= len(tokens) or tokens[cursor] in _HEADER_END_WORDS
+                or not _HEADER_MODULE_RE.fullmatch(tokens[cursor])):
+            break
+        modules.append(tokens[cursor])
         index = cursor + 1
     return modules
 
