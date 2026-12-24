@@ -176,13 +176,18 @@ class ChallengeFilesFreezeTests(unittest.TestCase):
         self.assertEqual(record["workspace"], {"kind": "core"})
         self.assertEqual(payload["record_sha256"], _sha256(record_bytes))
         self.assertEqual(payload["export_sha256"], record["export_sha256"])
+        # Owner-only modes are POSIX; Windows has no mode bits to check.
+        posix = os.name == "posix"
         for relative, text in FILES.items():
             path = self.out / "challenge" / relative
             self.assertEqual(path.read_text(encoding="utf-8"), text)
-            self.assertEqual(_mode(path), 0o600)
-        self.assertEqual(_mode(self.out / "challenge" / "Dep"), 0o700)
+            if posix:
+                self.assertEqual(_mode(path), 0o600)
+        if posix:
+            self.assertEqual(_mode(self.out / "challenge" / "Dep"), 0o700)
         self.assertEqual((self.out / "challenge.export").read_text(encoding="utf-8"), EXPORT)
-        self.assertEqual(_mode(self.out / "challenge.export"), 0o600)
+        if posix:
+            self.assertEqual(_mode(self.out / "challenge.export"), 0o600)
         # The export holds what lake comparator exports: the theorems, the axioms
         # and the kernel's built-in constants.
         self.assertEqual(self.build.call_args.kwargs["targets"], TARGETS)
