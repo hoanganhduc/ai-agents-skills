@@ -4,7 +4,10 @@ Facts about Lean names for a paper-companion site, read from the built library.
 
 Run inside the paper's Lake project:
   lake env lean --run companion_info.lean <module>... -- <name>...
-The modules are imported; for each name one JSON object is printed on its own line:
+The modules are imported with their environment extensions, so that signatures are printed with
+the notations of Lean and Mathlib; loading the extensions runs the `initialize` code of the imported
+modules, which `lake build` of the same library has already run. For each name one JSON object is
+printed on its own line:
 - a declaration: kind, signature, docstring, module and source lines;
 - a module name: the same facts for each declaration it holds (marks may name a whole module);
 - anything else: kind "missing".
@@ -66,7 +69,9 @@ partial def describe (env : Environment) (name : Name) : IO Json := do
         ("declarations", Json.arr declarations)]
     | none => return Json.mkObj [("name", toJson name.toString), ("kind", toJson "missing")]
 
-def main (args : List String) : IO UInt32 := do
+unsafe def main (args : List String) : IO UInt32 := do
+  -- importModules may load extensions only after this call; without them, no notation is printed.
+  enableInitializersExecution
   let modules := args.takeWhile (· != "--")
   let names := (args.dropWhile (· != "--")).drop 1
   if modules.isEmpty || names.isEmpty then
@@ -74,6 +79,7 @@ def main (args : List String) : IO UInt32 := do
     return 2
   initSearchPath (← findSysroot)
   let env ← importModules (modules.map fun m => { module := m.toName }).toArray {} (trustLevel := 1024)
+    (loadExts := true)
   for name in names do
     IO.println (← describe env name.toName).compress
   return 0
