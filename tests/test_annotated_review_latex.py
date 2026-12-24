@@ -1012,14 +1012,18 @@ class RunToolTests(unittest.TestCase):
             if not pid_file.exists():
                 self.skipTest(f"the grandchild did not start within {self.STARTUP} s")
             pid = int(pid_file.read_text(encoding="utf-8"))
+            # A process that has stopped cannot run again, so the first reading of "stopped"
+            # decides. A second check would race with the reap of the zombie; a reading of
+            # "alive" taken during that reap only costs one more look.
             deadline = time.monotonic() + self.GENEROUS
-            while _alive(pid) and time.monotonic() < deadline:
+            while _alive(pid):
+                if time.monotonic() >= deadline:
+                    self.fail(f"process {pid} survived the timeout")
                 time.sleep(0.1)
-            self.assertFalse(_alive(pid), f"process {pid} survived the timeout")
 
 
 def _alive(pid):
-    """Whether a process runs; a zombie waiting to be reaped counts as stopped."""
+    """Whether a process runs; a zombie, waiting to be reaped or being reaped, counts as stopped."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -1028,9 +1032,11 @@ def _alive(pid):
         return True
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
-        # Reaped since the kill() above; a system without /proc cannot tell.
+            # Z: a zombie; X: dead, while its parent reaps it.
+            return f.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+    except (FileNotFoundError, ProcessLookupError):
+        # Reaped since the kill() above: open() or read() finds no entry (ENOENT) or no task
+        # (ESRCH). A system without /proc cannot tell.
         return not os.path.exists("/proc/self/stat")
     except OSError:
         return True
