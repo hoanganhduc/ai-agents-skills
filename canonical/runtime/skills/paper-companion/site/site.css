@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0
-   Styles of a paper-companion site. Widths and colours are agent-chosen; the layout of a
-   paper column with a rail of cards follows the paper view of the Lax archive
-   (https://laxarchive.org), restated from its specification; no styles of Lax are used. */
+   Styles of a paper-companion site. Widths are agent-chosen, except the breakpoint of 900 pixels,
+   which is the one the specification of the Lax paper view records for it. The colours, except the
+   accent, are values of the light theme of GitHub's Primer (@primer/primitives 11.10.1, MIT,
+   Copyright (c) 2018 GitHub Inc., https://github.com/primer/primitives). Kinds, never check results,
+   set the colours of cards and badges, so that no colour suggests a result. The layout of a paper
+   column with a rail of cards follows the paper view of the Lax archive (https://laxarchive.org),
+   restated from its specification; no styles of Lax are used. */
 :root {
   --ink: #1f2328;
   --muted: #59636e;
@@ -10,7 +14,6 @@
   --accent: #0b5cad;
   --region: rgba(11, 92, 173, 0.10);
   --region-active: rgba(11, 92, 173, 0.24);
-  --checked: #1a7f37;
   --open: #9a6700;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--ink);
@@ -33,7 +36,7 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem;
 .cards { list-style: none; padding: 0; max-width: 46rem; }
 .card { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 6px;
   background: #fff; margin: 0 0 0.75rem; font-size: 0.85rem; }
-.card.kind-theorem { border-left-color: var(--checked); }
+.card.kind-theorem { border-left-color: var(--ink); }
 .card.kind-module { border-left-color: var(--accent); }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; padding: 0.4rem 0.6rem; }
 .card-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; overflow-wrap: anywhere; }
@@ -95,13 +98,13 @@ math { font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", math; 
 .result { flex: 1; display: block; border: 1px solid var(--line); border-left: 4px solid var(--muted);
   border-radius: 6px; padding: 0.45rem 0.6rem; color: var(--ink); background: #fff; text-decoration: none; }
 .result:hover, .result:focus-visible { box-shadow: 0 0 0 2px var(--accent); outline: none; }
-.result.env-theorem, .result.env-corollary { border-left-color: var(--checked); }
+.result.env-theorem, .result.env-corollary { border-left-color: var(--ink); }
 .result.env-definition { border-left-color: var(--accent); }
 .result-title { color: var(--muted); }
 .badges { margin: 1.5rem 0 0; }
 .badge { display: inline-block; font-size: 0.75rem; line-height: 1.5; border: 1px solid var(--line);
   border-radius: 999px; padding: 0 0.5rem; color: var(--muted); background: var(--paper-bg); }
-.badge.lean { border-color: var(--checked); color: var(--checked); }
+.badge.lean { border-color: var(--ink); color: var(--ink); }
 .result .badge { margin-left: 0.3rem; }
 .statement, .proof { max-width: 46rem; font-family: Georgia, "Times New Roman", serif; font-size: 1.05rem; }
 .statement { border-left: 3px solid var(--accent); padding: 0.1rem 1rem; background: var(--paper-bg); margin: 1rem 0; }
@@ -111,5 +114,5 @@ math { font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", math; 
 .tex-source pre, .fallback pre { overflow: auto; background: var(--paper-bg); border: 1px solid var(--line);
   border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; white-space: pre-wrap; }
 .lean-cards { list-style: none; padding: 0; max-width: 46rem; }
-.lean-card { border: 1px solid var(--line); border-left: 4px solid var(--checked); border-radius: 6px;
+.lean-card { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 6px;
   padding: 0.4rem 0.6rem; margin-bottom: 0.5rem; font-size: 0.85rem; }

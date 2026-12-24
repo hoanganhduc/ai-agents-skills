@@ -116,14 +116,22 @@ def manifest_packages(manifest: Path) -> list[tuple[str, str | None]]:
 
 
 def package_roots(repo: Path, packages: list[tuple[str, str | None]]) -> set[str]:
-    """The module roots of these packages: the top-level .lean files of their checkouts under .lake/packages."""
+    """The module roots of these packages, from their checkouts under .lake/packages: each top-level .lean file, and
+    each top-level folder that holds .lean files, since a Lake library declared by globs has no root file."""
     roots: set[str] = set()
     for name, sub_dir in packages:
         directory = repo / ".lake" / "packages" / name
         if sub_dir:
             directory = directory / sub_dir
-        if directory.is_dir():
-            roots |= {path.stem for path in directory.glob("*.lean") if path.stem.lower() != "lakefile"}
+        if not directory.is_dir():
+            continue
+        for entry in directory.iterdir():
+            if entry.name.startswith(".") or entry.is_symlink():
+                continue
+            if entry.is_file() and entry.suffix == ".lean" and entry.stem.lower() != "lakefile":
+                roots.add(entry.stem)
+            elif entry.is_dir() and next(entry.rglob("*.lean"), None) is not None:
+                roots.add(entry.name)
     return roots
 
 
@@ -133,8 +141,10 @@ def _scan_file(gate, repo: Path, path: Path, stage: str, roots: set[str], own: s
     payload = gate.scan_path(path, stage, {i for i in imports if i not in outside})
     name = path.relative_to(repo).as_posix()
     findings = [f"{name}: import {i} is neither Lean's, a pinned package's nor the library's own" for i in outside]
+    # An import the rule refused is reported once, by the rule; the gate lists it again as not allowlisted.
     findings += [f"{name}: {f.get('kind')}" + (f" {f['detail']}" if f.get("detail") else "")
-                 for f in payload.get("findings", [])]
+                 for f in payload.get("findings", [])
+                 if not (f.get("kind") == "non_allowlisted_import" and f.get("detail") in outside)]
     if not payload.get("ok") and not findings:
         findings.append(f"{name}: the scan did not pass")
     return {"file": name, "stage": stage, "ok": not findings, "findings": findings}

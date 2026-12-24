@@ -31,8 +31,9 @@ CREDITS = (
     'the visual-paper method of <a href="https://github.com/amelieloher/math-paper-skills">math-paper-skills</a> '
     '(CC BY 4.0). Pages are drawn with '
     '<a href="https://mozilla.github.io/pdf.js/">pdf.js</a> (Apache-2.0), Lean code is coloured with '
-    '<a href="https://shiki.style">Shiki</a> (MIT) and formulas are written by '
-    '<a href="https://katex.org">KaTeX</a> (MIT). Made with the paper-companion lane of '
+    '<a href="https://shiki.style">Shiki</a> (MIT), formulas are written by '
+    '<a href="https://katex.org">KaTeX</a> (MIT) and the map of the results is drawn with '
+    '<a href="https://graphviz.org">Graphviz</a> (EPL-2.0). Made with the paper-companion lane of '
     '<a href="https://github.com/hoanganhduc/ai-agents-skills">ai-agents-skills</a>.'
 )
 VISUAL_CREDIT = (
@@ -335,9 +336,12 @@ def about_page(meta: dict) -> str:
         "<h2>Credits and licences</h2>\n"
         f"<p>{CREDITS.replace('LEAN/', 'lean/').replace('VISUAL/', 'visual/')}</p>\n"
         f"<p>{VISUAL_CREDIT}</p>\n"
+        "<p>The colours are values of the light theme of GitHub's "
+        '<a href="https://github.com/primer/primitives">Primer</a> (MIT).</p>\n'
         "<p>The paper is licensed as stated in <code>paper/LICENSE</code> and the Lean code as stated in "
         "<code>LICENSE</code> of the repository. The JavaScript libraries shipped with these pages keep "
-        "their own licences: see <code>assets/pdfjs/LICENSE</code> and <code>THIRD_PARTY_LICENSES.txt</code>.</p>"
+        "their own licences: see <code>assets/pdfjs/LICENSE</code> on this site and "
+        "<code>THIRD_PARTY_LICENSES.txt</code> of the repository.</p>"
     )
     return frame(f"About · {meta['title']}", body, meta=meta, depth=0, current="about")
 
@@ -436,8 +440,9 @@ def third_party_problems(site: Path, notice: str, node_modules: Path) -> list[st
     assets/ must be listed and every listed file published, and the pdfjs-dist version the notice gives must be the
     installed one and the one the lock file next to ``node_modules`` pins."""
     listed = set(NOTICE_PATH.findall(notice))
-    published = {p.relative_to(site).as_posix() for p in (site / "assets").rglob("*") if p.is_file()} - OWN_ASSETS
-    problems = [f"{path} is published but not listed" for path in sorted(published - listed)]
+    published = {p.relative_to(site).as_posix() for p in (site / "assets").rglob("*") if p.is_file()}
+    # The notice may also name one of the site's own assets, for colour values it took from a third party.
+    problems = [f"{path} is published but not listed" for path in sorted(published - OWN_ASSETS - listed)]
     problems += [f"{path} is listed but not published" for path in sorted(listed - published)]
     stated = re.search(r"pdfjs-dist (\d+\.\d+\.\d+)", notice)
     try:

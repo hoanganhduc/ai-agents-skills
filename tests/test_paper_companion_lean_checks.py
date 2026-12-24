@@ -59,14 +59,17 @@ class ScanTests(unittest.TestCase):
         repo = base / "repo"
         write(repo / "lakefile.toml", 'name = "P"\n\n[[lean_lib]]\nname = "Paper"\n')
         write(repo / "lake-manifest.json", json.dumps({"packages": [{"name": "mathlib"}, {"name": "«dep»"},
-                                                                   {"name": "batteries"}]}))
+                                                                   {"name": "batteries"}, {"name": "frontier"}]}))
         write(repo / ".lake/packages/mathlib/Mathlib.lean", "")
         write(repo / ".lake/packages/mathlib/lake-manifest.json", json.dumps({"packages": [{"name": "batteries"}]}))
         write(repo / ".lake/packages/batteries/Batteries.lean", "")
         write(repo / ".lake/packages/dep/Dep.lean", "")
+        # A library declared by globs, as cslib-frontier declares CslibFrontier: a folder and no root file.
+        write(repo / ".lake/packages/frontier/Frontier/Graphs/Basic.lean", "")
+        write(repo / ".lake/packages/frontier/scripts/notes.txt", "")
         write(repo / "Paper.lean", "import Paper.A\n")
-        write(repo / "Paper/A.lean", "import Mathlib.Data.Nat\nimport Dep.Core\nimport Init\n"
-                                     "theorem a : True := trivial\n")
+        write(repo / "Paper/A.lean", "import Mathlib.Data.Nat\nimport Dep.Core\nimport Frontier.Graphs.Basic\n"
+                                     "import Init\ntheorem a : True := trivial\n")
         write(repo / "Paper/Meta/AxiomsAudit.lean", "import Paper\n#print axioms a\n")
         # Outside the library's import closure, so neither compiled nor scanned.
         write(repo / "scripts/Tool.lean", "#eval 1\n")
@@ -120,6 +123,16 @@ class ScanTests(unittest.TestCase):
             self.assertEqual(result["result"], "failed")
             self.assertIn("the library root Gone has no file Gone.lean", result["reason"])
             self.assertIn("packages of lake-manifest.json not resolved under .lake/packages: dep", result["reason"])
+
+    def test_a_package_root_is_a_top_level_file_or_a_folder_with_lean_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.repo(Path(tmp))
+            self.assertEqual(lc.package_roots(repo, [("frontier", None), ("dep", None), ("mathlib", None)]),
+                             {"Frontier", "Dep", "Mathlib"})
+            write(repo / "Paper/A.lean", "import Scripts.Tool\n")
+            result, _ = self.scan(repo)
+            # Reported once, by the rule, not again as the gate's non_allowlisted_import.
+            self.assertEqual(result["reason"].count("Scripts.Tool"), 1)
 
     def test_the_axioms_file_is_found_below_one_root(self):
         with tempfile.TemporaryDirectory() as tmp:

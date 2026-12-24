@@ -580,7 +580,8 @@ def _plain(fragment: str | None, fallback: str) -> str:
 def graph_dot(found: dict, aux: dict, done: dict[str, str], arrows: list[tuple[str, str, str]]) -> str:
     """The Graphviz source of the map: one box per result and the arrows of ``uses``. Sections are not drawn as
     frames, which crossed many arrows; the list of results below the drawing keeps them."""
-    colours = {"theorem": "#1a7f37", "corollary": "#1a7f37", "definition": "#0b5cad"}
+    # Kinds, never check results, set the colours; the values are those of the site's stylesheet.
+    colours = {"theorem": "#1f2328", "corollary": "#1f2328", "definition": "#0b5cad"}
     lines = ["digraph results {",
              # Left to right keeps the drawing about as wide as a screen; the spacing is chosen by eye.
              '  graph [rankdir=LR, nodesep=0.12, ranksep=0.3];',

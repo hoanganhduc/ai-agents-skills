@@ -14,8 +14,10 @@ const pagesBox = document.getElementById('pages');
 const rail = document.getElementById('rail');
 const status = document.getElementById('viewer-status');
 const cards = new Map([...document.querySelectorAll('#cards > .card')].map((c) => [Number(c.dataset.mark), c]));
+// 900 pixels: the breakpoint the specification of the Lax paper view records.
 const narrow = window.matchMedia('(max-width: 900px)');
 const GAP = 8; // pixels between cards in the rail; agent-chosen
+const AHEAD = 800; // pages this many pixels above or below the screen are drawn early; agent-chosen
 
 document.documentElement.classList.add('js');
 viewer.hidden = false;
@@ -86,7 +88,7 @@ const observer = new IntersectionObserver((entries) => {
       if (!drawing.has(index)) drawing.set(index, draw(index).catch(showError));
     }
   }
-}, { rootMargin: '800px 0px' });
+}, { rootMargin: `${AHEAD}px 0px` });
 
 function showError(error) {
   status.textContent = `The pages could not be drawn (${error.message}). The cards below still list every passage; the PDF link opens the paper.`;
@@ -183,7 +185,7 @@ try {
   for (const [index, task] of drawing) if (!pages[index].drawn) drawing.set(index, draw(index).catch(showError));
   for (const page of pages) {
     const rect = page.box.getBoundingClientRect();
-    if (rect.bottom > -800 && rect.top < window.innerHeight + 800) draw(pages.indexOf(page)).catch(showError);
+    if (rect.bottom > -AHEAD && rect.top < window.innerHeight + AHEAD) draw(pages.indexOf(page)).catch(showError);
   }
 } catch (error) {
   showError(error);

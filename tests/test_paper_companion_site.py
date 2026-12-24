@@ -580,6 +580,9 @@ class VisualTests(unittest.TestCase):
             notice = ("pdf.js, files assets/pdfjs/pdf.min.mjs, from the npm package pdfjs-dist 6.5.438; its licence "
                       "is assets/pdfjs/LICENSE. assets/code.css holds Shiki's colours.")
             self.assertEqual(site_build.third_party_problems(site, notice, modules), [])
+            # The notice may name one of the site's own assets too, for colour values it took from a third party.
+            self.assertEqual(site_build.third_party_problems(site, notice + " assets/site.css uses Primer's colours.",
+                                                             modules), [])
             (site / "assets/pdfjs/extra.js").write_text("x", encoding="utf-8")
             self.assertEqual(site_build.third_party_problems(site, notice.replace("6.5.438", "6.5.0") + " assets/gone.js",
                                                              modules),
