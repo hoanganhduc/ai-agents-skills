@@ -81,7 +81,8 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 
 Commands: `init --repo R [values] [--apply]`, `check --repo R [--lean-bin BIN
 --out DIR [--store S --comparator-timeout T --comparator-memory M
---comparator-min-free-disk D] [--node-modules NM]]`, `lean-checks --repo R
+--comparator-min-free-disk D [--comparator-lean-threads N]] [--node-modules NM]]`,
+`lean-checks --repo R
 --lean-bin BIN --out DIR`, `judge --repo R --out DIR [--store S] [--input DIR]
 [--timeout T --memory-limit M --min-free-disk D] [--lean-threads N]`,
 `ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE)

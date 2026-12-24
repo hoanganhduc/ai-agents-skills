@@ -531,7 +531,7 @@ def local_steps(repo: Path, args: argparse.Namespace, out: Path) -> list[Check]:
             checks += step_checks("assemble-input", code, report)
         code, report = lane("judge", "--repo", str(repo), "--store", args.store, "--input", str(out / "input"),
                             "--out", str(cmp_dir), "--timeout", limits[0], "--memory-limit", limits[1],
-                            "--min-free-disk", limits[2])
+                            "--min-free-disk", limits[2], "--lean-threads", args.comparator_lean_threads or "")
         checks += step_checks("judge", code, report)
     else:
         checks.append(Check("judge", "not_run", "needs " + LOCAL_STEPS["judge"]))
@@ -1496,6 +1496,7 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--comparator-timeout", help="seconds of each freeze and judge run; needed by judge")
     check.add_argument("--comparator-memory", help="memory limit of each run, such as 8G; needed by judge")
     check.add_argument("--comparator-min-free-disk", help="free disk each run needs, such as 2G; needed by judge")
+    check.add_argument("--comparator-lean-threads", help="threads of Lean in each judge run; default: the gate's")
     check.add_argument("--node-modules", help="the node_modules of tools/paper-companion; needed by preview")
     sub.add_parser("ready", help="the checklist before publication").add_argument("--repo", required=True)
     preview = sub.add_parser("preview", help="build the site into a new directory")
