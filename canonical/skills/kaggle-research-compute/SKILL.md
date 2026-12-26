@@ -165,6 +165,32 @@ aggregate; file hashes and incomplete page/download receipts survive failure.
 No output may select its own executable validator. Qualification with a real
 Kaggle image/account is separate from offline installation smoke.
 
+Points to watch, from Lean 4 jobs with Mathlib that ran on Kaggle between October and December
+2026:
+
+- `lake check` and `lake comparator` do not start there: Bubblewrap can be installed, but it
+  gets no namespaces ("No permissions to create new namespace"). Both ran only with
+  `--inadvisably-no-sandbox`. `lake build` and `leanchecker` worked. To run the two commands
+  with their sandbox, use Modal (`modal-research-compute`, "Lean projects").
+- Set `"enable_internet": true`: Lean, the packages and the Mathlib cache are downloaded in the
+  job, which took 2 to 4 minutes.
+- The image has `git`, `curl` and Python, but no `zstd` program for the archive of Lean
+  (`.tar.zst`); the Python package `zstandard` unpacked it.
+- Pack the files that a commit tracks, not a list made by following imports: one job failed
+  because its list missed 14 modules behind `public import`. Put them into one archive:
+  `upload_files` takes at most 256 files and refuses names with `token`, `secret` or
+  `credential`, such as `TokenSliding.lean`. The script limit of 1,000,000 bytes includes
+  everything in base64, so leave out what the job does not read, such as the PDF of a paper. A
+  public repository can be cloned in the job instead.
+- Work in `/kaggle/temp` or `/tmp`; what is in `/kaggle/working` becomes the output of the
+  kernel.
+- `fetch` accepts only `"status": "PASS"` in `result.json` and in the file of each unit, so a
+  job has to write it after a failed build too. Like `complete` from `wait`, it says only that
+  the job ran and that its files arrived; two failed builds had both. Put the outcome of the
+  Lean steps into a field of its own and read that.
+- Each job is a new notebook, and Kaggle refuses too many in a short time (HTTP 429): put
+  several checks into one job.
+
 ## Operational notes
 
 - The broker is the decision boundary. Push kernels on Kaggle only when the router chose this lane.

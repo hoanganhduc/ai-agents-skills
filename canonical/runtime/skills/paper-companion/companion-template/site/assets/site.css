@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
-   Styles of a paper-companion site. Widths are agent-chosen, except the breakpoint of 900 pixels,
-   which is the one the specification of the Lax paper view records for it. The colours, except the
+   Styles of the companion website of a paper. The breakpoint of 900 pixels is the one that the
+   specification of the Lax paper view records; the other widths are our own. The colours, except the
    accent, are values of the light theme of GitHub's Primer (@primer/primitives 11.10.1, MIT,
    Copyright (c) 2018 GitHub Inc., https://github.com/primer/primitives). Kinds, never check results,
    set the colours of cards and badges, so that no colour suggests a result. The layout of a paper
@@ -28,6 +28,9 @@ a { color: var(--accent); }
 .kind { font-variant: small-caps; letter-spacing: 0.04em; color: var(--muted); margin: 1.5rem 0 0; }
 h1 { margin: 0.2rem 0 0.4rem; font-size: 1.6rem; line-height: 1.25; }
 .facts, .note { color: var(--muted); margin: 0.2rem 0; }
+/* In the list of changes: the statement numbers of two versions of the paper. */
+table { border-collapse: collapse; margin: 0.8rem 0; }
+th, td { border: 1px solid var(--line); padding: 0.2rem 0.7rem; text-align: left; }
 .meaning { border-left: 3px solid var(--open); padding: 0.4rem 0.8rem; background: #fff8c5; margin: 1rem 0; }
 footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem; padding-bottom: 2rem;
   color: var(--muted); font-size: 0.85rem; }
@@ -82,7 +85,9 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem;
 @media (prefers-reduced-motion: reduce) { .region.flash { animation: none; } }
 
 /* Visual view: a map of the numbered results, and one page per result. */
+main > h1:first-child { margin-top: 1.5rem; }
 main h2 { font-size: 1.2rem; margin: 1.8rem 0 0.5rem; }
+main h3 { font-size: 1.05rem; margin: 1.3rem 0 0.4rem; }
 .smallcaps { font-variant: small-caps; }
 .nobreak { white-space: nowrap; }
 math { font-family: "STIX Two Math", "Latin Modern Math", "Cambria Math", math; }

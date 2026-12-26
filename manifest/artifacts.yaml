@@ -781,7 +781,7 @@
         ]
       },
       "paper-companion-workflow": {
-        "description": "Paper companion repository and website workflow: template, markers, Challenges, checks and publication steps with the user's approvals.",
+        "description": "Paper companion repository and website workflow: one template for every paper, statements to check, a repository for readers, new versions of the paper, and publication steps with the user's approvals.",
         "source": "paper-companion-workflow.md",
         "supported_agents": [
           "codex",
@@ -793,7 +793,6 @@
         "depends_on_skills": [
           "paper-companion",
           "lax-formalization",
-          "lean-strict-verification-gate",
           "get-available-resources"
         ]
       }

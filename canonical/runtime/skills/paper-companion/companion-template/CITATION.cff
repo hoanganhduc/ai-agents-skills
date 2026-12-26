@@ -1,20 +1,21 @@
-# SPDX-License-Identifier: Apache-2.0
-# Replace each <...> before the first commit.
 cff-version: 1.2.0
-message: "If you use this repository, please cite the paper."
+message: "If you use this formalization, please cite it together with the paper."
 type: software
-title: "Companion repository of the paper {{PAPER_TITLE}}"
-license: Apache-2.0
+title: "Lean formalization of {{PAPER_TITLE}}"
 authors:
-  - family-names: "<FAMILY-NAME>"
-    given-names: "<GIVEN-NAMES>"
+  - given-names: "<given names of an author of the formalization>"
+    family-names: "<family name>"
+repository-code: "https://github.com/{{REPOSITORY}}"
+license: Apache-2.0
 preferred-citation:
-  type: article
+  type: <generic; for a paper that has appeared, article or, in proceedings, conference-paper>
   title: "{{PAPER_TITLE}}"
   authors:
-    - family-names: "<FAMILY-NAME>"
-      given-names: "<GIVEN-NAMES>"
+    - given-names: "<given names of an author of the paper>"
+      family-names: "<family name>"
+  year: <year of version 1 of the paper, or of its publication>
   url: "https://arxiv.org/abs/{{ARXIV_ID}}"
-  identifiers:
-    - type: other
-      value: "arXiv:{{ARXIV_ID}}"
+# fill: for a paper that has appeared, its journal or its proceedings, and its DOI, in this form; or nothing
+#   journal: "<journal>"
+#   collection-title: "<proceedings>"
+#   doi: "<DOI>"

@@ -356,6 +356,26 @@
       },
       "capabilities": ["pdf-text-extraction", "proof-marker-verification"]
     },
+    "pandoc-system-tool": {
+      "description": "Pandoc for converting the LaTeX and Markdown text of a paper to HTML.",
+      "version_constraint": "any",
+      "candidates": {
+        "linux": ["pandoc"],
+        "macos": ["pandoc"],
+        "windows": ["pandoc.exe", "pandoc"]
+      },
+      "capabilities": ["latex-to-html", "markdown-to-html"]
+    },
+    "graphviz-system-tool": {
+      "description": "Graphviz (dot) for drawing the map of the results of a paper.",
+      "version_constraint": "any",
+      "candidates": {
+        "linux": ["dot"],
+        "macos": ["dot"],
+        "windows": ["dot.exe", "dot"]
+      },
+      "capabilities": ["graph-drawing"]
+    },
     "imagemagick-system-tool": {
       "description": "ImageMagick convert/magick for optional post-capture cropping.",
       "version_constraint": "any",
@@ -695,6 +715,8 @@
     "websocket-client-python-package": {"type": "python", "module": "websocket"},
     "chromium-browser-system-tool": {"type": "tool", "logical_tool": "chromium-browser-system-tool"},
     "pdftotext-system-tool": {"type": "tool", "logical_tool": "pdftotext-system-tool"},
+    "pandoc-system-tool": {"type": "tool", "logical_tool": "pandoc-system-tool"},
+    "graphviz-system-tool": {"type": "tool", "logical_tool": "graphviz-system-tool"},
     "imagemagick-system-tool": {"type": "tool", "logical_tool": "imagemagick-system-tool"},
     "venue-ranking-provider-access": {"type": "remote-service"}
   }

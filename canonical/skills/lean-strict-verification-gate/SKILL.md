@@ -310,7 +310,14 @@ so no `LEAN_*`, `ELAN_*` or `LAKE_*` variable can select another Lean.
 ## Challenge freeze
 
 A Lean proof supports a claim only when a host-run `lake comparator` accepts
-it against a trusted challenge. `challenge-freeze` makes that challenge from a
+it against a trusted challenge. In a `paper-companion` repository, the workflow
+Verify is such a run: read its `lake check` and `lake comparator` steps on GitHub,
+for the exact commit or for one with the same Lean files, pins and `comparator.json`,
+instead of running the comparator again. That run trusts more than the verb
+`comparator` does: the repository's own Lake files, the `.lake` that earlier steps of
+the run wrote, and the Bubblewrap of GitHub's runner. Its `Challenge.lean` is a
+trusted challenge only once the user has compared it with the paper and accepted it.
+`challenge-freeze` makes a challenge from a
 reviewed statement file: it copies the source byte for byte to
 `Challenge.lean` in `--out` and writes the record `challenge.json` beside it.
 The verb runs no tool, Lean included, and works on every platform, but the

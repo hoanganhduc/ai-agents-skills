@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The /lean/ page of a paper-companion site: the paper's pages drawn with pdf.js, one region
+// The /lean/ page of a paper's companion website: the paper's pages drawn with pdf.js, one region
 // per marked passage, and the passage's card beside it. The paper column with a rail of cards
 // follows the paper view of the Lax archive (https://laxarchive.org), restated from its
 // specification; no code of Lax is used. Without JavaScript the page keeps its static list of
@@ -16,8 +16,8 @@ const status = document.getElementById('viewer-status');
 const cards = new Map([...document.querySelectorAll('#cards > .card')].map((c) => [Number(c.dataset.mark), c]));
 // 900 pixels: the breakpoint the specification of the Lax paper view records.
 const narrow = window.matchMedia('(max-width: 900px)');
-const GAP = 8; // pixels between cards in the rail; agent-chosen
-const AHEAD = 800; // pages this many pixels above or below the screen are drawn early; agent-chosen
+const GAP = 8; // pixels between cards in the rail
+const AHEAD = 800; // pages this many pixels above or below the screen are drawn early
 
 document.documentElement.classList.add('js');
 viewer.hidden = false;

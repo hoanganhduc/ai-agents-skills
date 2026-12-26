@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Interaction checks of a built companion site in a headless Chromium, recorded as a report.
 
 The site is served from a local address under a subpath, as GitHub Pages serves a project site, and driven
@@ -29,7 +30,7 @@ import urllib.request
 from pathlib import Path
 
 SUBPATH = "/companion-site/"
-# Seconds to wait for a page to load and its script to draw: a number the agent chose, for a test harness.
+# Seconds to wait for a page to load and its script to draw: used by the headless browser checks.
 WAIT = 30
 # The checks that use the page's script. Hover, Details, the keyboard and deep links are tried in the two-column
 # view, which a window of 1280 by 900 pixels shows (headless Chromium's own 800 by 600 shows the narrow one).
@@ -234,7 +235,7 @@ def check(site: Path, browser: str) -> list[tuple[str, str, str]]:
     base = f"http://127.0.0.1:{server.server_address[1]}{SUBPATH}"
     try:
         # A browser that just stopped may still write into its profile while the folder is removed.
-        with tempfile.TemporaryDirectory(prefix="paper-companion-browser-", ignore_cleanup_errors=True) as profile:
+        with tempfile.TemporaryDirectory(prefix="site-browser-", ignore_cleanup_errors=True) as profile:
             process, page = browser_session(browser, Path(profile))
             try:
                 for domain in ("Page.enable", "Runtime.enable", "Network.enable"):

@@ -1,10 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """The /lean/ part of a companion site: positions of the paper's marked passages.
 
 Each passage between `% lax begin <Lean name>` and `% lax end` gets a region on
 the printed page. A copy of the paper's TeX source has each marker replaced by
-`\\CompanionMark` (site/companionpos.sty), which records a zero-size position
-with zref; the copy and an unmarked copy are compiled with the annotated-review
-lane's compile_tree, and the two must give the same page images and words. The
+`\\CompanionMark` (assets/companionpos.sty), which records a zero-size position
+with zref; the copy and an unmarked copy are compiled with the same
+compile_tree function, and the two must give the same page images and words. The
 positions are read from the .aux file and fitted to the words that pdftotext
 finds between them.
 
@@ -34,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-POSITION_PACKAGE = HERE / "site" / "companionpos.sty"
+POSITION_PACKAGE = HERE / "assets" / "companionpos.sty"
 MARKER = re.compile(r"^\s*%\s*lax (?:begin (?P<name>[A-Za-z_][\w.']*)|end)\s*$")
 TOKEN = re.compile(r"\\\\|\\\[|\\\]|\\(begin|end)\s*\{([^{}]*)\}")
 FLOATS = frozenset({"table", "table*", "figure", "figure*"})
@@ -53,9 +54,7 @@ PT_PER_BP = 72.27 / 72
 # baseline, as fractions of the font size; MARGIN: space around a region; TOLERANCE: how far
 # a word box may miss a baseline and still count as on that line; X_TOLERANCE: how far a word
 # must pass a point inside a line to count as after it (pdftotext's word edges and TeX's
-# positions differ by rounding). Points, agent-chosen: the first three in the design trial
-# (2026-12-21), the other two now, as half the smallest gap seen between the lines of 10 to
-# 12 pt text and a third of an interword space. The author checks the regions on the page.
+# positions differ by rounding).
 ASCENT, DESCENT, MARGIN, TOLERANCE, X_TOLERANCE = 0.8, 0.25, 2.0, 2.5, 1.0
 
 
@@ -401,23 +400,6 @@ def page_digests(pdf: Path, workdir: Path, prefix: str, words: dict[int, list]) 
             for number, image in enumerate(images, start=1)]
 
 
-def load_compile_tree():
-    """The annotated-review lane's compile_tree, or None when that lane is not installed."""
-    import importlib.util
-    import sys
-    lane = HERE.parent / "annotated-review"
-    if not (lane / "latex_annotator.py").is_file():
-        return None
-    sys.path.insert(0, str(lane))  # latex_annotator imports its sibling critic.py
-    try:
-        spec = importlib.util.spec_from_file_location("latex_annotator", lane / "latex_annotator.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(lane))
-    return module.compile_tree
-
-
 def _layout(pdf: Path) -> tuple[list[list[float]], dict[int, list]]:
     out = subprocess.run(["pdftotext", "-bbox", str(pdf), "-"], check=True, capture_output=True, timeout=600)
     return page_layout(out.stdout.decode("utf-8", "replace"))
@@ -463,7 +445,7 @@ def unplaced_marks(positions: dict) -> list[str]:
 def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
     """Compile the paper with and without marks and return the positions of its marked passages.
 
-    ``compile_tree`` is the annotated-review lane's compile function. The result
+    ``compile_tree`` is the LaTeX compiler. The result
     holds the geometry, the marks with their regions and words, and the pages
     whose image or words differ between the two builds (it must be empty).
     """

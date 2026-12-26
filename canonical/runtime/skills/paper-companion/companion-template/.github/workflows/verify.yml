@@ -1,0 +1,215 @@
+# Adapted from .github/workflows/verify.yml of TSTJ-Small-Treewidth by Niranka Banerjee and Duc A. Hoang
+# (https://github.com/hoanganhduc/TSTJ-Small-Treewidth, commit 9dfc970, Apache-2.0).
+name: Verify
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    outputs:
+      verification_id: ${{ steps.upload.outputs.artifact-id }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out sources
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Remove unused preinstalled software to free disk space
+        id: cleanup
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install Bubblewrap and allow it to use unprivileged user namespaces
+        id: sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Set up Lean, fetch the Mathlib cache and replay the default targets through the kernel
+        id: lean
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          auto-config: false
+          use-mathlib-cache: true
+          use-github-cache: false
+          axiom-audit: false
+          lake-check: "true"
+
+      - name: Compare the main results with the statements in Challenge.lean
+        id: comparator
+        if: ${{ !cancelled() && steps.lean.outcome == 'success' }}
+        run: nice -n 19 ionice -c3 lake comparator --config comparator.json
+
+      - name: Check the axiom dependencies of each declaration
+        id: axioms
+        if: ${{ !cancelled() && steps.lean.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/verification"
+          nice -n 19 ionice -c3 lake build Meta.AxiomsAudit 2>&1 | tee "$RUNNER_TEMP/verification/axioms.txt" |
+            python3 scripts/check_axioms.py
+
+      - name: Save what the website shows about each declaration
+        id: facts
+        if: ${{ !cancelled() && steps.lean.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/verification"
+          python3 scripts/gen_correspondence.py --names > "$RUNNER_TEMP/names.txt"
+          # With -d, xargs takes a prime in a Lean name as it stands and not as a quote.
+          xargs -d '\n' -a "$RUNNER_TEMP/names.txt" nice -n 19 ionice -c3 lake env lean --run Meta/SiteFacts.lean \
+            {{LEAN_PACKAGE}} -- > "$RUNNER_TEMP/verification/facts.jsonl"
+
+      - name: Check module coverage
+        id: inventory
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_inventory.py
+
+      - name: Scan Lean sources for sorry, admit, axiom and native_decide
+        id: forbidden_tokens
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/check_axioms.py --scan
+
+      - name: Check statement coverage and generated correspondence
+        id: correspondence
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 scripts/gen_correspondence.py --check
+
+      - name: Record verification results
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          CLEANUP: ${{ steps.cleanup.outcome }}
+          SANDBOX: ${{ steps.sandbox.outcome }}
+          LEAN: ${{ steps.lean.outcome }}
+          LAKE_CHECK: ${{ steps.lean.outputs.lake-check-status || 'skipped' }}
+          COMPARATOR: ${{ steps.comparator.outcome }}
+          AXIOMS: ${{ steps.axioms.outcome }}
+          FACTS: ${{ steps.facts.outcome }}
+          INVENTORY: ${{ steps.inventory.outcome }}
+          FORBIDDEN_TOKENS: ${{ steps.forbidden_tokens.outcome }}
+          CORRESPONDENCE: ${{ steps.correspondence.outcome }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          steps = ("checkout", "cleanup", "sandbox", "lean", "lake_check", "comparator",
+                   "axioms", "facts", "inventory", "forbidden_tokens", "correspondence")
+          outcomes = {step: os.environ[step.upper()].lower() for step in steps}
+          report = {"commit": os.environ["GITHUB_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
+                    "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "steps": outcomes, "source_sha256": None}
+          if outcomes["checkout"] == "success":
+              digest = hashlib.sha256()
+              for directory, dirs, files in os.walk("."):
+                  dirs[:] = sorted(set(dirs) - {".lake", ".git", "__pycache__", ".cache"})
+                  for name in sorted(files):
+                      if name == "verification.json" or name.endswith(".log"):
+                          continue
+                      path = Path(directory) / name
+                      digest.update(path.as_posix().encode() + b"\0")
+                      digest.update(hashlib.sha256(path.read_bytes()).digest())
+              report["source_sha256"] = digest.hexdigest()
+          target = Path(os.environ["RUNNER_TEMP"]) / "verification"
+          target.mkdir(exist_ok=True)
+          (target / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
+          PY
+
+      - name: Upload verification results
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification
+          path: ${{ runner.temp }}/verification/
+          if-no-files-found: error
+
+  site:
+    name: Build site
+    needs: verify
+    if: ${{ !cancelled() && needs.verify.outputs.verification_id != '' }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the results of this verification job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.verification_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verification
+
+      - name: Check the recorded commit and workflow run
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          folder = Path(os.environ["RUNNER_TEMP"]) / "verification"
+          record = json.loads((folder / "verification.json").read_text(encoding="utf-8"))
+          if record["commit"] != os.environ["GITHUB_SHA"] or record["run_id"] != os.environ["GITHUB_RUN_ID"]:
+              raise SystemExit("These results belong to a different commit or workflow run.")
+          for name in ("facts.jsonl", "axioms.txt"):
+              if not (folder / name).is_file() or not (folder / name).stat().st_size:
+                  raise SystemExit(f"Verify did not produce {name}. See the verification job for details.")
+          PY
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install the tools for the paper and the website
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            texlive-latex-base texlive-latex-recommended texlive-latex-extra \
+            texlive-fonts-recommended texlive-science texlive-pictures \
+            texlive-bibtex-extra lmodern biber pandoc poppler-utils graphviz
+          mkdir -p "$RUNNER_TEMP/deps"
+          cp site/package.json site/package-lock.json "$RUNNER_TEMP/deps/"
+          npm ci --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund
+
+      - name: Build the Visual and Lean views
+        run: |
+          python3 site/build_site.py preview --repo . --commit "$GITHUB_SHA" \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --results "$RUNNER_TEMP/verification" --node-modules "$RUNNER_TEMP/deps/node_modules" \
+            --out "$RUNNER_TEMP/site"
+
+      - name: Test the pages in Chrome
+        run: python3 site/build_site.py interactions --site "$RUNNER_TEMP/site" --browser google-chrome
+
+      - name: Save the checked website
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site/
+          include-hidden-files: true
+          if-no-files-found: error

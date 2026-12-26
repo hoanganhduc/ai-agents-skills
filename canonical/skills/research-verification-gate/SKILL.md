@@ -75,7 +75,9 @@ Include:
   `active_requirement_ids`, and whether `style_applied` is supported
 - `Formal status` (when formal claims appear) —
   - `opengauss_run`: completed | failed | not_used
-  - `lean_check_status` / placeholder / trust-base from strict gate
+  - `lean_check_status` / placeholder / trust-base from strict gate, or, for a
+    `paper-companion` repository, from the run of its workflow Verify on GitHub for
+    the exact commit or for one with the same Lean files, pins and `comparator.json`
   - `claim_support_status` from deep-research ladder
   - `statement_relation_status` / `review_status`
   - OpenGauss success alone → **NOT READY** for “proved C”

@@ -1,106 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://local/paper-companion/verification.v1.schema.json",
-  "title": "Paper companion: results of the Lean checks for one checked content",
+  "title": "Paper companion: what the Verify workflow of a repository records about one run",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["schema_version", "run", "content", "theorems", "unchecked_declarations"],
+  "required": ["commit", "steps", "source_sha256"],
   "properties": {
-    "schema_version": {"const": "paper-companion.verification.v1"},
-    "run": {
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "run_id": {"type": "string", "pattern": "^[0-9]+$"},
+    "run_attempt": {"type": "string", "pattern": "^[0-9]+$"},
+    "steps": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["where", "repository", "commit"],
-      "properties": {
-        "where": {"enum": ["github-actions", "author-machine"]},
-        "repository": {"type": "string"},
-        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-        "event": {"type": "string"},
-        "workflow": {"type": "string"},
-        "run_id": {"type": "string"},
-        "run_attempt": {"type": "string"},
-        "runner": {"type": "string"}
-      }
+      "required": ["checkout", "lean", "lake_check", "comparator", "axioms", "inventory", "forbidden_tokens", "correspondence"],
+      "additionalProperties": {"type": "string"},
+      "description": "the outcome of each step: success, failure, or that it did not run (skipped, cancelled, not_run)"
     },
-    "content": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["fingerprint", "lean_toolchain", "mathlib_commit", "aas_commit"],
-      "properties": {
-        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hash of the .lean files, the version-pin files, and the name, allowed axioms and Challenge of each main theorem in companion/correspondence.json"},
-        "challenges": {
-          "type": "object",
-          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "description": "sha256 of each Challenge, by path"
-        },
-        "lean_toolchain": {"type": "string"},
-        "mathlib_commit": {"type": "string", "pattern": "^([0-9a-f]{40})?$", "description": "the Mathlib commit of lake-manifest.json; empty when the project does not use Mathlib"},
-        "aas_commit": {"type": "string", "pattern": "^([0-9a-f]{40})?$", "description": "the ai-agents-skills commit of the workflow runs; empty when no run result was found"},
-        "bubblewrap": {"type": "string"}
-      }
-    },
-    "sources": {
-      "type": "array",
-      "description": "the workflow runs whose results this record gathers; run is the run that gathered them",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["workflow", "run_id", "commit"],
-        "properties": {
-          "workflow": {"type": "string"},
-          "run_id": {"type": "string"},
-          "run_attempt": {"type": "string"},
-          "commit": {"type": "string"},
-          "event": {"type": "string"},
-          "runner": {"type": "string"}
-        }
-      }
-    },
-    "theorems": {"type": "array", "items": {"$ref": "#/$defs/theorem"}},
-    "declarations": {
-      "type": "array",
-      "items": {"$ref": "#/$defs/declaration"},
-      "description": "the other declarations the paper marks, with the checks of the library and their own"
-    },
-    "unchecked_declarations": {
-      "type": "array",
-      "items": {"type": "string"},
-      "description": "declarations of the library the axiom audit could not name: private ones, those of unbuilt modules, and declaration lines it could not read"
-    }
-  },
-  "$defs": {
-    "result": {"enum": ["passed", "failed", "accepted", "rejected", "not run", "missing", "no frozen statement", "not checked individually"]},
-    "check": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["check", "result"],
-      "properties": {
-        "check": {"enum": ["scan", "build", "sorry", "axioms", "axiom-audit", "kernel-check", "comparator"]},
-        "result": {"$ref": "#/$defs/result"},
-        "reason": {"type": "string", "description": "why the check failed, was rejected or did not run"},
-        "rejection_kind": {"type": "string"},
-        "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the gate's receipt of a comparator run; the receipt itself stays with the run's results"}
-      }
-    },
-    "theorem": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["lean_name", "checks", "review_status"],
-      "properties": {
-        "lean_name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.']*$"},
-        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
-        "axioms": {"type": "array", "items": {"type": "string"}},
-        "review_status": {"enum": ["pending", "accepted", "rejected"], "description": "copied from companion/correspondence.json; never raised by CI"}
-      }
-    },
-    "declaration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["lean_name", "checks"],
-      "properties": {
-        "lean_name": {"type": "string", "pattern": "^\\S+$", "description": "a name Lean prints, which may hold any letter"},
-        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
-      }
+    "source_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "digest of the files in the working directory at the end of the run; null when the checkout failed"
     }
   }
 }

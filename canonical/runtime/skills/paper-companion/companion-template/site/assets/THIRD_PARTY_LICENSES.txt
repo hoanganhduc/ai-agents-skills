@@ -1,0 +1,15 @@
+Third-party software of this website
+
+Published with the pages
+- pdf.js, files assets/pdfjs/pdf.min.mjs and assets/pdfjs/pdf.worker.min.mjs, from the npm package
+  pdfjs-dist {PDFJS_VERSION}, https://mozilla.github.io/pdf.js/. Licence: Apache License 2.0; its full
+  text is assets/pdfjs/LICENSE.
+- assets/code.css holds colour values of the github-light theme of Shiki (MIT, https://shiki.style).
+- assets/site.css holds colour values of the light theme of GitHub's Primer (@primer/primitives, MIT,
+  Copyright (c) 2018 GitHub Inc., https://github.com/primer/primitives).
+
+Used when the pages were built; no file of these programs is published here
+- Shiki (MIT, https://shiki.style) coloured the Lean code.
+- KaTeX (MIT, https://katex.org) wrote the formulas.
+- pandoc (GPL-2.0-or-later, https://pandoc.org) converted the text of the paper.
+- Graphviz (Eclipse Public License, https://graphviz.org) drew the map of the results.

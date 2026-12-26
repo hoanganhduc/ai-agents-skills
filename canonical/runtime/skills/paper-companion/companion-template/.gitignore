@@ -1,3 +1,10 @@
-# SPDX-License-Identifier: Apache-2.0
-# Build files stay out of the repository; lake-manifest.json is committed.
-**/.lake/
+/.lake/
+__pycache__/
+*.py[cod]
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+logs/
+verification.json

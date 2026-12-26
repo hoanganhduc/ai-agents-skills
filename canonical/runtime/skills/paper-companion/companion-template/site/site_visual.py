@@ -1,19 +1,17 @@
-"""The /visual/ part of a companion site, first version.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The /visual/ part of a companion site.
 
-The first version shows a map of the paper's numbered results by section, one
+This view shows a map of the paper's numbered results by section, one
 page per result with its statement and proof quoted from the LaTeX source, and a
 page that says what was checked. Statements and proofs are never retyped: they
 are read from the filtered TeX (the public text of the paper) at build time.
 
-- Records (companion/visual/*.json, schema visual-records.v1) name each numbered
-  result, its proof and the sha256 of their source lines, with the Lean names of
-  the marked passages that overlap the statement. ``init --apply`` writes them;
-  ``check`` and ``preview`` recompute them and fail when the paper changed.
+- ``extract`` finds each numbered result, its proof and the sha256 of their source
+  lines, with the Lean names of the marked passages that overlap the statement.
 - Numbers and pages come only from LaTeX's .aux file; citation numbers from the
   .aux (BibTeX) or the order of biblatex's .bbl.
-- One macro table, companion/visual/macros.json (written from the paper's own
-  one-line definitions), serves pandoc (text) and KaTeX (formulas, written as
-  MathML). A fragment that does not convert is shown as its LaTeX source with a
+- The paper's own one-line macro definitions serve pandoc (text) and KaTeX
+  (formulas, written as MathML). A fragment that does not convert is shown as its LaTeX source with a
   link to the printed page, and the checks page lists it.
 
 The method follows the visual-paper skill of math-paper-skills
@@ -27,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -36,20 +35,19 @@ from pathlib import Path
 import site_build
 import site_lean
 
-VISUAL_SCHEMA = "paper-companion.visual.v1"
-RECORD_KINDS = ("items", "steps", "macros")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
-NEWTHEOREM = re.compile(r"\\newtheorem\{(\w+)\}(?:\[\w+\])?\{([^{}]+)\}")
-# thmtools: \declaretheorem[options]{name} or {name,name}; the printed name is name=... or the capitalised name.
+NEWTHEOREM = re.compile(r"\\newtheorem\s*\{(\w+)\}\s*(?:\[\w+\]\s*)?\{([^{}]+)\}")
+# thmtools: \declaretheorem[options]{name} or {name,name}; the printed name is name=..., title=... or heading=..., or
+# the capitalised name.
 DECLARETHEOREM = re.compile(r"\\declaretheorem\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?\s*\{([\w\s,]+)\}")
-DECLARED_NAME = re.compile(r"(?:^|,)\s*name\s*=\s*(?:\{([^{}]*)\}|([^,]*))")
+DECLARED_NAME = re.compile(r"(?:^|,)\s*(?:name|title|heading)\s*=\s*(?:\{([^{}]*)\}|([^,]*))")
 MACRO_LINE = re.compile(r"^\s*\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator\*?)\b")
 OPTIONAL = r"\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?"
 # thmtools' restatable prints a theorem once where it stands and again wherever \macro* is used.
 RESTATABLE = re.compile(r"\\begin\{restatable\}" + OPTIONAL + r"\s*\{(\w+)\}\s*\{(\w+)\}")
 SECTION = re.compile(r"\\section\s*(?:\[[^\]]*\])?\s*\{")
-LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
+LABEL = re.compile(r"\\label\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}")
 REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref)\*?\s*\{([^{}]+)\}")
 CITE = re.compile(r"\\(?:cite|parencite|textcite)\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}")
 CREF_LABEL = re.compile(r"\\newlabel\{([^{}@]+)@cref\}\{\{\[([^\]]*)\]\[[^\]]*\]\[[^\]]*\]([^{}]*)\}\{\[[^\]]*\]\[(\d+)\]")
@@ -61,7 +59,11 @@ LABEL_START = re.compile(r"\\newlabel\{([^{}@]+)\}\{")
 DESTINATION = re.compile(r'^\s*(\d+)\s+\[[^\]]*\]\s+"(.*)"\s*$', re.M)
 BIBCITE = re.compile(r"\\bibcite\{([^{}]+)\}\{([^{}]+)\}")
 BBL_ENTRY = re.compile(r"^\s*\\entry\{([^{}]+)\}", re.M)
-TOC = re.compile(r"\\contentsline \{section\}\{\\numberline \{([^{}]*)\}(.*?)\}\{(\d+)\}\{section\.")
+# The anchor of hyperref says whether a section stands in the appendix; without hyperref the line ends there. elsarticle
+# puts the word into its number, and the AMS classes write \tocsection {word}{number} in the place of \numberline {number}.
+TOC = re.compile(r"\\contentsline \{section\}\{(?:\\numberline \{(?:Appendix\s*~?)?([^{}]*)\}|"
+                 r"\\tocsection \{[^{}]*\}\{([^{}]+)\}).*?\}\{(\d+)\}"
+                 r"(?:\{(section|appendix)\.|(?:\{\})?(?:\\protected@file@percent ?)?\}[ \t]*$)", re.M)
 MATH_SPAN = re.compile(r'<span class="math (inline|display)">\\[\(\[](.*?)\\[\)\]]</span>', re.S)
 # An inline formula with the text glued to it, such as "$k$-regular" or "$h$,", so that no line breaks there.
 GLUED = re.compile(r'([^\s<>]*)(<span class="katex">(?:(?!</span>).)*?</span>)([^\s<>]*)', re.S)
@@ -205,10 +207,12 @@ def _refs(*texts: str) -> list[str]:
     return refs
 
 
-def extract(paper: Path, root: str) -> dict:
+def extract(paper: Path, root: str, kinds: tuple[str, ...] = ()) -> dict:
     """The numbered results of the paper, their proofs and sections, the macro table and the problems.
 
-    ``paper`` is the filtered copy: line numbers and digests refer to the public text. A theorem that
+    ``paper`` is the filtered copy: line numbers and digests refer to the public text. ``kinds`` are the numbered
+    environments that the author lists; where the preamble declares one of them not at all, the document class or a
+    .sty file does, and its printed name is taken to be its own, with a capital. A theorem that
     thmtools' ``restatable`` prints twice is the environment it names, where it stands; the second print,
     ``\\macro*``, is not another result.
     """
@@ -225,6 +229,8 @@ def extract(paper: Path, root: str) -> dict:
             if env:
                 envs.setdefault(env, ((named.group(1) or named.group(2) or "").strip() if named else "")
                                 or env[:1].upper() + env[1:])
+    for env in kinds:
+        envs.setdefault(env, env[:1].upper() + env[1:])
     macros = [l.strip() for l in preamble if MACRO_LINE.match(site_lean.code_part(l))
               and site_lean.code_part(l).count("{") == site_lean.code_part(l).count("}")]
     problems: list[str] = []  # make the build fail
@@ -239,6 +245,7 @@ def extract(paper: Path, root: str) -> dict:
         if match:
             proofs.append((i, match.group(1) or ""))
     items: list[Item] = []
+    again: dict[str, Item] = {}  # by the \macro that prints it a second time
     section_titles: list[str] = []
     i = start
     while i < len(lines):
@@ -272,6 +279,8 @@ def extract(paper: Path, root: str) -> dict:
                     begin=statement["begin"], end=statement["end"], sha256=statement["sha256"],
                     tex=statement["tex"], source=statement["source"], section=len(section_titles))
         items.append(item)
+        if restated:
+            again[restated.group(3)] = item
         i = last + 1
     by_label = {item.label: item for item in items if item.label}
     for index, argument in proofs:
@@ -282,7 +291,9 @@ def extract(paper: Path, root: str) -> dict:
             before = index - 1
             while before >= start and not site_lean.code_part(lines[before][2]).strip():
                 before -= 1
-            owner = next((it for it in items if it.file == lines[before][0] and it.end == lines[before][1]), None)
+            second = re.fullmatch(r"\s*\\(\w+)\*?\s*", site_lean.code_part(lines[before][2]))
+            owner = again.get(second[1]) if second else next(
+                (it for it in items if it.file == lines[before][0] and it.end == lines[before][1]), None)
         if owner is None or owner.proof is not None:
             continue
         try:
@@ -304,74 +315,19 @@ def extract(paper: Path, root: str) -> dict:
             "notes": notes}
 
 
-def records(found: dict) -> dict[str, dict]:
-    """The record files of companion/visual/ for what ``extract`` found."""
-    items, steps = [], []
-    for item in found["items"]:
-        record = {"id": item.id, "environment": item.environment}
-        if item.label:
-            record["label"] = item.label
-        record["tex_sha256"] = item.sha256
-        record["lean_names"] = item.lean_names
-        items.append(record)
-        if item.proof:
-            steps.append({"id": f"{item.id}.proof", "item": item.id, "index": 1, "tex_sha256": item.proof["sha256"]})
-    macros = [{"definition": definition} for definition in found["macros"]]
-    return {kind: {"schema_version": VISUAL_SCHEMA, "kind": kind, "records": rows}
-            for kind, rows in (("items", items), ("steps", steps), ("macros", macros))}
-
-
-def compare_records(directory: Path, fresh: dict[str, dict]) -> list[str]:
-    """Differences between the stored records and those of the current paper; macros are only read."""
-    problems = []
-    for kind in RECORD_KINDS:
-        path = directory / f"{kind}.json"
-        if not path.is_file():
-            problems.append(f"companion/visual/{kind}.json is missing")
-            continue
-        try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, UnicodeDecodeError) as error:
-            problems.append(f"companion/visual/{kind}.json is not JSON: {error}")
-            continue
-        if (not isinstance(stored, dict) or stored.get("schema_version") != VISUAL_SCHEMA
-                or stored.get("kind") != kind or not isinstance(stored.get("records"), list)):
-            problems.append(f"companion/visual/{kind}.json is not a {VISUAL_SCHEMA} {kind} file")
-            continue
-        if kind == "macros":
-            if not all(isinstance(r, dict) and isinstance(r.get("definition"), str) for r in stored["records"]):
-                problems.append("companion/visual/macros.json: every record needs a definition string")
-            continue
-        old = {r.get("id"): r for r in stored["records"] if isinstance(r, dict)}
-        new = {r["id"]: r for r in fresh[kind]["records"]}
-        for key in sorted(set(old) | set(new), key=str):
-            if key not in new:
-                problems.append(f"{kind}: {key} is no longer in the paper")
-            elif key not in old:
-                problems.append(f"{kind}: {key} is new in the paper")
-            elif old[key] != new[key]:
-                changed = sorted(k for k in set(old[key]) | set(new[key]) if old[key].get(k) != new[key].get(k))
-                problems.append(f"{kind}: {key} changed ({', '.join(changed)})")
-    return problems
-
-
-def stored_macros(directory: Path) -> list[str]:
-    data = json.loads((directory / "macros.json").read_text(encoding="utf-8"))
-    return [r["definition"] for r in data["records"]]
-
-
 def read_aux(aux: str, bbl: str = "") -> dict:
     """Labels (kind, number, page), citation numbers and the numbered sections, from LaTeX's files."""
     labels: dict[str, tuple[str, str, int]] = {}
     for m in PLAIN_LABEL.finditer(aux):
-        labels[m.group(1)] = ((m.group(4) or "").lower(), m.group(2), int(m.group(3)))
+        labels[m.group(1)] = ((m.group(4) or "").lower(), re.sub(r"\s*~", " ", m.group(2)), int(m.group(3)))
     for m in CREF_LABEL.finditer(aux):
-        labels[m.group(1)] = (m.group(2), m.group(3), int(m.group(4)))
+        labels[m.group(1)] = (m.group(2), re.sub(r"\s*~", " ", m.group(3)), int(m.group(4)))
     cites = {m.group(1): m.group(2) for m in BIBCITE.finditer(aux)}
     if not cites and bbl:
         first = bbl.split("\\datalist", 2)
         cites = {key: str(n) for n, key in enumerate(BBL_ENTRY.findall(first[1] if len(first) > 1 else bbl), start=1)}
-    sections = [(m.group(1), int(m.group(3))) for m in TOC.finditer(aux)]
+    sections = [(m.group(1) or m.group(2), int(m.group(3)), (m.group(4) or "section").capitalize())
+                for m in TOC.finditer(aux)]
     return {"labels": labels, "cites": cites, "sections": sections, "anchors": label_anchors(aux)}
 
 
@@ -572,18 +528,16 @@ def render_math(fragments: dict[str, str], node_modules: Path, work: Path, timeo
     return out, failed
 
 
-def lean_label(names: list[str], verification: dict | None, review: dict) -> str:
+def lean_label(names: list[str], verification: dict | None) -> str:
     """The badge of a result: Lean, Lean, partial or Lean, check failed; empty without Lean names."""
     if not names:
         return ""
-    theorems = {t["lean_name"]: t for t in (verification or {}).get("theorems", [])}
-    declarations = {d["lean_name"]: d for d in (verification or {}).get("declarations", [])}
-    results = [c["result"] for name in names for c in (theorems.get(name) or declarations.get(name) or {}).get("checks", [])]
-    if any(r in ("failed", "rejected") for r in results):
+    entries = {entry["lean_name"]: entry for kind in ("declarations", "theorems")
+               for entry in (verification or {}).get(kind, [])}
+    checks = [entries.get(name, {}).get("checks", []) for name in names]
+    if any(c["result"] in ("failed", "rejected") for part in checks for c in part):
         return "Lean, check failed"
-    complete = all(name in theorems and theorems[name]["checks"]
-                   and all(c["result"] in ("passed", "accepted") for c in theorems[name]["checks"])
-                   and review.get(name) == "accepted" for name in names)
+    complete = all(part and all(c["result"] in ("passed", "accepted") for c in part) for part in checks)
     return "Lean" if complete else "Lean, partial"
 
 
@@ -688,6 +642,37 @@ def convert(found: dict, aux: dict, macros: list[str], pandoc: str, node_modules
     return done, failed
 
 
+def changes_html(text: str, pdf_name: str, meta: dict, pandoc: str, node_modules: Path, work: Path, timeout: int) -> str:
+    """paper/CHANGES.md as HTML for its page, which says under the heading where the text comes from. Its links are
+    relative to paper/: one to the PDF ``pdf_name`` leads to the PDF of the site, any other to the file in the
+    repository at the commit of the pages, or nowhere without one."""
+    # GitHub reads $$...$$ inside a line as a formula of the sentence, pandoc as a display. Code stays as it is.
+    text = re.sub(r"(?ms)^(```|~~~).*?^\1[ \t]*$|(`+)(?!`).*?(?<!`)\2(?!`)|^[ \t]*\$\$[^$\n]+\$\$[ \t]*$|\$\$([^$\n]+)\$\$",
+                  lambda m: f"${m[3].strip()}$" if m[3] else m[0], text)
+    made = subprocess.run([pandoc, "-f", "gfm+tex_math_dollars", "-t", "html", "--mathjax", "--wrap=none"],
+                          input=text, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    if made.returncode != 0:
+        raise ValueError(f"pandoc failed: {made.stderr.strip()[:300]}")
+    done, failed = render_math({"changes": made.stdout}, node_modules, work, timeout)
+    if failed:
+        raise ValueError(failed["changes"])
+
+    def link(m: re.Match) -> str:
+        target, _, fragment = html.unescape(m.group(1)).partition("#")
+        if not target or site_build.URL_SCHEME.match(target):
+            return m.group(0)
+        # On GitHub a link that begins with a slash starts at the root of the repository.
+        path = posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join("paper", target))
+        url = "paper.pdf" if path == f"paper/{pdf_name}" else site_build.source_link(meta, path, None, None)
+        return (f'<a href="{site_build.esc(url + ("#" + fragment if fragment else ""))}"{m.group(2)}>{m.group(3)}</a>'
+                if url else m.group(3))
+
+    page = re.sub(r'<a href="([^"]*)"([^>]*)>(.*?)</a>', link, done["changes"], flags=re.S)
+    url = site_build.source_link(meta, "paper/CHANGES.md", None, None)
+    origin = f'<a href="{site_build.esc(url)}">paper/CHANGES.md</a>' if url else "paper/CHANGES.md"
+    return page.replace("</h1>", f'</h1>\n<p class="facts">From {origin} in the repository of the paper.</p>', 1)
+
+
 def _inline(fragment: str) -> str:
     """A one-paragraph fragment without its <p> wrapper, for headings and lists."""
     match = re.fullmatch(r"\s*<p>(.*)</p>\s*", fragment, re.S)
@@ -760,7 +745,7 @@ def _mark_for(item: Item, marks: list[dict]) -> int | None:
 
 
 def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verification: dict | None,
-             review: dict, svg: str = "", arrows: list[tuple[str, str, str]] = ()) -> str:
+             svg: str = "", arrows: list[tuple[str, str, str]] = ()) -> str:
     up = "../"
     groups: dict[int, list[Item]] = {}
     for item in found["items"]:
@@ -770,7 +755,7 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
              f'{site_build.counted(len(found["section_titles"]), "section")} · '
              '<a href="checks/index.html">What was checked</a></p>',
              '<p class="meaning">Statements and proofs on these pages are quoted from the LaTeX source of the '
-             'paper; nothing is retyped. This version has no explanations.</p>']
+             'paper; nothing is retyped.</p>']
     if svg:
         names = {}
         for item in found["items"]:
@@ -797,7 +782,7 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
             heading = f"{site_build.esc(number)} {title}".strip()
         boxes = []
         for item in groups[ordinal]:
-            badge = lean_label(item.lean_names, verification, review)
+            badge = lean_label(item.lean_names, verification)
             badge_html = f' <span class="badge lean">{site_build.esc(badge)}</span>' if badge else ""
             heading_html = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", _heading(item, aux, done))
             boxes.append(f'<li><a class="result env-{site_build.esc(item.environment)}" '
@@ -808,21 +793,21 @@ def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verificat
 
 
 def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: dict[str, str], marks: list[dict],
-              meta: dict, verification: dict | None, review: dict) -> str:
+              meta: dict, verification: dict | None) -> str:
     up = "../../../"
     items = {i.label: i for i in found["items"] if i.label}
     page = aux["labels"].get(item.label, ("", "", 0))[2] if item.label else 0
     pdf = pdf_page(aux, item.label) if item.label else 0
-    badge = lean_label(item.lean_names, verification, review)
+    badge = lean_label(item.lean_names, verification)
     badges = f'<span class="badge">{site_build.esc(item.kind)}</span>'
     if badge:
         badges += f' <span class="badge lean">{site_build.esc(badge)}</span>'
     section = ""
     if item.section:
-        number = aux["sections"][item.section - 1][0] if item.section - 1 < len(aux["sections"]) else ""
+        number, _, word = aux["sections"][item.section - 1] if item.section - 1 < len(aux["sections"]) else ("", 0, "Section")
         title = done.get(f"section-{item.section}/title")
         title = _inline(title) if title else site_build.esc(found["section_titles"][item.section - 1])
-        section = f"Section {site_build.esc(number)}, {title}"
+        section = f"{word} {site_build.esc(number)}, {title}"
     facts = [section] if section else []
     if page:
         facts.append(f"page {page}")
@@ -847,7 +832,7 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
     if item.lean_names:
         cards = []
         for name in item.lean_names:
-            lines = "".join(f"<li>{site_build.esc(line)}</li>" for line in site_build.check_lines(name, verification, review))
+            lines = "".join(f"<li>{site_build.esc(line)}</li>" for line in site_build.check_lines(name, verification))
             cards.append(f'<li class="lean-card"><a class="card-name" href="{up}lean/decl/'
                          f'{site_build.esc(site_build.page_file(name))}">{site_build.esc(name)}</a>'
                          f'<ul class="card-checks">{lines}</ul></li>')
@@ -896,11 +881,8 @@ def _plural(word: str, count: int) -> str:
     return word[:-1] + "ies" if word.endswith("y") and word[-2:-1] not in "aeiou" else word + "s"
 
 
-def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: dict | None,
-                review: dict) -> str:
-    """The page that says what was checked. The owner approved its fixed sentences on 2026-12-23, as the design
-    asks, and on 2026-12-24 that a count of 1 takes the singular; a change of wording needs a new approval.
-    Every number and list on it comes from the records."""
+def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: dict | None) -> str:
+    """Summarise the checks using the numbers in the paper and the results of Verify."""
     items = found["items"]
     kinds: dict[str, int] = {}
     for item in items:
@@ -909,7 +891,7 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
     with_proof = sum(1 for item in items if item.proof)
     labels: dict[str, int] = {}
     for item in items:
-        badge = lean_label(item.lean_names, verification, review)
+        badge = lean_label(item.lean_names, verification)
         if badge:
             labels[badge] = labels.get(badge, 0) + 1
     badge_text = ", ".join(f"{labels.get(b, 0)} labelled “{b}”" for b in ("Lean", "Lean, partial", "Lean, check failed"))
@@ -933,8 +915,8 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
         f"{with_proof} {proof_phrase}; {without} {_agree(without, 'has', 'have')} none. "
         f"{marked} {marked_phrase}: {badge_text}.</p>",
         "<h2>Checks made when this site was built</h2><ul>",
-        "<li>Every quoted statement and proof matched its record in <code>companion/visual/</code>: the same "
-        "lines give the same sha256.</li>",
+        "<li>Every quoted statement and proof was read back from its page and compared with the source: the same "
+        "lines, with the same sha256.</li>",
         "<li>Numbers and pages were read from the <code>.aux</code> file of this build of the paper; none was "
         "counted by the site.</li>",
         "<li>Passages that could not be shown as HTML, which appear as LaTeX source with a link to the printed "
@@ -945,14 +927,12 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
         "<li>They do not check that the paper is correct.</li>",
         "<li>The references listed on each page are taken from the <code>\\ref</code> commands of the source and "
         "are not checked.</li>",
-        "<li>This version has no explanation sentences, so no sentence was checked and none was exempted from "
-        "a check.</li>",
-        "<li>A Lean label repeats what the workflows recorded. “Lean” means that every recorded check of the "
-        "marked declarations passed and the author accepted the comparison of their meaning with the paper; "
-        "“Lean, partial” means that a check did not run or is missing, or that the comparison is pending; "
+        "<li>They do not explain the statements and proofs.</li>",
+        "<li>A Lean label sums up the recorded checks of the declarations marked in the statement. “Lean” means "
+        "that all of them passed; “Lean, partial” means that a check did not run or is missing; "
         f"“Lean, check failed” means that a check failed or the comparator rejected the proof. {site_build.esc(site_build.MEANING)}</li>",
-        "<li>The workflows can check that these pages agree with the records; they cannot show that a check "
-        "really took place.</li>",
+        "<li>The program that builds the site compares these pages with the records of the checks; it cannot show "
+        "that a check really took place.</li>",
         "</ul>",
     ]
     return site_build.frame(f"What was checked · {meta['title']}", "\n".join(parts), meta=meta, depth=2,
@@ -960,7 +940,7 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
 
 
 def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], failed: dict[str, str],
-                marks: list[dict], meta: dict, verification: dict | None, review: dict, svg: str = "",
+                marks: list[dict], meta: dict, verification: dict | None, svg: str = "",
                 arrows: list[tuple[str, str, str]] = ()) -> list[str]:
     """Write the pages of /visual/ under ``out`` and return their paths, relative to ``out``."""
     written = []
@@ -971,17 +951,16 @@ def write_pages(out: Path, *, found: dict, aux: dict, done: dict[str, str], fail
         target.write_text(text, encoding="utf-8")
         written.append(relative)
 
-    put("visual/index.html", map_page(found, aux, done, meta, verification, review, svg, arrows))
+    put("visual/index.html", map_page(found, aux, done, meta, verification, svg, arrows))
     for item in found["items"]:
         put(f"visual/r/{result_dir(item.id)}/index.html",
-            item_page(item, found, aux, done, failed, marks, meta, verification, review))
-    put("visual/checks/index.html", checks_page(found, failed, meta, verification, review))
+            item_page(item, found, aux, done, failed, marks, meta, verification))
+    put("visual/checks/index.html", checks_page(found, failed, meta, verification))
     return written
 
 
-# Reading the written pages back. The site is built and checked by the pinned code of ai-agents-skills; this check
-# compares what the pages show with the records on disk, so that a page that differs from them, by a fault of the
-# builder or by a later change of the files, fails the build.
+# Reading the written pages back. This check compares what the pages show with the paper and the results of Verify,
+# so that a page that differs from them, by a fault of the builder or by a later change of the files, fails the build.
 SOURCE_BLOCK = re.compile(r'<details class="tex-source"><summary>TeX source of the (statement|proof)</summary>'
                           r'<p class="facts">paper/([^<]+?), lines (\d+)–(\d+).*?sha256 of these lines: '
                           r'<code>([0-9a-f]{64})</code></p><pre><code>(.*?)</code></pre></details>', re.S)
@@ -998,19 +977,19 @@ FALLBACK = re.compile(r'<div class="fallback"><p class="note">This (statement|pr
 TAG = re.compile(r"<[^>]+>")
 
 
-def expected_badge(names: list[str], verification: dict | None, review: dict) -> str:
+def expected_badge(names: list[str], verification: dict | None) -> str:
     """The badge the checks page defines for a result with these Lean names, derived from the records:
     "Lean, check failed" when a check failed or the comparator rejected the proof; "Lean" when every recorded
-    check passed and the author accepted the comparison; "Lean, partial" otherwise; empty without names."""
+    check passed; "Lean, partial" otherwise; empty without names."""
     if not names:
         return ""
     theorems = {t["lean_name"]: t for t in (verification or {}).get("theorems", [])}
     others = {d["lean_name"]: d for d in (verification or {}).get("declarations", [])}
-    results = [c["result"] for name in names for c in (theorems.get(name) or others.get(name) or {}).get("checks", [])]
-    if "failed" in results or "rejected" in results:
+    records = [theorems.get(name) or others.get(name) or {} for name in names]
+    results = {c["result"] for record in records for c in record.get("checks", [])}
+    if results & {"failed", "rejected"}:
         return "Lean, check failed"
-    if all(theorems.get(name, {}).get("checks") and review.get(name) == "accepted"
-           and all(c["result"] in ("passed", "accepted") for c in theorems[name]["checks"]) for name in names):
+    if all(record.get("checks") for record in records) and results <= {"passed", "accepted"}:
         return "Lean"
     return "Lean, partial"
 
@@ -1029,30 +1008,26 @@ def _fact(facts: dict, name: str) -> dict | None:
     return None
 
 
-def pages_against_records(site: Path, visual: Path, public: Path, root: str, facts: dict,
-                          verification: dict | None, review: dict) -> list[str]:
+def pages_against_records(site: Path, public: Path, root: str, kinds: tuple[str, ...], facts: dict,
+                          verification: dict | None) -> list[str]:
     """Read the written pages back and list where they differ from the records: the badge of every result on
     the map and on its page; every quoted TeX passage, in its source block or shown as LaTeX because it could
-    not be shown as HTML, against the filtered paper in ``public`` (top-level file ``root``) and the sha256 in
-    companion/visual/ (``visual``); the check results of every Lean card against verification.json and
-    correspondence.json; the statement on every card of /lean/ against the facts of the build. A passage shown
-    as HTML is checked through its quoted source only. An empty list means that the pages agree with the
-    records."""
+    not be shown as HTML, against the filtered paper in ``public`` (top-level file ``root``, numbered environments
+    ``kinds`` as for ``extract``), and its sha256; the
+    check results of every Lean card against verification.json; the statement on every card of /lean/ against
+    the facts of the build. A passage shown as HTML is checked through its quoted source only. An empty list means
+    that the pages agree with the records."""
     problems: list[str] = []
-    extracted = {item.id: item for item in extract(public, root)["items"]}
-    items = json.loads((visual / "items.json").read_text(encoding="utf-8"))["records"]
-    proofs = {s["item"]: s["tex_sha256"]
-              for s in json.loads((visual / "steps.json").read_text(encoding="utf-8"))["records"]}
     boxes = {m.group(1): (LEAN_BADGE.search(m.group(2)) or [None, ""])[1]
              for m in RESULT_LINK.finditer((site / "visual" / "index.html").read_text(encoding="utf-8"))}
-    for record in items:
-        rid, directory = record["id"], result_dir(record["id"])
+    for item in extract(public, root, kinds)["items"]:
+        rid, directory = item.id, result_dir(item.id)
         page_path = site / "visual" / "r" / directory / "index.html"
         if not page_path.is_file():
             problems.append(f"{rid}: no page")
             continue
         page = page_path.read_text(encoding="utf-8")
-        expected = expected_badge(record.get("lean_names", []), verification, review)
+        expected = expected_badge(item.lean_names, verification)
         shown = LEAN_BADGE.search(page)
         if (shown.group(1) if shown else "") != expected:
             problems.append(f"{rid}: the page shows the badge {shown.group(1) if shown else 'none'!r}, "
@@ -1063,8 +1038,7 @@ def pages_against_records(site: Path, visual: Path, public: Path, root: str, fac
             problems.append(f"{rid}: the map shows the badge {boxes[directory] or 'none'!r}, "
                             f"the records give {expected or 'none'!r}")
         quoted = {m.group(1): m for m in SOURCE_BLOCK.finditer(page)}
-        wanted = {"statement": record["tex_sha256"], **({"proof": proofs[rid]} if rid in proofs else {})}
-        for part, digest in wanted.items():
+        for part, digest in (("statement", item.sha256), *([("proof", item.proof["sha256"])] if item.proof else [])):
             block = quoted.get(part)
             if block is None:
                 problems.append(f"{rid}: the {part} is not quoted")
@@ -1075,17 +1049,16 @@ def pages_against_records(site: Path, visual: Path, public: Path, root: str, fac
             if html.unescape(block.group(6)) != "\n".join(lines):
                 problems.append(f"{rid}: the quoted {part} differs from paper/{file}, lines {first}–{last}")
             if block.group(5) != span_digest(lines) or span_digest(lines) != digest:
-                problems.append(f"{rid}: the sha256 of the quoted {part} differs from companion/visual/")
-        item = extracted.get(rid)
+                problems.append(f"{rid}: the sha256 of the quoted {part} is not that of the paper")
         for shown_tex in FALLBACK.finditer(page):
             part = shown_tex.group(1)
-            tex = "" if item is None else item.tex if part == "statement" else (item.proof or {}).get("tex", "")
+            tex = item.tex if part == "statement" else (item.proof or {}).get("tex", "")
             if html.unescape(shown_tex.group(2)) != tex.strip():
                 problems.append(f"{rid}: the {part} shown as LaTeX differs from the paper")
         for card in RESULT_CARD.finditer(page):
             name = html.unescape(card.group(1))
             if [_shown(li) for li in LIST_ITEM.findall(card.group(2))] != site_build.check_lines(
-                    name, verification, review):
+                    name, verification):
                 problems.append(f"{rid}: the card of {name} does not show the recorded checks")
     lean_page = site / "lean" / "index.html"
     for chunk in lean_page.read_text(encoding="utf-8").split('<li class="card ')[1:] if lean_page.is_file() else []:
@@ -1093,7 +1066,7 @@ def pages_against_records(site: Path, visual: Path, public: Path, root: str, fac
         name = html.unescape(named.group(1)) if named else "?"
         checks = CARD_CHECKS.search(chunk)
         if checks is None or [_shown(li) for li in LIST_ITEM.findall(checks.group(1))] != site_build.check_lines(
-                name, verification, review):
+                name, verification):
             problems.append(f"/lean/ card of {name}: it does not show the recorded checks")
         info = _fact(facts, name)
         if info is None or info.get("kind") in ("module", "missing", "ambiguous", None):

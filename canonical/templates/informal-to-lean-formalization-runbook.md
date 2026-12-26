@@ -66,7 +66,8 @@ Run `lean-formalization-intake` before writing any Lean.
   selected executor before proof work: either a working local toolchain or an
   authorized remote executor with pinned toolchain/dependencies and retained
   setup/build evidence. Missing local Lean does not rule out qualified remote
-  execution. Record local and remote readiness separately.
+  execution. Record local and remote readiness separately. Ask the user before every
+  run of Lean on their machine; one approval can cover a series of runs that it names.
 - **Decide whether to formalize at all.** Some informal proofs are not worth
   formalizing now (too large, depends on unformalized theory, or the informal
   argument has a gap that must be fixed first). Record the decision and reason.
@@ -94,7 +95,9 @@ not produce a skeleton for a proof that should not be formalized yet.
 Map each informal step to exactly one Lean declaration. **Before stating any new
 lemma, search for an existing Mathlib (or project) declaration that already
 proves it** via `lean-explore-mcp`. Re-proving an existing Mathlib result is a
-failure mode, not progress.
+failure mode, not progress. When Mathlib lacks a whole theory, look for another
+maintained Lean package, such as cslib for Turing machines and complexity classes;
+check its Lean version, licence and axioms, and pin its commit.
 
 | Step id | Informal step | Target Lean declaration | Reuse search done? | Existing Mathlib match (name or `none`) | New lemma needed? |
 |---|---|---|---|---|---|
@@ -121,6 +124,9 @@ placeholder**.
 - Every `sorry` introduced here gets a row in the Automation/Sorry Ledger below.
 - Do not write proof bodies in this phase; the goal is a compiling skeleton whose
   only gaps are the tracked `sorry` placeholders.
+- Before proof work starts, a reader who did not write them compares the definitions
+  and the main statements with the paper, and the user settles every open reading.
+  A wrong definition is otherwise found only after the proofs.
 
 ## Automation / Sorry Ledger
 
@@ -233,7 +239,10 @@ own Lean" is the exact self-confirmation failure this gate prevents
 - **The cross-checker does not trust the reported result.** It independently runs
   the build and the strict scanner, runs `#print axioms` on the top declaration,
   and confirms the statement matches the informal claim. Restating the
-  producer's claim is NOT a cross-check and must be rejected.
+  producer's claim is NOT a cross-check and must be rejected. In a `paper-companion`
+  repository it reads the build, the comparator and the axioms from the run of Verify
+  on GitHub for the exact commit, or for one with the same Lean files, pins and
+  `comparator.json`, instead of building again.
 - Returned result packets are untrusted evidence until the parent validates
   schema, provenance, and limitations.
 
@@ -254,7 +263,7 @@ direction rather than self-confirming.
 
 | Decision | Required evidence |
 |---|---|
-| `verified` | Clean typecheck (producer **and** cross-checker), claim-support = `supported` independently confirmed, sorry ledger has no `open`/`in-progress`/`blocked` rows, no escape flags, statement matches the informal claim. |
+| `verified` | Clean typecheck (producer **and** cross-checker; for Verify see F6), claim-support = `supported` independently confirmed, sorry ledger has no `open`/`in-progress`/`blocked` rows, no escape flags, statement matches the informal claim. |
 | `not-ready` | Any of the above is missing: typecheck fails, claim-support is `not-supported`, an escape is present, the ledger has open rows, or fresh-context confirmation is unavailable. |
 
 `verified` requires **both** a clean typecheck **and** independently confirmed
@@ -314,7 +323,7 @@ with local first and remote lanes unique.
 | Vacuous or contradictory hypothesis makes the statement trivially provable | Independent hypothesis review, with consistency/nonvacuity evidence where needed | Reject claim-support; fix the statement to match the informal hypotheses. |
 | Added axiom slips in (escape via `axiom` / `#print axioms`) | Source scan and compiled axiom audit | Reject claim-support; remove the axiom or justify it against the allowed set. |
 | Re-proved an existing Mathlib lemma | Declaration map reuse search | Replace the new lemma with the existing declaration; record its name in the map. |
-| Formalizer self-confirmed the proof | Fresh-context cross-check | Reject; require a different family / clean context to run the build and scanner itself. |
+| Formalizer self-confirmed the proof | Fresh-context cross-check | Reject; require a different family / clean context to run the build and scanner itself, or to read Verify as F6 allows. |
 | Cross-checker merely restated the producer's claim | Cross-check gate | Reject; require an independent build + scanner run and statement-vs-claim check. |
 | Statement drifted from the informal claim | Independent statement/definition correspondence review | Mark `not-supported`; realign the Lean statement before acceptance. |
 | Skeleton written for a proof that should not be formalized yet | Intake gate | Stop at F1; set `blocked`/`abandoned` and record the reason. |
@@ -349,6 +358,14 @@ Missing local Lean does not prove the remote lane unavailable. Setup, build,
 axiom audit and optional kernel replay retain separate evidence. A remote
 receipt is never relabeled as local execution, and a successful build alone
 does not establish correspondence with the paper.
+
+A formalization that Lean accepts is not yet ready to be published: its repository still
+holds what its authors needed while they worked. Before a formalization of a paper becomes
+public, and whenever the paper gets a companion repository or a website, use the
+`paper-companion` skill and its `paper-companion-workflow`. They give every paper the same
+repository, list what has to go before publication, and run `lake check`, `lake comparator`
+and the axiom audit on GitHub in the workflow Verify. No formalization repository mentions
+ai-agents-skills.
 
 When a Lax artifact is requested, use the existing `lax-paper-workflow` operation
 `from-existing-lean` and the `lax-paper-artifact` layout. Preserve the research

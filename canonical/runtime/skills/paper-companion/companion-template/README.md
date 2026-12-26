@@ -1,262 +1,136 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Fill every "fill:" comment, then delete it, before the first commit. -->
+<!-- fill: each place marked in this way, and change nothing else: this text is the same in every repository. Text in quotation marks is copied word for word. -->
 # {{PAPER_TITLE}}
 
-This is the companion repository of the paper *{{PAPER_TITLE}}* by {{AUTHORS}},
-[arXiv:{{ARXIV_ID}}](https://arxiv.org/abs/{{ARXIV_ID}}). It holds the LaTeX
-source of the paper, a Lean 4 formalization of its main results, the GitHub
-Actions that check the Lean code, and the source of the companion website.
+<!-- fill: "**[Companion website]({{WEBSITE}}):** the pages of the paper with the Lean statement next to each formalized passage, and a page for each numbered statement."; or nothing without a website, as for a paper with a two-column layout or a private repository on GitHub's free plan -->
 
-<!-- fill: the link to the website, and the badges of verify-lean and comparator -->
+## 1. Overview and pinned paper
 
-A badge shows only whether the latest run of a workflow on the main branch
-passed. A red badge can also mean that the runner failed, for example because
-it ran out of disk or the sandbox did not start.
+This Lean project formalizes results from *{{PAPER_TITLE}}* by {{AUTHORS}} ([arXiv:{{ARXIV_ID}}](https://arxiv.org/abs/{{ARXIV_ID}})). A copy of the paper is in [paper/](paper/). Its source, [paper.tex](paper/paper.tex)<!-- fill: "and [refs.bib](paper/refs.bib)"; or nothing when paper.tex contains the bibliography -->, is <!-- fill: "version N of the paper", for a paper that is not on arXiv with its date, such as "version 2 of the paper (3 May 2027)"; or, once arXiv shows this version, "the version submitted to arXiv as [version N](https://arxiv.org/abs/{{ARXIV_ID}}vN), except for changes that the PDF does not show" -->, and [paper.pdf](paper/paper.pdf) is compiled from it. <!-- fill: from version 2 on, "[CHANGES.md](paper/CHANGES.md) lists the changes in each version."; otherwise nothing --> All paper references use this copy. Statement numbers and page numbers are those printed in [paper.pdf](paper/paper.pdf). <!-- fill: when the paper counts claims afresh in each proof, "A claim is named after the statement in whose proof it appears; for example, Claim 1 of Lemma 5 is the claim printed as Claim 1 in the proof of Lemma 5.", with one of its claims; otherwise nothing --> Line numbers refer to [paper.tex](paper/paper.tex), where the comments `% lax begin <Lean name>` and `% lax end` enclose each passage that the Lean code formalizes. The [statement index](CORRESPONDENCE.md) quotes each statement from it.
 
-## Main results
+<!-- fill: what the project contains besides the results of the paper, such as the hardness of the source problem of a reduction, or where that hardness is proved; or nothing --> [{{MAIN_FILE}}]({{MAIN_FILE}}) contains the main results.
 
-<!-- fill: one row per main theorem, in the order of companion/correspondence.json -->
+The Lean formalization is by <!-- fill: its authors -->. It uses [Mathlib]<!-- fill: the other libraries that lakefile.toml requires, in this form; or nothing -->. The project includes files and passages adapted from <!-- fill: how many, such as "another project" or "three other projects" -->, listed with their authors in [NOTICE.md](NOTICE.md).
 
-| In the paper | Lean name | File |
-|---|---|---|
+## 2. Main results
 
-[CORRESPONDENCE.md](CORRESPONDENCE.md) puts each printed statement next to its
-Lean statement and records who compared them, and when.
+| Declaration in `{{MAIN_MODULE}}` | Result | External premise |
+| --- | --- | --- |
+<!-- fill: one row for each theorem of comparator.json, in its order: | [`name`](file#Lline) | the result, in one sentence | the published result that the Lean statement takes as a hypothesis, in a few words, or "None" | -->
+<!-- fill: when the paper builds on a published result that the Lean statement does not assume, the row says so, such as "None. The hardness of NCL is proved in Lean, see [Section 3](#3-external-premises-and-their-provenance)." or "None. The proof does not use the hardness of NCL, see [Section 3](#3-external-premises-and-their-provenance)." -->
 
-## Scope and faithfulness
+<!-- fill: what the definitions in these statements mean, with links, such as what complete for a class of instances means -->
 
-<!-- fill: every place where a Lean statement differs from the printed one, such as narrower hypotheses, a different conclusion or a different formulation; write "none" only after the comparison is done -->
+## 3. External premises and their provenance
 
-## Consistency checks of the definitions
+<!-- fill: one of these openings.
+When a Lean statement takes a published result as a hypothesis: "The following premises appear as arguments in the Lean statements. The source references identify their provenance. The proofs in this project start from the stated premises. That the published results hold in exactly these forms is not proved in Lean." When the paper builds on further published results, their items follow after this sentence: "The paper also takes the following results from published work. The proofs in this project do not assume these results."
+When none does, but the paper builds on published results: "No premise appears as an argument in the Lean statements of the main results. The paper takes the following results from published work. The source references identify their provenance. The proofs in this project do not assume these results."
+When there is neither: "No premise appears as an argument in the Lean statements of the main results, and the paper takes no premise from published work." -->
 
-<!-- fill: the lemmas showing that the definitions mean what the paper means and that the hypotheses can be met; if there are none, keep the next paragraph -->
+<!-- fill: one item for each of these published results, in this form: "- **Name.** " what the result says. "The source of this premise is" (or "of this result is") the authors, [the title](its link), the place in it. For a premise, a link to its Lean formulation. For a result that is not assumed, where Lean proves it, or what the proof uses instead, with a link to the line. -->
 
-This repository does not yet check that its definitions are non-vacuous. A
-definition copied into a Challenge can be vacuous without the comparator
-noticing, because the Challenge and the proof use the same definition.
+## 4. Correspondence and scope
 
-## Checks against frozen statements
+[CORRESPONDENCE.md](CORRESPONDENCE.md) maps <!-- fill: such as "all 40" or "44 of the 46" --> numbered statements to Lean<!-- fill: such as ", including Remark 8"; or nothing -->. <!-- fill: "It also covers" the marked passages outside these statements, such as "It also covers the pathwidth footnote in Section 6 of the paper."; or nothing --> <!-- fill: what is not formalized, in short sentences that a reader understands without another file: which statement, clause or open problem, what it says, what the paper uses it for, and what the Lean proofs of the main results use instead, such as "Proposition 2 is not formalized. It states that Problem X is NP-complete, and the proof of Theorem 1 in the paper starts from it. The Lean proof starts from the NP-completeness of Problem Y in Mathlib instead."; or nothing -->
 
-<!-- fill: one row per main theorem with a frozen statement -->
+<!-- fill: the representation choices: each place where Lean uses another formulation, is more general or is narrower than the paper, with a link, and which equivalences are not proved in Lean -->
 
-| Statement | Main theorem | Proved in |
-|---|---|---|
+## 5. Faithfulness and trust checks
 
-Each `audit/<Theorem>/` is a frozen statement of a main theorem, called the
-Challenge. Its root file `AASChallenge.lean` states the theorem and ends in
-`sorry`; the other files copy, under the same module names, the declarations
-the statement uses from this library and its dependencies, with the same
-import lines, so that Lean elaborates them as it does here. The Challenge
-imports nothing else outside Mathlib. The comparator accepts the library's
-proof only if it proves exactly the frozen statement, with the same
-definitions, uses only the permitted axioms, and every kernel bundled with Lean
-accepts it.
+The [generator](scripts/gen_correspondence.py) reads the numbered statements and the marks from [paper/paper.tex](paper/paper.tex) and the declarations from the Lean files. It stops if a mark names no declaration of the project, if a numbered statement has neither a mark nor a note, or if the quotation of a main result in [Challenge.lean](Challenge.lean) differs from the paper. The other comments of the challenge files are not checked. The <!-- fill: with COUNTED = True in the generator, "numbers and labels"; with COUNTED = False, "labels" --> must also agree with [an independent list](scripts/expected_paper_labels.tsv), which guards against silent removals. The <!-- fill: with COUNTED = True, "page numbers"; with COUNTED = False, "statement numbers and page numbers" --> come from this list. The index records representation choices for readers comparing the paper with Lean. Checking the numbers and quotations does not establish semantic equivalence.
 
-## How to build and check
+[The audit](Meta/AxiomsAudit.lean) prints the dependencies of the main results and of all other declarations that the paper marks. Its list must agree with the marks. Each main result must use exactly `propext`, `Classical.choice` and `Quot.sound`. The other declarations may use any subset. An explicit premise is part of the type and does not appear in this list of axioms.
 
-<!-- fill: the measured time of each step -->
+[Challenge.lean](Challenge.lean) states the main results without proofs<!-- fill: ", and the files in [Challenge/](Challenge/) repeat every definition of this project behind these statements. They import"; or, when the statements use no definition of this project, ". It imports" --> only [Mathlib]<!-- fill: the other libraries of CHALLENGE_IMPORTS in scripts/check_inventory.py, in this form; or nothing -->, so the claims can be read there without the rest of the project. `lake comparator` checks that `{{MAIN_MODULE}}` proves the same statements, that the definitions on both sides agree, that the proofs use only the three axioms above, and that the Lean kernel accepts them. The [configuration](comparator.json) lists the theorems and the permitted axioms. Whether the definitions express the notions of the paper is again left to the reader.
 
-1. Install the Lean release named in `lean-toolchain`.
-2. Before Lake runs, check what it will read: the repository has no
-   `lakefile.lean`, which Lake would run, commits nothing under `.lake` and no
-   build output, and has no `.lake/package-overrides.json`; `lakefile.toml`, in
-   printable ASCII, uses only `[[lean_lib]]` entries with a name and roots,
-   `[[require]]` entries with a plain name, an https git address and a full
-   commit, `[leanOptions]`, and the keys `name`, `version`, `defaultTargets`,
-   `allowNonModules` and descriptive keys, with no `srcDir`, `globs`,
-   `buildDir`, `subDir`, extra Lean arguments or executables, and no library
-   root under `Init`, `Lean`, `Std`, `Lake`, `Mathlib`, `Cache` or `Batteries`,
-   which `lake exe cache get` compiles. In `lake-manifest.json`, `packagesDir`
-   is `.lake/packages`, `lakeDir` is `.lake`, and there is no key Lake does not
-   write; every entry is a git package with a plain name, an https address that
-   is no path of the repository, a full commit, no `subDir`, plain
-   `configFile` and `manifestFile` names and no key Lake does not write; and
-   each requirement of `lakefile.toml` is its own entry with the same address
-   and commit. A plain name, once Lake's `«»` escape is removed, is a letter,
-   digit or `_` followed by letters, digits, `_`, `.` or `-`, so not `.` or
-   `..`: Lake uses it as a folder name under `.lake/packages`. Then fetch the
-   prebuilt Mathlib files: `lake exe cache get`; it must leave the commit
-   checked out and its Lean files as they were.
-3. Before anything is compiled, scan every `.lean` file of the repository
-   outside `.lake` and `.git` with the scan of the
-   lean-strict-verification-gate of
-   [ai-agents-skills](https://github.com/hoanganhduc/ai-agents-skills), at the
-   commit stored in the repository variable `AAS_COMMIT`. The scan refuses what
-   runs code, or widens what the proofs rest on, when Lean compiles or checks a
-   file: `#eval`, `#exit`, `#check_failure`, `#guard_msgs`, `IO.Process`,
-   `run_cmd`, `run_tac`, `elab`, `elab_rules`, `by_elab`, elaborator
-   attributes (`command_elab`, `term_elab`, `tactic`), `initialize`,
-   `@[extern]` and other foreign declarations, `axiom`, `unsafe`,
-   `native_decide`, `decide +native`, `ofReduceBool`, `ofReduceNat`,
-   `trustCompiler`, `reduceBool` and `reduceNat`; outside `audit/`, also
-   `sorry`, `admit` and `sorryAx`. A file outside `audit/` may import only
-   Lean's own modules, the packages `lake-manifest.json` pins and the
-   repository's own modules; a Challenge file, only Lean's own modules, Mathlib,
-   the packages Mathlib pins and the files of its Challenge. A library root that
-   is also a module root of a pinned package is refused, since Lake would look
-   that package's modules up in the repository first.
-4. Build the library: `lake build -q --iofail`. A good build prints no warning
-   and no info message, so no declaration uses `sorry`; `--iofail` makes info
-   messages, such as the output of `#eval`, fail the build, which `-q` alone
-   would hide. The build also fails when Lake built a module the scan did not
-   read.
-5. Print the axioms of the main theorems:
-   `lake env lean {{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`. Each main theorem
-   should depend on no axiom, or only on some of `propext`, `Classical.choice`
-   and `Quot.sound`.
-6. Audit the axioms of every theorem and lemma of the library, and of every
-   other declaration of the library that the paper marks, with the gate's
-   `axiom-audit --strict`, and replay every module of the library in Lean's
-   kernel with the gate's `kernel-check --strict`.
-7. Judge each main theorem with the gate:
-   `challenge-freeze --source-dir audit/<Theorem>`, which builds and exports
-   the Challenge in a sandbox, then `comparator --paranoid`.
+The inventory check follows imports from the default targets, the two modules in [Meta/](Meta/) and `Challenge.lean`. It also checks the libraries of the [Lake configuration](lakefile.toml) and that the challenge and the project do not import each other. The source scan rejects `sorry`, `sorryAx`, `admit`, `axiom` declarations and `native_decide` outside comments and strings. The only exceptions are the placeholder proofs in `Challenge.lean`. The scan reads only the source text and can miss unusual forms, such as code inside an interpolated string (`s!"…{…}…"`). On the compiled default targets, `lake check` replays the public declarations and everything they use through the kernel and rejects every use of an axiom other than the three above.
 
-The paper-companion lane of ai-agents-skills runs steps 2 to 6 with its command
-`lean-checks --mathlib-cache` and step 7 with `judge`, as the workflows below
-do; it reads the axioms of step 5 from the declarations themselves, walking
-them as Lean.CollectAxioms does but gathering a cycle's axioms as one, rather
-than from printed output, and a name passes step 6 only when the gate and that
-walk agree. Its `check` runs both on the author's machine, where Mathlib's
-files are already fetched; there, .lake content counts as the author's own
-build, so check a repository received from someone else as a fresh clone of it.
+## 6. Build instructions
 
-## What GitHub Actions checks
+The build needs Linux with Bash, Git, `nice` and `ionice`, [elan](https://github.com/leanprover/elan), Python 3.11 or later and network access for the first download. The scripts use only the Python standard library.
 
-- `verify-lean.yml`, on every push to `main`, on pull requests and by hand:
-  installs the pinned Lean release, checked against its sha256, and runs steps 2
-  to 6 with `lean-checks`: it checks `lakefile.toml` before Lake runs and only
-  then fetches Mathlib's prebuilt files; scans the sources before anything is
-  compiled; builds the library and fails on any warning, info message or
-  `sorry`, or on a module the scan did not read; checks that every main theorem
-  in `companion/correspondence.json` uses only the axioms listed for it; and
-  runs the gate's axiom audit and kernel replay. It saves the results,
-  with the fingerprint of the Lean content they belong to and the facts of the
-  marked Lean names that the site's cards show, as the artifact
-  `verify-lean-results`.
-- `comparator.yml`, on every push to `main` and by hand, never on pull requests:
-  runs step 7 with `judge`: it freezes each Challenge on the runner, where the
-  gate builds and exports it in a bubblewrap sandbox, and judges the library's
-  proof against it with the gate, with `--paranoid`, in the same sandbox. A
-  theorem without a Challenge is reported as "no frozen statement". The gate's
-  receipt of each run stays with the results; `verification.json` gives only
-  its sha256.
-- `site.yml`: by hand only, on `main`. It gathers the latest results of
-  `verify-lean` and `comparator` whose Lean content matches this commit,
-  including results that failed, from runs started by a push or by hand,
-  never from pull requests, into `verification.json`; builds the PDF, the
-  Lean view and the visual view with the paper-companion lane of
-  ai-agents-skills at the commit in `AAS_COMMIT`; and writes a summary that
-  lists failures first. It publishes to GitHub Pages only when the run is
-  started with "publish" ticked; give the `github-pages` environment a required
-  reviewer so that publishing also waits for the author's approval.
+The [toolchain](lean-toolchain) selects Lean {{LEAN_VERSION}}. The [manifest](lake-manifest.json) pins [Mathlib] at [`{{MATHLIB_REV}}`](https://github.com/leanprover-community/mathlib4/tree/{{MATHLIB_REV}}) and fixes its dependencies. <!-- fill: "It also pins" the other libraries of lakefile.toml "at" their commits, in the same form; or nothing --> The following commands run from the project root. Here `lake exe cache get` downloads the prebuilt [Mathlib] files. Without it, `lake build` compiles [Mathlib] from source, which is very slow.
 
-The results that `verify-lean` and `comparator` save are artifacts, which GitHub
-deletes after the repository's retention period (90 days unless the repository
-sets fewer). Run `site.yml` before then, or keep the results elsewhere.
+```bash
+set -eo pipefail
+lake exe cache get
+nice -n 19 ionice -c3 lake build
+nice -n 19 ionice -c3 lake build Meta.AxiomsAudit 2>&1 | \
+  python3 scripts/check_axioms.py
+python3 scripts/check_inventory.py
+python3 scripts/check_axioms.py --scan
+python3 scripts/gen_correspondence.py --check
+```
 
-## Limits of the Lean checks
+Two further checks require a working [Bubblewrap](https://github.com/containers/bubblewrap) sandbox. The first replays the default targets through the kernel, and the second compares `{{MAIN_MODULE}}` with `Challenge.lean`:
 
-- The checks trust the Lean kernel, Mathlib and the other packages
-  `lake-manifest.json` pins (Lake runs their configuration, a `lakefile.lean`
-  included, and compiles them; they are not scanned), the pinned Lean release,
-  bubblewrap, the gate at the pinned commit of ai-agents-skills, and the machine
-  that ran them (a GitHub runner, or the author's machine). A change to the
-  pinned packages is a change of what the checks trust; review it as code.
-- The main theorems may use the axioms `propext`, `Classical.choice` and
-  `Quot.sound`.
-- No machine checks that a Lean statement means the same as the printed one.
-  [CORRESPONDENCE.md](CORRESPONDENCE.md) records who compared them, and when.
-- The comparator compares statements symbol by symbol, and it checks only the
-  main theorems that have a Challenge.
-- The axiom audit names declarations one by one, so it cannot check a private
-  declaration; `verification.json` lists what it could not check individually.
-- A definition can be vacuous; see "Consistency checks of the definitions".
-- The sha256 of each Challenge is stored in this repository, so it only catches
-  accidental edits. The author keeps the Challenges correct.
-- A result produced on the author's machine is the author's report. Logs on
-  GitHub expire.
+```bash
+nice -n 19 ionice -c3 lake check
+nice -n 19 ionice -c3 lake comparator --config comparator.json
+```
 
-## Imported formalizations
+To regenerate the index after a change of the marks, run `python3 scripts/gen_correspondence.py` without `--check`.
 
-<!-- fill: for each imported Lean project, its repository, pinned commit, licence and the files used; or "none" -->
+## 7. Layout
 
-## Repository layout
+| Path | Contents |
+| --- | --- |
+| [paper/](paper/) | The paper: source and compiled PDF |
+<!-- fill: one row for each Lean library: | [Name.lean](Name.lean), [Name/](Name/) | what it contains | -->
+| [Challenge.lean](Challenge.lean)<!-- fill: ", [Challenge/](Challenge/)"; or nothing without this folder --> | The main results as statements without proofs<!-- fill: ", and the definitions behind them"; or nothing without this folder --> |
+| [Meta/](Meta/), [scripts/](scripts/) | Axiom audit, inventory, source scan and correspondence checks, and the program that prints the data for a companion website |
+| [site/](site/) | Website builder, browser checks and locked JavaScript dependencies |
+| [CORRESPONDENCE.md](CORRESPONDENCE.md) | Statement index: each paper statement with its Lean declarations |
+| [lakefile.toml](lakefile.toml), [lake-manifest.json](lake-manifest.json), [lean-toolchain](lean-toolchain), [comparator.json](comparator.json) | Build, dependency and comparator configuration |
+| [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [licenses/](licenses/) | Licence, third-party components and their licence texts |
+| [CITATION.cff](CITATION.cff), [formalization.yaml](formalization.yaml) | Citation and project metadata |
 
-- `paper/`: LaTeX source of the paper. Passages that match a Lean declaration
-  are wrapped in `% lax begin <Lean name>` and `% lax end`.
-- `{{LEAN_PACKAGE}}/`: the Lean library; `{{LEAN_PACKAGE}}/Meta/AxiomsAudit.lean`
-  prints the axioms of the main theorems.
-- `audit/`: one frozen statement (Challenge) per main theorem, outside the
-  Lake project; the comparator gate builds each in a workspace of its own.
-- `companion/correspondence.json`: for each main theorem, its label in the
-  paper, its Lean name, its Challenge and sha256, its permitted axioms and the
-  state of the comparison with the paper.
-- `.github/workflows/`: the three workflows above.
+The default targets of the [Lake configuration](lakefile.toml) import every module except those in [Meta/](Meta/) and the challenge. <!-- fill: which files import only part of a folder; or nothing -->
 
-## Website build tools
+## 8. CI
 
-The site is built by `site.yml` with pdfLaTeX, biber, pandoc, poppler and
-Graphviz from Ubuntu, and with pdf.js, Shiki and KaTeX at the versions that
-`tools/paper-companion/package-lock.json` of ai-agents-skills pins at the
-commit in `AAS_COMMIT`. Lean code is coloured and formulas are written when the
-site is built; of these libraries, only pdf.js is published with the pages.
+[Verify](.github/workflows/verify.yml) runs only when someone starts it, for example from the Actions tab. It uses read-only repository permissions and the [Mathlib] cache. It first removes unused preinstalled software from the runner to free disk space, installs Bubblewrap and lifts the runner's restriction on unprivileged user namespaces, which Bubblewrap needs. It then runs `lake check`, `lake comparator` and the separate axiom audit, saves the statement and docstring of each marked declaration for a companion website, and runs the inventory and source checks and the correspondence check. The comparator, the audit and the saving run only if `lake check` succeeds, and the other three checks run even if it fails. The `verification` artifact contains `verification.json` and, when available, the printed axioms and the saved statements. `verification.json` records the commit, the workflow run and attempt, the outcome of each step from the checkout to the correspondence check, the status of `lake check`, and a SHA-256 digest of the files in the working directory at the end of the run, without `.git`, `.lake`, caches and logs. The digest is `null` if the checkout fails.
 
-## Citation and licence
+The **Build site** job uses the `verification` artifact from that run and checks out the same commit. It builds the Visual and Lean views with [the website builder](site/build_site.py) and tests the pages in Chrome. The home page links to the run that produced the results. A failed check can appear on the site if the data needed to build it are available. If the Lean statements or axiom report are missing, the build stops. After the browser checks pass, the website is available for download as the `site` artifact. Publication on GitHub Pages is a separate step.
 
-- Citation: [CITATION.cff](CITATION.cff).
-- Licence: the code is under the Apache License 2.0 ([LICENSE](LICENSE)); the
-  paper text in `paper/` is under {{PAPER_LICENSE}} ([paper/LICENSE](paper/LICENSE)).
+<!-- fill: only when the project proves results beyond the statements of the paper, one section about them: "## 9. " and their name; the numbers of the sections below then rise by one. Otherwise nothing. Those in comparator.json also belong in BEYOND in scripts/gen_correspondence.py. -->
 
-## Credits
+## 9. AI-use disclosure
 
-**Paper and Lean view.** The view of the paper beside its Lean statements, and
-the passage markers `% lax begin <name>` and `% lax end`, follow the design of
-the Lax archive, https://laxarchive.org (Édouard Bonnet, Jan Dreier, Clemens
-Kuske). This site is an independent implementation, is not part of Lax, and
-uses no code, styles, interface text, fonts or other assets of Lax.
+<!-- fill: "The Lean formalization was written mainly with" the tool, "using the model" or "using the models" their names; or "No AI tool was used to write the Lean formalization." The user says which tools and models are named, and each has the official name that its maker uses. -->
 
-**Visual paper.** The visual paper follows the visual-paper method in
-math-paper-skills, https://github.com/amelieloher/math-paper-skills, skill
-`visual-paper`, commit fb1899d. Copyright (c) 2026 Scott Armstrong and Amélie
-Loher. Licensed under the Creative Commons Attribution 4.0 International
-License, https://creativecommons.org/licenses/by/4.0/. We restated the method in
-our own words and changed it: the site is built from the paper's own
-repository, prepared locally and published after the author's review; there is
-no arXiv watcher and no automatic deployment; audit verdicts use the
-claim-ledger values of ai-agents-skills (`imprecise` is recorded as `partial`);
-each explanation sentence shows its citations and its check on the page; pages
-are static, one per statement, with static graph pictures; Lean status comes
-from this repository's own verification records; figures are made with our own
-tools; planted-error trials run only with the author's consent for each trial,
-and rates and sample sizes are the author's choice; pages are checked in
-Chromium only, not in WebKit; site prose follows the author's writing rules.
-The design is also inspired by two visual companions:
-https://scottnarmstrong.github.io/hcp-visual-paper/, to Armstrong, Kuusi and
-Loher, *Homogenization at a polynomial scale in high contrast*, and
-https://amelieloher.github.io/DF-visual-paper/, to Loher, Mooney and Mouhot,
-*Döblin–Fourier cancellation and kinetic Aleksandrov estimates*. We found no
-licence that grants reuse of those sites' own code, styles, text or images, and
-this site uses none of them.
+## 10. Citation
 
-**Lean checks and README.** The README layout, the correspondence table, the
-axiom-audit module and the frozen Challenge statements that the comparator
-checks the library against are modelled on HighContrastHomogenization,
-https://github.com/scottnarmstrong/HighContrastHomogenization (Armstrong, Kuusi,
-Loher; Apache-2.0). Files adapted from it keep its licence notice and state what
-was changed. The comparator checks run Lean's `lake comparator` through the
-lean-strict-verification-gate of ai-agents-skills. Removing preinstalled tools to
-make room for Mathlib on a GitHub runner is inspired by
-LeanAutoformalizationSkills,
-https://github.com/scottnarmstrong/LeanAutoformalizationSkills.
+To cite the paper:
 
-**Third-party software.** The website publishes pdf.js (Apache-2.0) with its
-licence text; [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) lists every
-third-party file published with the website. When `AAS_COMMIT` changes, set the
-pdfjs-dist version in that file to the one `tools/paper-companion/package-lock.json`
-of ai-agents-skills pins at that commit; the site workflow's `third_party` check
-fails until they match.
+```bibtex
+@<!-- fill: "misc"; or, for a paper that has appeared, "article" or "inproceedings" -->{<!-- fill: a key, such as AuthorAuthor2026 -->,
+  author        = {<!-- fill: the authors, joined by "and" -->},
+  title         = {{{{PAPER_TITLE}}}},
+  <!-- fill: for a paper that has appeared, its further fields, such as journal and doi, each with a comma after it; otherwise nothing -->
+  year          = {<!-- fill: the year of version 1 or, for a paper that has appeared, of its publication -->},
+  eprint        = {{{ARXIV_ID}}},
+  archivePrefix = {arXiv},
+  primaryClass  = {<!-- fill: the primary class on arXiv, such as cs.DS -->}
+}
+```
 
-**Related tools.** Dependency graphs of formalization projects are familiar
-from leanblueprint, https://github.com/PatrickMassot/leanblueprint; this site
-does not use it.
+To cite the Lean formalization:
+
+```bibtex
+@misc{<!-- fill: the same key, ending in Lean -->,
+  author       = {<!-- fill: the authors of the formalization, joined by "and" -->},
+  title        = {{Lean formalization of {{PAPER_TITLE}}}},
+  year         = {<!-- fill: the year -->},
+  howpublished = {\url{https://github.com/{{REPOSITORY}}}}
+}
+```
+
+[CITATION.cff](CITATION.cff) gives the same citations in machine-readable form. [formalization.yaml](formalization.yaml) describes the project in the [formalization.yaml v0.4 format](https://github.com/mathlib-initiative/formalization.yaml).
+
+## 11. Licence
+
+The project uses the [Apache License 2.0](LICENSE). The copy of the paper in [paper/](paper/) <!-- fill: "uses {{PAPER_LICENSE_LINK}}, the licence of the paper on arXiv"; or, when arXiv does not have it under this licence, "uses {{PAPER_LICENSE_LINK}}"; or, when its authors give no public licence, "has no public licence, and all rights stay with its authors" -->. The Python programs in [site/](site/) use [GPL-3.0-or-later](site/COPYING). [NOTICE.md](NOTICE.md) lists the third-party components and their licence texts.
+
+<!-- fill: one line in the form of the next one for each other library that the text names; or nothing -->
+[Mathlib]: https://github.com/leanprover-community/mathlib4

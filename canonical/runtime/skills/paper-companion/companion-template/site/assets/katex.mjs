@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Render formulas for a paper-companion site with KaTeX (https://katex.org, MIT licence), as
+// Render formulas for the website with KaTeX (https://katex.org, MIT licence), as
 // MathML only: the pages then need no KaTeX stylesheet, no fonts and no inline styles.
 // Usage: node katex.mjs <node_modules directory> <in.json> <out.json>
 //   in.json: {"<id>": {"tex": "...", "display": true|false}, ...}

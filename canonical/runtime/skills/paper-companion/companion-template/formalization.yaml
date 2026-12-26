@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathlib-initiative/formalization.yaml/main/schema/formalization.schema.json
+version: "v0.4"
+
+project:
+  name: "{{PAPER_TITLE}}"
+  description: >-
+    Lean formalization of <what is formalized, with the main theorems in words>
+  authors: ["<author of the formalization>"]
+  license: "Apache-2.0"
+
+sources:
+  - title: "{{PAPER_TITLE}}"
+    authors: ["<author of the paper>"]
+    id: "arXiv:{{ARXIV_ID}}"
+    type: "article"
+    location: "paper/paper.tex, <version N of the paper, with its date when the paper is not on arXiv; or version N on arXiv>, and paper/paper.pdf, compiled from it"
+    relationship: "formalizes"
+    license: "{{PAPER_LICENSE}}"
+# fill: one entry of this form for each other source that the Lean code formalizes or adapts, with the
+# place in it under location and what is taken from it under note; or nothing
+
+# fill: one entry for each other formalization from which Lean files or passages come and for each library that
+# lakefile.toml requires besides Mathlib, with the second line below only when something was copied; or nothing.
+# In every optional block of this file, "# " is removed from the lines that stay.
+# # NOTICE.md lists the files and passages taken from these projects.
+# related_formalizations:
+#   - id: "<https address of the project at the commit used here>"
+#     relationship: "builds-on"
+#     note: >-
+#       <what it supplies>
+
+classification:
+  arxiv: ["<arXiv class, such as cs.DS>"]
+  msc2020: ["<MSC 2020 class, such as 68Q17>"]
+
+status:
+  scope: >-
+    <which statements are formalized, under which published hypotheses>
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms: ["propext", "Classical.choice", "Quot.sound"]
+  main_results:
+    - declaration: "{{MAIN_THEOREM}}"
+      file: "{{MAIN_FILE}}"
+      sorry_count: 0
+      axioms: ["propext", "Classical.choice", "Quot.sound"]
+      comparator_config: "comparator.json"
+# fill: for a published result that this theorem takes as a hypothesis,
+#       literature_dependencies:
+#         - statement: "<the result>. Lean hypothesis: <its Lean name>."
+#           source: "<authors, title, place, year, theorem>"
+# and one entry of this form for each other theorem of comparator.json; or nothing
+
+automation:
+  methods:
+    - method: "<manual, copilot, agent, autonomous or other>"
+# fill: for an AI tool, with the names that README.md gives; otherwise nothing
+#       models: ["<model>"]
+#       framework: "<tool>"
+  notes: "<the sentence of README.md on the use of AI>"
+
+fidelity:
+  divergences: >-
+    <how the Lean statements differ from the printed ones>. README.md, Section 4, and
+    CORRESPONDENCE.md record the representation choices.
+
+review:
+  status: "<unchecked, agent-reviewed, self-assessed, peer-reviewed or author-verified>"
+
+alignment:
+  entrypoint: "{{MAIN_FILE}}"
+  index: "CORRESPONDENCE.md"

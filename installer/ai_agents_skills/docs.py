@@ -2445,6 +2445,13 @@ reconcile the existing attempt under the job policy; do not treat a pending
 result as success or automatically submit a replacement. See
 [Research jobs](research-jobs.md) for bounded recovery and stop behavior.
 
+A formalization that Lean accepts is not yet ready to be published. Before it becomes
+public, and for a companion repository or a website of the paper, use the
+`paper-companion` skill and its [workflow](paper-companion-workflow.md): every paper gets
+the same repository, what readers have no use for goes before publication, and the Lean
+checks (`lake check`, `lake comparator` and the axiom audit) run on GitHub when someone
+starts them. No formalization repository mentions ai-agents-skills.
+
 If a Lax artifact is requested later, use the existing
 [per-paper workflow](lax-paper-workflow.md) operation `from-existing-lean`.
 It adds export, adaptation, independent verification, and readiness requirements;

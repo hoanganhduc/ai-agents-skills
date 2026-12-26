@@ -1963,7 +1963,7 @@
       ]
     },
     "paper-companion": {
-      "description": "Build a companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code, GitHub Actions that check the Lean, and a GitHub Pages site with a paper-and-Lean view and a visual paper. Use when the user asks for a companion repository or website of a paper; Lax submissions use lax-formalization instead.",
+      "description": "Build a public companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code and a GitHub workflow that checks the Lean - and a website that shows the paper beside its Lean statements. Use when the user asks for a companion repository or website of a paper, before the formalization of a paper is published, and when a paper with such a repository gets a new version; Lax submissions use lax-formalization instead.",
       "profiles": [
         "formal-research",
         "formal-research-remote",
@@ -1980,9 +1980,12 @@
         "python-runtime"
       ],
       "optional_dependencies": [
-        "lean-cli",
-        "lake-cli",
-        "mathlib-cache"
+        "tex-runtime",
+        "node-runtime",
+        "pdftotext-system-tool",
+        "pandoc-system-tool",
+        "graphviz-system-tool",
+        "chromium-browser-system-tool"
       ],
       "recommended_templates": [
         "paper-companion-workflow"

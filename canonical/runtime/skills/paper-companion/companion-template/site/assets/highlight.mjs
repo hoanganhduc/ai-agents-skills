@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Highlight Lean code for a paper-companion site with Shiki (https://shiki.style, MIT licence).
+// Highlight Lean code for the website with Shiki (https://shiki.style, MIT licence).
 // Usage: node highlight.mjs <node_modules directory> <in.json> <out.json>
 //   in.json: {"<id>": "<Lean code>", ...}; out.json: {"<id>": "<html>", ...}
 import { readFile, writeFile } from 'node:fs/promises';

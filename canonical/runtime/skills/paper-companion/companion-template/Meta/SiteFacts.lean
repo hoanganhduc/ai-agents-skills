@@ -1,15 +1,14 @@
 /-
-SPDX-License-Identifier: Apache-2.0
-Facts about Lean names for a paper-companion site, read from the built library.
+Facts about Lean names for the website of the paper, read from the built library.
 
-Run inside the paper's Lake project:
-  lake env lean --run companion_info.lean <module>... -- <name>...
+Run it in the root of the project after `lake build`:
+  lake env lean --run Meta/SiteFacts.lean <module>... -- <name>...
 The modules are imported with their environment extensions, so that signatures are printed with
 the notations of Lean and Mathlib; loading the extensions runs the `initialize` code of the imported
 modules, which `lake build` of the same library has already run. For each name one JSON object is
 printed on its own line:
 - a declaration: kind, signature, docstring, module and source lines;
-- a module name: the same facts for each declaration it holds (marks may name a whole module);
+- a module name: the same facts for each declaration it holds;
 - anything else: kind "missing".
 -/
 import Lean
@@ -25,8 +24,8 @@ def kindOf : ConstantInfo → String
   | .recInfo _ => "recursor"
   | .quotInfo _ => "quot"
 
-def runMeta (env : Environment) (x : MetaM α) : IO α := do
-  let ctx : Core.Context := { fileName := "<companion>", fileMap := default, options := {} }
+def runMeta {α : Type} (env : Environment) (x : MetaM α) : IO α := do
+  let ctx : Core.Context := { fileName := "<website>", fileMap := default, options := {} }
   let (a, _) ← (x.run' {} {}).toIO ctx { env }
   return a
 
@@ -78,7 +77,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let modules := args.takeWhile (· != "--")
   let names := (args.dropWhile (· != "--")).drop 1
   if modules.isEmpty || names.isEmpty then
-    IO.eprintln "usage: lean --run companion_info.lean <module>... -- <name>..."
+    IO.eprintln "usage: lean --run Meta/SiteFacts.lean <module>... -- <name>..."
     return 2
   initSearchPath (← findSysroot)
   let env ← importModules (modules.map fun m => { module := m.toName }).toArray {} (trustLevel := 1024)

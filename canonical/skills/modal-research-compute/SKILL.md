@@ -151,6 +151,66 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
   doctor
 ```
 
+## Lean projects
+
+Points to watch, from Lean 4 projects with Mathlib that ran on Modal in December 2026.
+
+- **The job.** The program is Python text in `payload.python_source` (in base64:
+  `payload.python_source_b64`), and the broker calls its function `main`. Set
+  `"policy": {"backend": "modal"}`; otherwise the broker prefers the local machine and Kaggle.
+  `memory_mb` from 32768 on selects `run_highmem_job`. A commit that is not pushed travels in
+  the program, for example as a `git bundle` in base64.
+- **A short job first.** Send a job to `run_cpu_job` that does everything up to the first
+  compilation: tools, checkout, Lean, the Mathlib cache, one small Lean file and Bubblewrap.
+  It takes about four minutes and finds what would otherwise stop the main job.
+- **Bubblewrap**, which `lake check` and `lake comparator` need.
+  - Create `/run/user` first. Without it `lake check` stops with "Can't create file
+    /run/user: Read-only file system".
+  - Containers on Modal always run as root (https://modal.com/docs/guide/existing-images),
+    without the right to create namespaces directly. `bwrap` asks for a user namespace by
+    itself only when it is not started by root, so `bwrap --ro-bind / / true`, the test that
+    `leanprover/lean-action` v1.8.0 makes before `lake check`, is refused: "Creating new
+    namespace failed: Operation not permitted". It works with `--unshare-user`, for example
+    through a script named `bwrap`, earlier in `PATH`, that adds this option. Lake's own call
+    has `--unshare-all` and is not affected.
+  - GitHub's runner differs: a job there runs as an ordinary user on a virtual machine. On
+    Ubuntu 24.04 it needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
+    before the check; on Ubuntu 26.04, now `ubuntu-latest`, the sandbox starts without it. A
+    run on Modal shows neither.
+- **Tools.** The image has no `git`, `curl`, `sudo` or `bwrap`; `apt-get` installs them. Leave
+  out the `sysctl` line of a GitHub workflow.
+- **Threads.** `nproc` shows 18 in `run_cpu_job` and 20 in `run_highmem_job`, not the reserved
+  4 and 16, and Lake starts as many jobs. Set `LEAN_NUM_THREADS`: the reserved cores, or 4 when
+  the run is to show what GitHub's runner needs. With Lean 4.35 and 4.36 it does not reach the
+  sandbox of `lake check` and `lake comparator`.
+- **Memory.** `/proc/meminfo` shows the host. Sum `Anonymous` in `/proc/<pid>/smaps` over the
+  processes: `VmRSS` counts the shared pages of the `.olean` files once for each process, and
+  its sum reached 111 GB on a function with 64 GB reserved. With Lean 4.37 the highest value of
+  `lake check` came near its end, when `lake` still holds the export and `leanchecker` replays
+  it. The `/tmp` inside the sandbox is in memory too and is not part of this sum; the export
+  file lies outside it, on the disk of the container.
+- **Time and cost** on `run_highmem_job`, at the list price of December 2026.
+  - Lean 4.37.0, 929 modules to compile (211 of the project, the others from two dependencies
+    without a cache), 4 threads: 3 minutes for the Mathlib cache, 31 for `lake check` with at
+    most 11.8 GB, 2 for `lake comparator`; 37 minutes in all, about 0.8 USD.
+  - Lean 4.35.0, 806 modules, no limit on the threads: 18 minutes for `lake build`, 66 for
+    `lake check`; 87 minutes in all, about 1.8 USD.
+  - Where Lean may not run on the user's machine, these figures stand in for the measurement
+    that `compute-offload-sizing-gate` asks for.
+  - Most jobs start within seconds, but two waited 8 and 26 minutes.
+  - The broker compares its cost cap with an estimate before the start and passes no time limit
+    to Modal. A job ends at the limit of the function (6 hours, about 7.6 USD) or at one in the
+    program itself: set one, with some minutes left for packing the results.
+- **Results.** Only what `main` returns comes back, with what Python itself prints; if `main`
+  raises, only the text of the exception does, so catch it and return it. The output of other
+  programs goes only to Modal's log and the disk of the container is lost, unless the job
+  collects them. Return the logs compressed. Write one line for each finished step to
+  `sys.__stderr__`: it goes to Modal's log, which the Starter plan keeps for one day (the broker
+  has no command for it; `modal app logs <app> --function-call <call id>`).
+- **Waiting.** Use `submit` and then `wait`: `submit --wait` records no call id, so a lost
+  connection loses the result. When `wait --timeout` runs out, the broker reports `failed` with
+  an empty `detail` although the job goes on: call `wait` again, do not submit again.
+
 ## Operational notes
 
 - The broker is the decision boundary. Do not call Modal directly from the normal Codex flow when the broker can handle the task.

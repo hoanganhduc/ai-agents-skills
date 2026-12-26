@@ -1,75 +1,326 @@
 ---
 name: paper-companion
-description: Build a companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code, GitHub Actions that check the Lean, and a GitHub Pages site with a paper-and-Lean view and a visual paper. Use when the user asks for a companion repository or website of a paper; Lax submissions use lax-formalization instead.
+description: Build a public companion repository for a mathematics paper from an ordinary Lean project - the paper, its Lean code and a GitHub workflow that checks the Lean - and a website that shows the paper beside its Lean statements. Use when the user asks for a companion repository or website of a paper, before the formalization of a paper is published, and when a paper with such a repository gets a new version; Lax submissions use lax-formalization instead.
 ---
 
 # Paper companion
 
-One repository per paper holds the LaTeX source in `paper/`, an ordinary Lean
-4 project, three GitHub Actions workflows and the source of a two-part website:
-`/lean/`, the paper beside its Lean statements (inspired by the Lax archive,
-https://laxarchive.org, and credited as such), and `/visual/`, a
-statement-by-statement version of the paper (no explanations yet). This lane is
-separate from `lax-formalization`: it never
-edits a file of that lane, and it calls that lane's TeX filter unchanged.
+One repository per paper holds the paper in `paper/`, an ordinary Lean 4 project and
+one GitHub Actions workflow, Verify, which checks Lean and builds a static website.
+The builder lives in `site/` and the generated pages go into a workflow artifact.
+The `/lean/` view
+shows the paper beside its Lean statements (inspired by the Lax archive,
+https://laxarchive.org, and credited as such), and `/visual/` has a page for each
+numbered statement. This lane is separate from `lax-formalization`: it never edits a
+file of that lane, and it calls that lane's TeX filter unchanged.
+
+## One template for every paper
+
+`companion-template/` in the runtime is the repository of every paper. Its folders and
+its texts follow the owner's repository TSTJ-Small-Treewidth
+(https://github.com/hoanganhduc/TSTJ-Small-Treewidth). Only the Lean code is the
+paper's own.
+
+- Fill the places that the template marks, and change nothing else. No section,
+  heading, sentence, folder or further document is added, dropped or reworded for one
+  paper. Where a place to fill quotes a sentence, use this sentence word for word.
+- In the scripts, only the block of settings near the top belongs to the paper.
+- When a paper needs something that the template lacks, or a reader wants another
+  wording, do not change the one repository. Propose the change of the template to the
+  user, make it there first, and carry it over to every repository.
+- `check` reports departures: `other_files` names each file that belongs neither to the
+  template nor to the paper nor to a Lean library, and `template_text` gives the first
+  words where a file leaves the template. They see nothing inside the places to fill, and
+  they cannot judge the files in `paper/`: `paper_files` only warns of one that the source
+  does not mention.
+
+The template differs from TSTJ-Small-Treewidth where that repository has nothing to
+follow: the link to the website, `Meta/SiteFacts.lean` with its step in Verify, the marks
+in the paper, `paper/CHANGES.md`, and links on the names of libraries.
 
 ## Steps
 
-1. Agree with the user which paper, which Lean project and which main theorems.
-   The original paper and the research repository are never edited; the
-   companion repository holds copies.
-2. On the user's request, run `init` on the paper repository. Show the plan;
-   files are added only with `--apply` after the user approves the list. An
-   existing file is never overwritten. When `paper/` holds the paper, `init`
-   also writes the records of the visual paper, `companion/visual/items.json`,
-   `steps.json` and `macros.json`: each numbered result of the filtered paper,
-   its proof, the sha256 of their source lines, and the paper's one-line macro
-   definitions, which form the one macro table of the site.
-3. Prepare the Lean project. In `lakefile.toml`, keep `allowNonModules = true`:
-   with Lake 4.37, every file without a `module` header that imports Mathlib
-   repeats a warning for every job, which filled 11 GB of log in one trial.
-   Keep `lakefile.toml` within the grammar `lean-checks` reads (see Runtime),
-   and `lake-manifest.json` as Lake writes it for pinned https git packages; a
-   `lakefile.lean` is refused, since Lake runs it.
-   Write `lake-manifest.json` before the first build, build with
-   `lake build -q --iofail` (`-q` alone hides info messages such as `#eval` output),
-   and do not keep the full Lake output on disk. Check free disk and memory
-   first (`get-available-resources`); call Lean tools by the absolute path of
-   the pinned toolchain, not through elan.
-4. For each main theorem: wrap its passage in `paper/` between
-   `% lax begin <Lean name>` and `% lax end`; write its Challenge directory
-   `audit/<Theorem>/`: `AASChallenge.lean`, which states the theorem and ends
-   in `sorry`, and copies of the modules its definitions come from, under
-   their own names and with their own import lines (a private name includes
-   its module's name, and other imports change the instances Lean picks);
-   record its path, the gate's files digest and the proving module in
-   `companion/correspondence.json`. The user
-   approves each Challenge and its sha256, and compares each Lean statement
-   with the paper; only the user sets the comparison status to `accepted`.
-5. Run `check` until nothing fails, then `ready`; with `--lean-bin` it also
-   runs the steps of the workflows on this machine. A step that did not run is
-   `not_run`, never `pass`. The TeX filter stops at its first refusal; `check`
-   and `preview` call it again with each refused line blanked, so they list
-   every refusal as `file:line: reason` (a refusal after the first can be a
-   consequence of an earlier one). When the paper changes, `check` names every result
-   whose source lines changed; after the user reviews the change, remove the
-   changed record files and run `init --apply` to write them again.
-6. Publication, each step only after the user approves it: push the AAS commit
-   that the workflows use; review the TeX edits and the privacy list; make the
-   first commit; create the GitHub repository and set the variables
-   `AAS_COMMIT`, `COMPARATOR_TIMEOUT`, `COMPARATOR_MEMORY` and
-   `COMPARATOR_MIN_FREE_DISK` (the user chooses the limits after a measured
-   run); push; configure Pages and publish. When `AAS_COMMIT` changes, set the
-   pdfjs-dist version in `THIRD_PARTY_LICENSES.txt` to the one
-   `tools/paper-companion/package-lock.json` pins at that commit; preview's
-   `third_party` check fails until they match.
+1. Agree with the user which paper, which Lean project and which main theorems, and
+   whether the repository will be public or private. GitHub runs Verify with 16 GB of
+   memory in a public repository and 8 GB in a private one, so a large project may have
+   to be public from its first push. With GitHub's free plan only a public repository
+   can have a website, and the website is public in any case. There is no website yet for
+   a paper with a layout of two columns; its repository is finished when Verify, started in
+   step 9, has passed. The original paper and the research repository are never edited; the
+   companion repository holds copies. Unfinished proofs go through `informal-to-lean-formalization-runbook` first, and
+   a project older than Lean 4.35.0 is upgraded first.
+2. Make a new folder outside the research repository.
+   - Copy the paper into `paper/` as `paper.tex`, `refs.bib` and `paper.pdf`. The source
+     is best one file, as arXiv shows it; join its files before any mark is added
+     (`latexpand` drops comments, so it would drop the marks). Compile the PDF from
+     exactly this source, and again when the edits of the TeX source are finished. When the
+     paper is on arXiv, compare this PDF with the newest one there: a copy with another text
+     is the next version ("Versions of the paper").
+   - Copy the Lean project into the top of the folder without its `.git` and `.lake`,
+     and without its README, `.gitignore` and workflows (a `lean_action_ci.yml` builds
+     on every push). Ask the user when its licence is not Apache-2.0. Run
+     `git init -b main`.
+   - On the user's request, run `init` and show the plan; files are added only with
+     `--apply`, after the user approves the list. Give `--paper-title` as plain text
+     ("k ≥ 3", no TeX), and `--arxiv-id none` when the paper is not on arXiv. The user
+     chooses the licence of the copy of the paper, `--paper-license`: the one that it has
+     on arXiv, another Creative Commons licence, or `none` when arXiv has only its own
+     licence and the authors give no other. An existing file is never overwritten, so a
+     project with its own `lakefile.toml` gets by hand what the template's one has:
+     `version`, `allowNonModules = true` and the libraries `Challenge` and `Meta`.
+3. Prepare the Lean project.
+   - Show the user every edit of the copied Lean code before making it: `axiom`
+     statements that the library proves, names and docstring fields of another archive (a
+     Lax submission has both), `#print` files inside the library.
+   - Keep `allowNonModules = true`: with Lake 4.37, every file without a `module` header
+     that imports Mathlib repeats a warning for every job, which filled 11 GB of log in
+     one trial.
+   - A project whose proofs are in more than one library (`Challenge` and `Meta` do not
+     count) names each of them in four files: `defaultTargets` in `lakefile.toml`,
+     `DEFAULTS` in `scripts/check_inventory.py`, the imports of `Meta/AxiomsAudit.lean`,
+     and the modules that `.github/workflows/verify.yml` gives to `Meta/SiteFacts.lean`.
+   - Where Lean may run on the user's machine: write `lake-manifest.json` before the
+     first build, build with `lake build -q`, and do not keep the full Lake output on
+     disk. Check free disk and memory first (`get-available-resources`); call Lean tools
+     by the absolute path of the pinned toolchain, not through elan.
+   - Where Lean runs only on GitHub, Verify is the first build. Take `lake-manifest.json`
+     from the research repository and check that every commit it pins is public. Compare
+     the code with the last commit that was built: `lean_code()` in
+     `scripts/check_inventory.py` blanks the comments and the strings of a file, so compare
+     its results without white space, and the strings (such as those of notations)
+     separately.
+4. State the main theorems.
+   - Wrap the passage of each main theorem in `paper/paper.tex` between
+     `% lax begin <Lean name>` and `% lax end`, name the theorem in `comparator.json`, and
+     state it in `Challenge.lean` as the template shows: `by sorry` as its proof, and a
+     docstring that quotes the LaTeX source of the statement in “…”. The two comments of a
+     mark stand on lines of their own, outside display mathematics, verbatim text and
+     boxes. The statement declares all its variables itself and contains no `:=`, `=>` or
+     `where`; `fun x ↦ …` and `@f V …` do without them.
+   - The one `solution_module` of `comparator.json` declares all these theorems itself.
+     Where a project proves them in several modules, propose to the user one module that
+     states them again and uses these proofs.
+   - Copy the project's own definitions behind the statements into `Challenge/`, one file
+     for each file of the project that holds some, with the same import lines, except that
+     the import of a file of the project becomes the import of its copy: Lean shares its
+     internal functions for pattern matching within a file, and other imports change the
+     instances it picks. Definitions of a pinned dependency are imported, not copied; name
+     the dependency in `CHALLENGE_IMPORTS` of `scripts/check_inventory.py`. When the Lean
+     code is final, compare these copies with the project once more.
+   - Mark the other results too, and list every marked name in `Meta/AxiomsAudit.lean`
+     (`scripts/gen_correspondence.py --names` prints them). The settings of that script
+     hold a note for each statement without a mark (`NOTES`); the published results that a
+     Lean statement takes as hypotheses, "None" included for each main result
+     (`HYPOTHESES`); what each marked passage outside the numbered statements is about
+     (`PASSAGES`); and each theorem of `comparator.json` that is no result of the paper
+     (`BEYOND`). The script prints all rows that `scripts/expected_paper_labels.tsv` lacks:
+     compare the numbers with the PDF, and add the pages.
+   - The user compares each statement in `Challenge.lean` with the paper and approves it,
+     with the differences that `CORRESPONDENCE.md` records above its index. When the
+     passage, the Lean statement or these differences change, ask again: no check notices a
+     statement that changed both in the library and in `Challenge.lean`. The repository does
+     not say who compared or approved the statements. An answer in a conversation is not a
+     sentence to publish under the user's name; only `review` in `formalization.yaml` speaks
+     of a review.
+5. Fill every place that the template leaves open; `check` lists them. Signs such as ≥ in
+   the two BibTeX titles of `README.md` are written in TeX there. The user confirms who made
+   the formalization, how the work is cited, the sentence on the use of AI, and
+   `automation` and `review` in `formalization.yaml`: a status that claims a check by the
+   authors needs one that took place.
+6. Run `check` until nothing fails, except `other_files`, which may wait for step 7; then
+   run `ready`. A step that did not run is `not_run`, never `pass`. `ready` says how to look
+   at each of its items by hand; `verify_results` waits for Verify, and
+   `privacy_review_list` for step 9. The TeX filter stops at its first refusal; `check` and
+   `preview` call it again with each refused line blanked, so they list every refusal as
+   `file:line: reason` (a refusal after the first can be a consequence of an earlier one).
+7. Turn the folder into a repository for readers: the whole next section. A finished
+   formalization is not a reason to skip it.
+8. With the user's consent, agents that did not write the texts compare the comments of
+   the Lean files, the documents and the marks with the paper and the Lean statements; a
+   second reader checks each finding, and changed passages are read again. No check of
+   this lane finds a false sentence. The website takes only results for the same Lean
+   files, so a comment changed after Verify makes its results unusable.
+9. The files are now final, and lines have moved since step 6: run
+   `python3 scripts/gen_correspondence.py`, correct the links to lines, and run `check`
+   until nothing fails, `other_files` included. Show the user `README.md`, the list of files
+   and what becomes public. Publication starts only on the user's word, and each step needs
+   its own approval: the first commit (before it, `git rev-list --all` must print nothing),
+   the GitHub repository, the push, the tag of the version, and starting Verify. Where files
+   changed after the last build, offer a trial between the commit and the push ("A trial
+   before the push").
+10. Check both jobs of Verify, download the `site` artifact and look at the pages.
+    Check that the home page links to the verification run and that its commit matches.
+    Each publication needs its own approval ("Building and publishing the website").
+
+## A repository for readers
+
+A formalization that Lean accepts is not yet a repository to publish. Its folder still
+holds what the authors needed while they worked, and the checks find errors, not things
+that do not belong there. Until all of the following is done, commit nothing for
+publication and do not call the repository ready.
+
+1. **Files.** Only the files of the template, the paper and the Lean libraries stay.
+   Plans, logs, notes on upgrades, review records, second documents, tests, and programs
+   that the paper does not mention go, after the user has seen the list.
+2. **Lean modules.** What neither a main theorem nor a marked statement needs goes, after
+   the user has seen the list with its sizes: whole modules, modules that hold only a
+   comment, and, in the modules that stay, what is left of an earlier construction and
+   sections that hold nothing. The `.olean` and `.ilean` files of the last build show what
+   uses what; the text does not, because Lean uses instances and `simp` lemmas without
+   naming them. Keep a copy, correct the imports, the files that import whole libraries and
+   the comments that speak of removed code, and say that the changed files are not compiled
+   until Verify has run. For a theorem that is marked under two names, the user decides.
+3. **Comments** in the Lean files, in `paper/`, in the scripts and in the workflow. They
+   say nothing on how the work was done (AI tools, models, agents, sessions, reviews,
+   rounds, plans), nothing on earlier versions or constructions, no label that the paper
+   lacks, and nothing that is a note to ourselves. The header of a file says what this file
+   holds, not what another file defines or proves, and a docstring says what its statement
+   says. Terms that neither the paper nor the code explains go ("the actual gate", "the
+   concrete construction", "receiver aliases"). Each main definition names the number and
+   label of what it formalizes, and the spelling is that of the paper. The TeX source has no
+   comments but the marks.
+4. **Texts.** The places to fill are written for a reader who knows the paper and nothing
+   else: no plans ("will be submitted"), no file that is not there, no history, nothing on
+   our tools or settings. Every library, tool and published result is a link, and a
+   theorem of a library links to its line at the pinned commit. For each result that the
+   paper takes from published work, `README.md` says whether Lean assumes it or where it
+   is proved. For each statement or clause that is not formalized, it says in the same place
+   what the paper uses it for and what the Lean proofs use instead: the reader must see
+   neither a gap in a main result nor a superfluous statement in the paper.
+5. **The use of AI** is stated once, in the section of `README.md` for it, and with the
+   same sentence in `formalization.yaml`. The user decides which tools and models it names,
+   each with the official name that its maker uses: look the name up on the maker's pages.
+   Before anything is published, say where the sentence differs from the AI declaration of
+   the paper or from what the records of the work show. The declaration in the paper is not
+   changed for it. Cleaning never removes the sentence. A commit message has no line on a
+   session or an AI tool, and one on a co-author only when the user wants it.
+6. **ai-agents-skills is never mentioned.** Its owner does not want it in any
+   formalization repository or on the website of one: no name, link, commit, variable,
+   file header or credit, not in a commit message either, and no name of this skill or of
+   its runtime. The work of others keeps its credit, in `NOTICE.md` and in the headers of
+   the adapted files.
+7. **Outside readers.** With the user's consent, agents that get only the folder say what
+   each file is for, and list what they cannot place or understand. Check each point,
+   correct the facts, and ask again. A wish for another wording is a proposal for the
+   template, not for this repository.
+8. The user reads `README.md` and the list of files.
+
+These commands, run in the repository, make lists to read; an empty list proves nothing.
+Read also what follows `\end{document}` in the source.
+
+```bash
+# Every file that a push publishes.
+git ls-files -co --exclude-standard
+# TeX comments other than the marks.
+grep -rnIE --include='*.tex' '(^|[^\\])(\\\\)*%|\\begin\{comment\}' paper/ | grep -vE '% lax (begin|end)'
+# E-mail addresses, home folders, GitHub tokens and private key files.
+private=(-e '[[:alnum:]._%+-]+@[[:alnum:]-]+\.[[:alpha:]]' -e '/home/' -e '/Users/' -e '\\Users\\' \
+  -e 'PRIVATE KEY' -e 'gh[oprsu]_' -e 'github_pat_')
+git ls-files -co --exclude-standard -z | xargs -0 grep -nE "${private[@]}"
+# The same in the PDF, whose text is compressed, and its title, author and dates.
+pdftotext paper/paper.pdf - | grep -nE "${private[@]}"
+pdfinfo paper/paper.pdf
+# Words on how the work was done.
+git ls-files -co --exclude-standard -z | xargs -0 grep -nIiE \
+  -e '\b(claude|anthropic|opus|sonnet|codex|chatgpt|gpt[0-9]*|openai|gemini|copilot|deepseek|kimi|llms?|ai)\b' \
+  -e '\b((sub)?agents?|models?|prompts?|sessions?|rounds?|attempts?|plans?|milestones?|reviews?|reviewed|reviewers?)\b' \
+  -e '\b(retained|earlier|previous|legacy|obsolete|unpublished|todo|fixme|will be)\b' \
+  -e '\b(actual(ly)?|concrete(ly)?|certified|compatibility|receiver|adapters?|premises?)\b' -e 'ai-agents-skills'
+# Labels that Lean comments cite and the paper lacks.
+comm -23 <(git ls-files -co --exclude-standard -z '*.lean' | xargs -0 grep -hoE '`[a-z]+:[A-Za-z0-9:_-]+`' | tr -d '`' | sort -u) \
+  <(grep -oE '\\label\{[^}]+\}' paper/paper.tex | sed -E 's/.*\{(.*)\}/\1/' | sort -u)
+```
+
+A push publishes every file with all its comments: the TeX comments too, since the TeX
+filter cleans only the website's copy. Nothing published can be taken back. No command
+finds private remarks, unpublished projects or the names of other people: read the
+comments of the paper and of the Lean files. Show the user every hit that stays, and the
+message and author of the commit.
+
+## Versions of the paper
+
+A paper can have many versions. The repository holds the newest; arXiv keeps the others.
+Versions have the numbers of arXiv: a copy with another text than version N there is
+version N+1, also before its submission, and every further change belongs to it until it
+is submitted. Marks and comments do not count. A paper that is not on arXiv counts its
+versions from 1; one comes into the repository when the user calls it finished and gives
+its date. When such a paper goes to arXiv, its numbers begin again with arXiv's version 1
+and `paper/CHANGES.md` goes; ask the user first. Each version gets a tag, such as
+`arxiv-v2` on the commit that says that arXiv shows it or, for a paper that is not there,
+`paper-v2`: it leads to the paper and the Lean code of this version.
+
+From version 2 on, `paper/CHANGES.md` says what changed, with one section for each version,
+the newest first, also for those from before the repository was made. A section compares its
+version with the one before it and is written once: a later version adds a section above it
+and changes nothing in it. The comment in the template's file gives the form. It follows
+two known practices: articles of F1000Research carry
+["Amendments from Version 3"](https://f1000research.com/articles/11-127) in their version 4,
+and [Keep a Changelog](https://keepachangelog.com/en/2.0.0/) asks for an entry for every
+version, the latest first. arXiv gives the dates.
+
+Compare the sources and the PDFs of both versions, and give the reason for each change; ask
+the user for a reason that the texts do not show. An earlier version must not look wrong
+when it is not.
+
+`README.md` and `formalization.yaml` name the version that the repository holds, and `check`
+compares them with the sections (`paper_version`). The website shows the number and makes
+the page "Changes in the paper" from the file.
+
+When the paper changes again:
+
+1. When the version that the repository holds was submitted to arXiv, do step 9 for it
+   first, as soon as arXiv shows it.
+2. Replace `paper.tex`, `refs.bib` and the other files of the paper, delete those that the
+   source no longer reads, carry over the marks, delete all other comments, and compile
+   `paper.pdf` from exactly this source, again after its last edit.
+3. Run `scripts/gen_correspondence.py`. It stops where statements, numbers, settings or the
+   quotations in `Challenge.lean` no longer agree. Correct
+   `scripts/expected_paper_labels.tsv`, the settings and the quotations. A new statement
+   gets a mark, or a note in `NOTES` that says why it has none; then `README.md` and
+   `formalization.yaml` say that it is not formalized, as in "A repository for readers".
+   What they say of a removed statement goes. The script does not notice a page that moved,
+   nor, with `COUNTED = False`, a number that changed: compare every row of the list with
+   the new PDF.
+4. Where a number or a page of the paper changed, look for the old one in the comments of
+   the Lean files, `README.md`, `NOTICE.md`, `formalization.yaml`, the settings of
+   `scripts/gen_correspondence.py` and the paragraphs above the index of
+   `CORRESPONDENCE.md`. No check finds it there, and the old number of one statement can be
+   the new number of another.
+5. Compare each changed passage between marks, a definition in the running text too, with
+   its Lean version again. The user approves a changed main theorem again.
+6. Add the section of the version above the others in `paper/CHANGES.md`, in the form that
+   the template's comment gives. Until the version is submitted, correct this section with
+   every further change. `init --repo R --apply --arxiv-id <identifier or none>` brings
+   the file back when it was deleted.
+7. In `README.md` and `formalization.yaml`, write "version N of the paper" again, without
+   what they said of arXiv, and with the date of the version when the paper is not there;
+   from version 2 on, `README.md` also has the template's sentence on `paper/CHANGES.md`.
+   Correct what these two and `CITATION.cff` say about the title and the authors of the
+   paper and the number of its statements: no check compares this with `paper.tex`. Run
+   `check` and read the changed texts as in "A repository for readers". Compare everything
+   else that `README.md`, `formalization.yaml`, `CORRESPONDENCE.md` and the settings of
+   `scripts/gen_correspondence.py` say about the paper with its new version.
+8. With the user's approval for each step: commit, push, start Verify, publish the rebuilt
+   website, and tag the commit when the paper is not on arXiv. Each new site comes
+   from a run of Verify on the commit to which its pages link.
+9. Once arXiv shows the version, compare its PDF with `paper.pdf`, and its licence with the
+   texts. Only the stamp on the first page may differ; when more differs, ask the user, and
+   correct the copy and its section first. Then `README.md` says in the template's words,
+   with the address of the version, that it was submitted to arXiv, and `formalization.yaml`
+   says "version N on arXiv"; nothing in `paper/CHANGES.md` changes for it. With the user's
+   approval for each step, commit, tag the commit, push both, start Verify and publish the new site.
+10. When the paper has appeared in a journal or in proceedings, `README.md` and
+    `CITATION.cff` cite it with its year and DOI, in the form that the template gives.
 
 ## Ask the user before
 
-- `init --apply`, every commit, and every edit of the copied TeX;
-- creating a repository, pushing, changing repository settings or variables,
-  enabling Pages and every publication;
-- installing a tool, and every Challenge, sha256 or comparison status;
+- `init --apply`, every commit, and every edit of the copied TeX or Lean code;
+- creating a repository, pushing, starting Verify, tagging, changing repository settings,
+  and every publication of the website;
+- a change of the template;
+- installing a tool, and every statement in `Challenge.lean`;
+- running Lean on their machine: a build, `lake check` or `lake comparator` takes
+  hours and many gigabytes;
 - sending unpublished paper text or Lean code to another agent or service.
 
 ## Runtime
@@ -86,109 +337,215 @@ $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOC
 & "$runtime\run_skill.ps1" "skills/paper-companion/run_paper_companion.ps1" check --repo <paper repository>
 ```
 
-Commands: `init --repo R [values] [--apply]`, `check --repo R [--lean-bin BIN
---out DIR [--store S --comparator-timeout T --comparator-memory M
---comparator-min-free-disk D [--comparator-lean-threads N]] [--node-modules NM
-[--browser B]]]`, `interactions --site DIR --browser B`,
-`lean-checks --repo R
---lean-bin BIN --out DIR [--mathlib-cache]`, `judge --repo R --out DIR [--store S] [--input DIR]
-[--timeout T --memory-limit M --min-free-disk D] [--lean-threads N]`,
-`ready --repo R`, `preview --repo R --out DIR (--lean-bin BIN | --facts FILE) [--reference-pdf PDF]
---node-modules NM [--verification FILE] [--repository-url URL] [--commit SHA]
-[--work DIR]`, `fingerprint --repo R`, `facts --repo R --lean-bin BIN --out FILE`,
-`verification --repo R [--verify-lean DIR] [--comparator DIR] --out FILE`, and
-`assemble-input --repo R --store S --out DIR --module M [--fetch]`, which
-writes the solution directory the comparator gate reads: the import closure of
-the modules M over the paper and the sources of each dependency the trusted
-store does not hold, at the commit `lake-manifest.json` pins (from
-`.lake/packages`, which is trusted as Lake's own clone, or fetched with git
-over https). Output is one JSON object, except that arguments argparse refuses
-exit 2 with a message only, and an error no check foresaw stops a command with a
-Python traceback and exit 1; exit 0 means nothing failed (for `ready`, that
-every item passed; for `lean-checks`, `judge`, `facts` and `interactions`, that
-every check passed, so a check that did not run also exits 1 and fails the
-workflows), 1 otherwise, 2 a usage error. `init` lists the template values it
-still needs in `missing_values`. Outside the workflows, `.lake` content and the
-checkouts in `.lake/packages` count as the author's own build: check a
-repository received from someone else as a fresh clone of it.
+Commands: `init --repo R [values] [--apply]`, `check --repo R`, `ready --repo R`,
+`preview --repo R --results DIR --node-modules NM --out SITE [--reference-pdf PDF]
+[--repository-url URL] [--commit SHA] [--work DIR]` and
+`interactions --site SITE --browser B`. Output is one JSON object, except that
+arguments argparse refuses exit 2 with a message only, and an error no check
+foresaw stops a command with a Python traceback and exit 1; exit 0 means nothing
+failed (for `ready` and `interactions`, that every item passed, so an item that
+did not run also exits 1), 1 otherwise, 2 a usage error. `init` lists the
+template values it still needs in `missing_values`.
 
-`lean-checks` runs the Lean checks of the `verify-lean` workflow, in the
-design's order, into the new directory DIR. Before any Lake command, it checks
-what Lake reads first, so that nothing of the repository that Lake compiles or
-runs escapes the scan. `lakefile.toml` must keep to a narrow grammar, in
-printable ASCII: `[[lean_lib]]` entries with a name and roots, `[[require]]`
-entries with an https git address pinned to a commit, `[leanOptions]`, and the
-keys `name`, `version`, `defaultTargets`, `allowNonModules` and descriptive
-keys, each line at column 0 with double-quoted strings and one-line arrays. Any
-other key or form (`srcDir`, `globs`, `buildDir`, extra Lean or link arguments,
-`[[lean_exe]]`, a path dependency, `subDir`) is a finding, and so is a library
-root of Lean or of what `lake exe cache get` compiles (`Init`, `Lean`, `Std`,
-`Lake`, `Mathlib`, `Cache`, `Batteries`). So are a `lakefile.lean` anywhere
-outside `.lake` and `.git` (names compared without case), committed `.lake`
-content and build outputs, a `.lake/package-overrides.json`, and a
-`lake-manifest.json` that could take a package from elsewhere than its pinned
-https address: every entry must be a git package with an https address that is
-not a path of the repository, a full commit, no `subDir`, plain file names for
-`configFile` and `manifestFile` and no keys Lake does not write, and each
-requirement of `lakefile.toml` must be its own entry with the same address and
-commit, since Lake takes every package from its manifest entry and only warns
-when that differs; every package name, in either file, must be plain: once
-Lake's `«»` escape is removed, a letter, digit or `_` followed by letters,
-digits, `_`, `.` or `-`, so not `.` or `..`, since Lake uses it as a folder
-name under `.lake/packages` without confining it. With `--mathlib-cache`, which also needs
-the top of a git checkout with a commit, only a repository that passed all of
-this runs `lake exe cache get`, and that step fails when it changed the commit
-checked out or its Lean files. The packages the manifest pins are trusted, not scanned:
-Lake runs their configuration, a `lakefile.lean` included, and compiles them.
-Then come the scan of the lean-strict-verification-gate before anything is
-compiled, over every `.lean` file of the repository outside `.lake` and `.git`
-(the files of the Challenge directories in `audit/` as `stub`, all others, the
-library and its `Meta/AxiomsAudit.lean` included, as `final_candidate`; notes
-beside the Challenge directories are left alone; the imports each file may
-name come from a rule, not from the file: Lean's roots, the roots of the
-packages `lake-manifest.json` pins and the repository's own modules, and for a
-Challenge Lean's roots, Mathlib, the packages Mathlib pins and its own files;
-a library root that is also a module root of a pinned package is a finding,
-since Lake would look that package's modules up in the repository first);
-`lake build -q --iofail`, which also fails when Lake built a module the scan
-did not read; the facts of the marked names, and of the declarations of marked
-modules; the axioms of each main theorem, read by
-`site/companion_axioms.lean` from the declarations themselves, in one walk
-for all names as `Lean.CollectAxioms` walks them but gathering a cycle's
-axioms as one (Tarjan's algorithm), so that no constant keeps a partial result
-and each body is read once, after importing the library without running its
-initializers: never from printed output, which a
-library's macros or a `#print "..."` line can imitate, nor from the axioms
-Lean stores for each declaration of a built module, which `#print axioms`
-reads;
-the gate's `axiom-audit --strict` on every theorem and lemma of the built
-library modules and every other marked declaration of the library, in batches
-of at most the gate's 500 declarations, where a name passes only when the
-axioms that walk finds for it are among the gate's sanctioned ones;
-and `kernel-check --strict`, with the pinned toolchain's `leanchecker`, on every
-built library module, one module per run so that each has the gate's whole
-time budget (a replay first loads the module's imports; fifty modules of the
-first paper, about 12 seconds each, needed more than the default budget of one
-run). A declaration the audit cannot name (private,
-in an unbuilt module, or on a line it cannot read) is recorded as `not checked
-individually`, and so is a marked module that holds one; when the audit or the
-replay does not pass for the library, every name has the library's result; a
-step that could not run is `not run` with its reason. `judge`
-freezes each main theorem's Challenge on this machine with the gate's
-`challenge-freeze --source-dir` and judges it with `comparator --paranoid`,
-waiting first until the 1-minute load is at most the number of cores minus one
-and the memory limit is available (checked up to 10 times, 30 seconds apart:
-numbers the agent chose in the first GitHub trial); a theorem it did not judge
-is `not run` with the reason and "no receipt"; so is a theorem whose
-`allowed_axioms` is empty, since without `--permitted-axiom` the gate's
-`challenge-freeze` permits its three standard axioms. `--memory-limit` takes
-the gate's forms: `off`, or a whole number followed by K, M or G.
-`check --lean-bin` runs `lean-checks`, then `assemble-input` and `judge` when
-given the store and the three limits and `companion/correspondence.json` has
-no problem, then `verification`, then `preview` when given `--node-modules` and
-`lean-checks` saved the Lean facts (as in the site workflow, the site reads the
-library only after its scan and build passed), each into DIR, and
-`interactions` on the built site when given `--browser`.
+`check` runs the checks that need no Lean: the files that the template requires and no
+others, the text of the template and the places it leaves open, the version of the paper
+(`paper_version`) and the main theorems (`main_results`) that `README.md` and
+`formalization.yaml` name, the links inside the repository with their lines and headings
+(`links`), `allowNonModules`, the Lean release, the names of the libraries in the audit and
+in Verify, the TeX filter, whether the website can place the marks (`marks`), the numbered
+results that the website shows, and the three scripts of the repository. The scripts need
+Python 3.11.
+
+## The Lean checks
+
+They follow TSTJ-Small-Treewidth and live in the companion repository itself; no command
+of this lane runs Lean or judges a proof. The workflow Verify runs only when someone
+starts it. In order:
+
+- `lake check`, through `leanprover/lean-action`: Lake builds the default targets inside
+  a Bubblewrap sandbox, exports the declarations in scope, the project's and the imported
+  ones, replays their proofs through the Lean kernel, and rejects any axiom other than
+  `propext`, `Classical.choice` and `Quot.sound`. It does not look at `Challenge.lean`;
+- `lake comparator --config comparator.json`: the library proves exactly the
+  statements in `Challenge.lean`, with the same definitions;
+- `lake build Meta.AxiomsAudit`, read by `scripts/check_axioms.py`: the axioms of
+  every declaration the paper marks; a theorem of `comparator.json` must use exactly the
+  three axioms, and `formalization.yaml` lists them;
+- `Meta/SiteFacts.lean`: kind, statement, docstring and source lines of each
+  marked declaration, for the website;
+- `scripts/check_inventory.py`: the default targets, the audit and the challenge
+  reach every Lean file, and the challenge imports nothing from the project;
+- `scripts/check_axioms.py --scan`: no `sorry`, `admit`, `axiom` or
+  `native_decide` in the source text, except the placeholder proofs. It is a
+  quick extra check and can miss unusual forms; the proof is checked by
+  `lake check` and `lake comparator`;
+- `scripts/gen_correspondence.py --check`: the marks, the statement numbers, the
+  quotations in `Challenge.lean` and the index in `CORRESPONDENCE.md` agree. The
+  script counts the statements as LaTeX does, from `\newtheorem`, `\declaretheorem`,
+  `\newaliascnt`, `\numberwithin`, `\counterwithin`, `\counterwithout` and the headings.
+  It does not read the document class or `.sty` files. Where it stops at something that
+  it cannot count, where a class declares the environments (LNCS, LIPIcs), or where the
+  PDF prints another number, set `COUNTED = False`: the numbers are then those copied
+  from the PDF into `scripts/expected_paper_labels.tsv`. `KINDS` names all numbered
+  environments of the paper; the script and the website cannot see one that a class
+  declares and `KINDS` lacks.
+
+The artifact `verification` holds `verification.json` (commit, run ID and attempt, step
+outcomes and a SHA-256 digest of the files), plus `axioms.txt` and `facts.jsonl` when available. `lake check`
+and `lake comparator` need Lean 4.35.0 or later, Linux and Bubblewrap. They
+trust the Lean release, Lake, Bubblewrap, what the pinned dependencies define,
+`lakefile.toml` and `lake-manifest.json`; in Verify, the comparator also trusts the
+`.lake` that the steps before it wrote in the same run. `Challenge.lean` stands for the
+paper only once the user has compared it with the paper.
+
+## A trial before the push
+
+Where files changed after the last build, or Lean never ran on them, the first run of Verify
+is the first that compiles them, and in a public repository everyone sees it. Offer a trial
+before the push: on Modal, which costs money, or on Kaggle, which is free but where the sandbox
+of `lake check` and `lake comparator` does not start. The points to watch are in the skills
+`modal-research-compute` ("Lean projects") and `kaggle-research-compute` ("Internet and native
+Lean jobs"). The trial sends the paper and its Lean code to that service: say what is sent, the
+expected cost and the highest one, and wait for the user's word.
+
+1. Review first, if possible before the commit. With the user's consent, agents that did not
+   make the changes look for places where the run can fail: the Lean files that changed since
+   the last build, the workflow, and the limits of GitHub's runner. Send the trial when no known
+   failure is left.
+2. Run what is committed, not a copy from memory: a clean clone of the commit, the texts of the
+   `run:` steps of `verify.yml`, and the files of `lean-action` at its pinned commit. Run the
+   texts with `bash -eo pipefail`, as GitHub does, and set the variables that GitHub sets.
+   `source_sha256` in the trial's `verification.json` must be that of the committed files; where
+   a file had to stay out, such as the PDF on Kaggle, that of the commit without it.
+3. Set `LEAN_NUM_THREADS` to the processors of GitHub's runner and compare the memory with its
+   own: 4 and 16 GB for a public repository, 2 and 8 GB for a private one. The disk is no
+   limit there: a run of December 2026 had 113 GB free after the clean-up step of Verify.
+4. `lake check` shows the output of the build only when the build has ended, so a run that is
+   stopped leaves no list of errors. After a failure, `lake build` shows the errors, except in
+   files that import a failed one. A step that was stopped by a signal, such as a time limit,
+   has failed, although the script of `lean-action` may then have written `SUCCESS` as its
+   status. A proof that the kernel rejects is reported without the name of its declaration.
+5. The trial does not replace Verify, and it does not show whether the sandbox starts on
+   GitHub. Trial output cannot serve as verification evidence for publication. The
+   GitHub job takes the artifact ID directly from the verification job in the same run.
+
+## Building and publishing the website
+
+Every manual run of Verify starts the **Build site** job once the verification job
+has saved its results. It checks out the same commit, downloads the artifact by ID
+and compares its recorded commit and run ID with GitHub's. No earlier run supplies
+missing results. The job stops if the statements or axiom report are missing. If the
+comparator failed but the data are usable, the pages show that failure and Verify
+remains failed.
+
+The job installs the locked Node dependencies outside the checkout, runs
+`site/build_site.py preview` and tests the result in Chrome with `interactions`.
+The `site` artifact contains the checked static pages, including `.nojekyll`.
+The Python builder in the template and in each repository uses the same TeX filter
+and compiler as the local preview. The npm lock file and the licence of the Python
+programs are in `site/` as well. Keep the builder identical across papers.
+
+Download the `site` artifact from the successful run for the commit being published.
+Extract it into a new directory outside the checkout. Check its home page, the
+linked verification attempt, the Visual view and the Lean cards. Never publish a
+failed or incomplete run. The job has read-only repository permissions and does
+not deploy. Publish only after the user has approved that publication.
+
+The first time, the user chooses "Deploy from a branch" with `gh-pages` and `/ (root)` as
+the source of GitHub Pages. The branch holds only the generated site. The builder stays on `main`. The link
+in `README.md` works from the first publication on.
+
+For an optional local check, copy `site/package.json` and `site/package-lock.json` to
+a separate directory for the dependencies. After approval to install them there,
+run `npm ci --ignore-scripts --no-audit --no-fund` in that directory. Use the
+`verification` artifact from the matching run as the input to `preview`.
+
+`preview` builds the site into a new directory SITE: the home page, an About
+page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
+region on every passage between `% lax begin <Lean name>` and `% lax end`, and
+shows the passage's card beside it, with a page for every Lean declaration the
+cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
+`pdftotext`, `pdftoppm` and `pdfinfo`, pandoc, Graphviz (`dot`), Node.js, the
+`node_modules` made above and, in DIR, the three files that Verify saved. It refuses
+results of a commit whose Lean files, pins or `comparator.json` differ from the work
+tree. It:
+
+- runs the repository's three scripts first and stops unless all pass: they also
+  read `paper/` and `scripts/`, which may have changed since Verify ran, so the
+  pages show these outcomes and not the ones that Verify recorded;
+- filters `paper/*.tex` with the lax-formalization TeX filter, unchanged, and
+  lists every refusal with its line;
+- compiles the filtered paper twice with the bundled LaTeX compiler, once
+  with each marker replaced by a zero-size zref position
+  (`site/assets/companionpos.sty`), and reports every page whose image at 50 dpi or
+  whose words differ (`marks_change_nothing`); it also compiles the author's
+  unfiltered paper and compares it with the filtered one
+  (`public_matches_author`), and, with `--reference-pdf`, compares the public
+  build the same way with the author's PDF built from the same source with the
+  same TeX installation (`reference_pdf`); a PDF built elsewhere, such as
+  arXiv's, which also stamps page 1, differs at least on page 1;
+- fits each passage's region to the words between its two positions, as the
+  paper view of the Lax archive places passages; the parts of a word above and
+  below its baseline (0.8 and 0.25 of the font size), the 2 pt margin around a
+  region and two matching tolerances are numbers the agent chose
+  (`site_lean.py`), and the author checks the regions on the page; a passage
+  that fits no words of the page fails `positions` and is named; an end marker followed by a
+  blank line ends the paragraph, a passage marked inside a table or figure
+  covers the whole float, and markers in display mathematics (`$$ … $$` excepted),
+  verbatim text, two-column layouts or a box outside a float are refused; `check` finds
+  them too, but a layout of two columns only when `paper.tex` asks for it;
+- takes the kind, statement, docstring and source lines of each marked name from
+  the results of Verify; a name that is both a module and a declaration fails,
+  like a name not found;
+- colours Lean code with Shiki at build time and moves its colours into a
+  stylesheet, so the pages need no inline style or script under their
+  Content-Security-Policy;
+- builds `/visual/` (`site_visual.py`): it reads each numbered result and its
+  proof from the filtered TeX (`numbered_results`), in the environments that `\newtheorem`
+  or `\declaretheorem` declares there or `KINDS` names, and numbers, pages, sections and
+  citation numbers only from LaTeX's `.aux` (and biblatex's `.bbl`) file
+  (`visual_numbers`), and the page of the PDF each label is on from its
+  hyperref anchor, with poppler's `pdfinfo -dests`: links into the PDF and the
+  `/lean/` view use that page, the text shows the printed page number, and a
+  result whose label has no anchor gets no page link; it converts each
+  statement, proof and title with pandoc
+  and the paper's own one-line macro definitions, and each formula with KaTeX into
+  MathML, writing styled letters as Unicode mathematical characters; a fragment that
+  pandoc or KaTeX cannot convert is shown as its LaTeX source with a link to the printed
+  page and is listed (`visual_conversion`). It draws the results with Graphviz,
+  one box per result linking to its page and an arrow from A to B when the
+  proof or statement of B refers to A with `\ref`; the drawing says that these
+  arrows are not checked and lists them as text (`visual_graph`). It writes a
+  map of the results (the drawing, then the results by section), one page per
+  result (statement, its TeX source with file, lines and
+  sha256, the Lean names marked in the statement with their checks, the proof,
+  and the references taken from `\ref`, marked as not checked), and a page
+  that says what was checked;
+- makes the page "Changes in the paper" from `paper/CHANGES.md`, when there is one
+  (`changes`);
+- reads every result page back and checks that it shows each converted
+  statement and proof byte for byte, and each title as set inline
+  (`visual_fragments`);
+- reads the written pages back and compares them with the records
+  (`pages_match_records`): the badge of every result, on the map and on its
+  page, with `verification.json`; every quoted TeX passage and its sha256 with the
+  filtered paper; the check results and the statement of every Lean card with
+  `verification.json` and the facts of the build. A passage shown as HTML is checked
+  through its quoted source;
+- compares the site's `THIRD_PARTY_LICENSES.txt`, which the builder supplies, with the
+  published files (`third_party`): every third-party file under `assets/` must be listed
+  and every listed file published, and the installed pdfjs-dist must be the version that
+  the lock file pins;
+- checks every link of the written pages (`links`): a relative link must reach
+  a file of the site and its fragment an id of that page, no link may start at
+  the root of the server (GitHub Pages serves the site under a subpath), and a
+  link to the repository's source must name a full commit; other addresses on
+  the web are not fetched.
+
+Without JavaScript, the `/lean/` page is a list of cards, each with its page and a link
+into the PDF, and a list of the pages, where the links `#p<n>` of the visual view land;
+the `/visual/` pages need no JavaScript.
+
 `interactions` serves a built site from a local address under a subpath, as
 GitHub Pages serves a project site, and drives a headless Chromium with a
 window of 1280 by 900 pixels through the Chrome DevTools Protocol: without
@@ -206,128 +563,46 @@ browser that cannot be started or reached is `not run`, and the browser and
 the local server are stopped whatever happens. No screen reader runs, and no
 browser other than Chromium.
 
-Check results belong to Lean content, not to a commit. `fingerprint` hashes the
-tracked `.lean` files and `lakefile.toml`, `lean-toolchain` and
-`lake-manifest.json` (in a repository without commits, the same files on disk),
-and the name, allowed axioms and Challenge of each main theorem in
-`companion/correspondence.json`, so a commit that changes only the paper, the
-README or a review status keeps the results of the Lean it did not change.
-`facts` reads the marked Lean names from the built library
-(`site/companion_info.lean`) into a file tied to that fingerprint, so that a
-later `preview --facts` needs no Lean toolchain; like `preview --lean-bin`, it
-first runs the scan of `lean-checks` and reads nothing when the scan fails,
-since reading facts loads the library. `verification` gathers
-the files saved by the `verify-lean` and `comparator` workflows into
-`verification.json`: it uses only results of the current fingerprint, keeps a
-bounded summary of each comparator result, and records a check without a result
-as `missing`. `preview` refuses facts or a verification record of other Lean
-content.
-
-`preview` builds the site into a new directory DIR: the home page, an About
-page, the `/lean/` part, which draws the paper's pages with pdf.js, puts a
-region on every passage between `% lax begin <Lean name>` and `% lax end`, and
-shows the passage's card beside it, with a page for every Lean declaration the
-cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
-`pdftotext`, `pdftoppm` and `pdfinfo`, pandoc, Graphviz (`dot`), Node.js, the libraries of
-`tools/paper-companion/package-lock.json` installed with
-`npm ci --ignore-scripts` (NM is their `node_modules`), and the paper's library
-built with the toolchain whose `bin` is BIN. It:
-
-- filters `paper/*.tex` with the lax-formalization TeX filter, unchanged, and
-  lists every refusal with its line;
-- compiles the filtered paper twice with the annotated-review compile, once
-  with each marker replaced by a zero-size zref position
-  (`site/companionpos.sty`), and reports every page whose image at 50 dpi or
-  whose words differ (`marks_change_nothing`); it also compiles the author's
-  unfiltered paper and compares it with the filtered one
-  (`public_matches_author`), and, with `--reference-pdf`, compares the public
-  build the same way with the author's PDF built from the same source with the
-  same TeX installation (`reference_pdf`); a PDF built elsewhere, such as
-  arXiv's, which also stamps page 1, differs at least on page 1;
-- fits each passage's region to the words between its two positions, as the
-  paper view of the Lax archive places passages; the parts of a word above and
-  below its baseline (0.8 and 0.25 of the font size), the 2 pt margin around a
-  region and two matching tolerances are numbers the agent chose
-  (`site_lean.py`), and the author checks the regions on the page; a passage
-  that fits no words of the page fails `positions` and is named; an end marker followed by a
-  blank line ends the paragraph, a passage marked inside a table or figure
-  covers the whole float, and markers in display mathematics, verbatim text,
-  two-column layouts or a box outside a float are refused;
-- reads each marked name from the built library with
-  `site/companion_info.lean` (`lake env lean --run`): kind, statement,
-  docstring and source lines; a module name lists its declarations, and has a
-  page of its own that links to each of them; a name
-  that is both a module and a declaration fails, like a name not found; a
-  declaration of a pinned dependency on GitHub links to that repository at the
-  commit `lake-manifest.json` pins;
-- colours Lean code with Shiki at build time and moves its colours into a
-  stylesheet, so the pages need no inline style or script under their
-  Content-Security-Policy;
-- builds `/visual/` (`site_visual.py`): it reads each numbered result and its
-  proof from the filtered TeX and fails when they differ from
-  `companion/visual/` (`visual_records`); it reads numbers, pages, sections and
-  citation numbers only from LaTeX's `.aux` (and biblatex's `.bbl`) file
-  (`visual_numbers`), and the page of the PDF each label is on from its
-  hyperref anchor, with poppler's `pdfinfo -dests`: links into the PDF and the
-  `/lean/` view use that page, the text shows the printed page number, and a
-  result whose label has no anchor gets no page link; it converts each
-  statement, proof and title with pandoc
-  and the stored macro table, and each formula with KaTeX into MathML, writing
-  styled letters as Unicode mathematical characters; a fragment that pandoc or
-  KaTeX cannot convert is shown as its LaTeX source with a link to the printed
-  page and is listed (`visual_conversion`). It draws the results with Graphviz,
-  one box per result linking to its page and an arrow from A to B when the
-  proof or statement of B refers to A with `\ref`; the drawing says that these
-  arrows are not checked and lists them as text (`visual_graph`). It writes a
-  map of the results (the drawing, then the results by section), one page per
-  result (statement, its TeX source with file, lines and
-  sha256, the Lean names marked in the statement with their checks, the proof,
-  and the references taken from `\ref`, marked as not checked), and a page
-  that says what was checked.
-- reads every result page back and checks that it shows each converted
-  statement and proof byte for byte, and each title as set inline
-  (`visual_fragments`);
-- reads the written pages back and compares them with the records on disk
-  (`pages_match_records`): the badge of every result, on the map and on its
-  page, with `verification.json` and `correspondence.json`; every quoted TeX
-  passage with the filtered paper and the sha256 in `companion/visual/`; the
-  check results and the statement of every Lean card with `verification.json`
-  and the facts of the build. A passage shown as HTML is checked through its
-  quoted source.
-- compares `THIRD_PARTY_LICENSES.txt` with the published files
-  (`third_party`): every third-party file under `assets/` must be listed and
-  every listed file published, and the pdfjs-dist version it gives must be the
-  installed one and the one the lock file pins;
-- checks every link of the written pages (`links`): a relative link must reach
-  a file of the site and its fragment an id of that page, no link may start at
-  the root of the server (GitHub Pages serves the site under a subpath), and a
-  link to the repository's source must name a full commit; other addresses on
-  the web are not fetched.
-
-Without `--verification`, the cards of the main theorems say that the checks
-did not run, and the visual labels say `Lean, partial`.
-
-The template's `site` workflow runs by hand on `main`: it finds the latest runs
-of `verify-lean` and `comparator` whose saved fingerprint matches the commit,
-runs `verification` and `preview --facts`, writes a summary with failures first,
-and publishes to GitHub Pages only when started with "publish" ticked, in a job
-that has no checkout and only the Pages permissions. Without JavaScript, the
-`/lean/` page is a list of cards, each with its page and a link into the PDF,
-and a list of the pages, where the links `#p<n>` of the visual view land;
-the `/visual/` pages need no JavaScript.
-
 The sha256 shown for a quoted passage is that of the filtered lines. The TeX
 filter keeps line numbers, so the lines match the repository; the sha256
 matches only when the repository holds the filtered text.
 
-This version takes no screenshots, and the visual paper has no explanations
-yet; `ready` runs no Lean step, and its other items are not implemented, so it
-cannot report `ready`. The repository template, the three workflows and
-the JSON schemas (`schemas/`) are in their first version.
+## When the template changes
+
+Carry its changed text over to the repository of every paper, and run `check` there until
+`template_text`, which names the first place where a file differs, and `places_to_fill` find
+nothing. Only the fixed text is carried over. What was filled in stays: the places to fill,
+the settings of the scripts, the list of labels, `lakefile.toml`, `lean-toolchain`,
+`comparator.json`, `Meta/AxiomsAudit.lean`, and the libraries that `verify.yml` gives to
+`Meta/SiteFacts.lean`. A place that is new or asks for something else is filled again. No
+check finds such a place: compare the old template with the new one.
+
+## Limits
+
+The site has no screenshots and no explanations of the statements, and there is none for a
+layout of two columns. The audit fails for a main theorem that needs fewer than the three
+standard axioms, as in TSTJ-Small-Treewidth. Most items of `ready` are looked at by hand, so
+it cannot report `ready`. Verify has not yet run on GitHub in this form; the workflow of
+TSTJ-Small-Treewidth, which it follows, took 76 minutes.
 
 ## Credits
 
-The template's README carries the credit block for the Lax archive (paper and
-Lean view), math-paper-skills (visual paper method, CC BY 4.0),
-HighContrastHomogenization (README and Challenge layout, Apache-2.0) and
-LeanAutoformalizationSkills (freeing disk on GitHub runners). Keep it whole.
+- The Lax archive (https://laxarchive.org) by Édouard Bonnet, Jan Dreier and Clemens
+  Kuske: the notation of the marks and the design of the paper view. The implementation is
+  independent and uses no code, styles, text or other assets of Lax.
+- TSTJ-Small-Treewidth by Niranka Banerjee and Duc A. Hoang, Apache-2.0: the form of the
+  repository, its documents, the workflow, the three scripts and the challenge.
+- math-paper-skills (https://github.com/amelieloher/math-paper-skills), skill
+  `visual-paper`, commit fb1899d, Copyright (c) 2026 Scott Armstrong and Amélie Loher,
+  CC BY 4.0: the method of the visual paper, restated in our own words and changed: the
+  site is built from the paper's own repository, its pages are static, one for each
+  statement, and the Lean status comes from the records of Verify. Its design is also
+  inspired by https://scottnarmstrong.github.io/hcp-visual-paper/ and
+  https://amelieloher.github.io/DF-visual-paper/; nothing of these two sites is copied.
+- HighContrastHomogenization (https://github.com/scottnarmstrong/HighContrastHomogenization)
+  by Scott Armstrong, Tuomo Kuusi and Amélie Loher, Apache-2.0: the first form of the
+  correspondence table, of the axiom audit and of the statements to check.
+- LeanAutoformalizationSkills (https://github.com/scottnarmstrong/LeanAutoformalizationSkills):
+  the idea of removing preinstalled tools from GitHub's runner to make room for Mathlib.
+- Related: leanblueprint (https://github.com/PatrickMassot/leanblueprint), which this lane
+  does not use.

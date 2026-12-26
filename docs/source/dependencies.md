@@ -52,6 +52,7 @@ Status vocabulary used by `precheck`:
 | `git-cli` | Git command line client for repository-backed workflows and GitHub publishing. |
 | `github-cli` | GitHub CLI for workflows that need local Actions, PR, issue, or authentication commands. |
 | `gnupg-system-tool` | GnuPG (gpg) for optional PGP/MIME signing of outgoing email in send-email. |
+| `graphviz-system-tool` | Graphviz (dot) for drawing the map of the results of a paper. |
 | `hcloud-cli` | Hetzner Cloud CLI used by the hetzner-research-compute lane to provision, run on, and DESTROY disposable compute servers. |
 | `imagemagick-system-tool` | ImageMagick convert/magick for optional post-capture cropping. |
 | `kaggle-cli` | Kaggle CLI (>=2.2.4,<3) used by the kaggle-research-compute lane to push kernels, poll status, and download output. Installed by the kaggle Python package; kagglehub (>=1.0.2,<2) validates the API token. Auth is the guarded KAGGLE_API_TOKEN environment projection, never a pathname-read token file, the legacy KAGGLE_USERNAME + KAGGLE_KEY pair, or a kaggle.json. |
@@ -62,6 +63,7 @@ Status vocabulary used by `precheck`:
 | `node-runtime` | Node runtime for MCP servers that use npx. |
 | `nvidia-smi-tool` | NVIDIA GPU inspection tool used by resource preflight when available. |
 | `ocr-runtime` | OCR command line runtime, normally Tesseract. |
+| `pandoc-system-tool` | Pandoc for converting the LaTeX and Markdown text of a paper to HTML. |
 | `pdftotext-system-tool` | Poppler pdftotext for extracting expected markers from browser-print PDF evidence. |
 | `powershell-runtime` | PowerShell runtime for Windows bootstrap and argument forwarding. |
 | `pptx-render-system-tool` | PPTX renderer: Microsoft PowerPoint on Windows or LibreOffice elsewhere. |
@@ -94,6 +96,7 @@ Status vocabulary used by `precheck`:
 | `gnupg-system-tool` | `tool` | gnupg-system-tool |
 | `google-api-python-client-package` | `python` | googleapiclient |
 | `google-auth-python-package` | `python` | google.oauth2 |
+| `graphviz-system-tool` | `tool` | graphviz-system-tool |
 | `hcloud-cli` | `tool` | hcloud-cli |
 | `hetzner-auth` | `remote-service` | remote-service |
 | `imagemagick-system-tool` | `tool` | imagemagick-system-tool |
@@ -114,6 +117,7 @@ Status vocabulary used by `precheck`:
 | `nvidia-smi-tool` | `tool` | nvidia-smi-tool |
 | `ocr-runtime` | `tool` | ocr-runtime |
 | `open-math-os-api` | `remote-service` | remote-service |
+| `pandoc-system-tool` | `tool` | pandoc-system-tool |
 | `pdf2image-python-package` | `python` | pdf2image |
 | `pdfplumber-python-package` | `python` | pdfplumber |
 | `pdftotext-system-tool` | `tool` | pdftotext-system-tool |
