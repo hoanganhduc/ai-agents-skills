@@ -6,9 +6,6 @@
       "id": "git-history",
       "title": "git history",
       "commands": [
-        ["git", "commit"],
-        ["git", "push"],
-        ["git", "tag"],
         ["git", "reset", "--hard"],
         ["git", "rebase"],
         ["git", "clean"],
@@ -29,9 +26,7 @@
         ["pnpm", "publish"],
         ["yarn", "publish"],
         ["twine", "upload"],
-        ["cargo", "publish"],
-        ["scp"],
-        ["rsync"]
+        ["cargo", "publish"]
       ],
       "scripts": [
         {"script": "run_send_email.sh", "runner_command": "skills/send-email/run_send_email.sh", "args": ["send"]},
@@ -127,8 +122,6 @@
       "id": "background-schedules",
       "title": "background processes and schedules",
       "commands": [
-        ["nohup"],
-        ["setsid"],
         ["disown"],
         ["systemctl"],
         ["launchctl"],

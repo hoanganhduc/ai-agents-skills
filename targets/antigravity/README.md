@@ -83,8 +83,7 @@ because how Antigravity matches a Windows path is unverified. Headless `-p`
 runs deny an action that would ask and go on. Unverified: whether ask rules
 still prompt under `--dangerously-skip-permissions`, where the settings and
 headless pages disagree; whether ask rules are checked per command of a chain;
-whether `command(nohup)` matches, since the CLI treats `nohup` as a transparent
-wrapper; and whether `~` is expanded in path targets
+and whether `~` is expanded in path targets
 (https://antigravity.google/docs/permissions.md and
 https://antigravity.google/docs/settings.md, read 2026-12-05, when CLI v1.5.16
 of 2026-11-24 was the latest release).

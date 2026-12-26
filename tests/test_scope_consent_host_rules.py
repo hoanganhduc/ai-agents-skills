@@ -79,7 +79,7 @@ CLAUDE_USER_SETTINGS: dict[str, Any] = {
     "model": "opus",
     "permissions": {
         "allow": ["Bash(git status)"],
-        "ask": ["Bash(rm *)", "Bash(git push *)"],
+        "ask": ["Bash(rm *)", "Bash(git rebase *)"],
         "deny": ["WebFetch"],
     },
     "hooks": {
@@ -91,13 +91,13 @@ ANTIGRAVITY_USER_SETTINGS: dict[str, Any] = {
     "theme": "dark",
     "permissions": {
         "allow": ["command(git status)"],
-        "ask": ["command(rm)", "command(git push)"],
+        "ask": ["command(rm)", "command(git rebase)"],
         "deny": ["read_url(*)"],
     },
     "hooks": {"PreToolUse": [{"command": "user-check"}]},
 }
 USER_SETTINGS = {"claude": CLAUDE_USER_SETTINGS, "antigravity": ANTIGRAVITY_USER_SETTINGS}
-IDENTICAL_USER_RULE = {"claude": "Bash(git push *)", "antigravity": "command(git push)"}
+IDENTICAL_USER_RULE = {"claude": "Bash(git rebase *)", "antigravity": "command(git rebase)"}
 
 
 def make_homes(root: Path, agents: tuple[str, ...]) -> None:
@@ -765,7 +765,7 @@ class TomlBlockTests(unittest.TestCase):
                 changed = plan(root, SKILLS, (agent,))
                 self.assertEqual(rule_actions(changed)[agent]["operation"], "merge")
                 apply_plan(root, changed, dry_run=False)
-                self.assertNotIn("git push", config.read_text(encoding="utf-8"))
+                self.assertNotIn("git rebase", config.read_text(encoding="utf-8"))
                 self.assertEqual(rule_actions(plan(root, SKILLS, (agent,)))[agent]["operation"], "noop")
 
 

@@ -199,7 +199,9 @@ the scope-consent skill is installed and the host has a rule format the
 installer can write. Each host's documentation says the host then asks before a
 matching action, also when the agent did not stop to ask. That has not been
 tested on the installed versions of these hosts. Starting subagents or
-workflows has no host rule.
+workflows has no host rule, and neither have `git commit`, `git push`, `git tag`,
+`scp`, `rsync`, `nohup` and `setsid`: their rules asked during routine work even
+in bypass mode, so they were removed, and the contract alone covers them.
 
 | Host | Where the installer puts the rules | What a rule can ask about |
 |---|---|---|
@@ -281,19 +283,16 @@ What the rules do not do:
     a path under the home folder, because how they match a Windows path is
     unverified. On native Windows, Claude needs `PowerShell(...)` rules, which
     are not written.
-- Some rules ask more than the group needs: `git tag` listings, `gh release
-  list` and `view`, `git clean -n`, the read-only forms of `crontab` and
-  `systemctl`, `rsync` copies between local folders, `--dry-run` of the e-mail
-  command, every `python3 -m installer.ai_agents_skills` call (plans and checks
-  included), the installer's `make` and `bootstrap.sh` targets run as a dry
-  run, and, on Grok, a longer word after a command prefix (`git commit-tree`,
-  `make installcheck`). The `plan.md` rule also matches the `plan.md` that
+- Some rules ask more than the group needs: `gh release list` and `view`,
+  `git clean -n`, the read-only forms of `crontab` and `systemctl`, `--dry-run`
+  of the e-mail command, every `python3 -m installer.ai_agents_skills` call
+  (plans and checks included), the installer's `make` and `bootstrap.sh`
+  targets run as a dry run, and, on Grok, a longer word after a command prefix
+  (`make installcheck`). The `plan.md` rule also matches the `plan.md` that
   `agent-group-discuss` writes into its run folder after the user confirmed the
   panel plan: on Claude and Grok when that folder is under the working folder,
   and on OpenCode V2 anywhere.
 - Unverified:
-  - whether a `nohup` rule can match on Claude and Antigravity, which strip
-    `nohup` before matching;
   - the `claude-artifacts` MCP server and tool names on other setups, where a
     wrong name matches nothing;
   - whether Claude matches Bash rules case-sensitively, and how ask rules
