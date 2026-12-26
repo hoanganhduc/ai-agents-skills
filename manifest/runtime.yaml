@@ -8459,7 +8459,7 @@
             },
             {
               "path": "rules",
-              "contains": "Bash(git push *)"
+              "contains": "Bash(git rebase *)"
             },
             {
               "path": "rules",
