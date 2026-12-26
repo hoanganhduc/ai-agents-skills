@@ -127,11 +127,22 @@ BY_HAND = {
 
 
 def template_files() -> list[Path]:
-    files = []
+    """Files of the finished template, including the npm manifest generated from the lock file."""
+    files = [SITE_DIR / "package.json"]
     for directory, dirs, names in os.walk(TEMPLATE_DIR):
         dirs[:] = [name for name in dirs if name not in ("__pycache__", "node_modules")]
         files.extend(Path(directory) / name for name in names)
     return sorted(files, key=lambda path: path.relative_to(TEMPLATE_DIR).as_posix())
+
+
+def template_text(src: Path) -> str:
+    if src != SITE_DIR / "package.json":
+        return src.read_text(encoding="utf-8")
+    # The runtime contains no active npm package. Only init writes one in the paper repository.
+    lock = json.loads((SITE_DIR / "package-lock.json").read_text(encoding="utf-8"))
+    root = lock["packages"][""]
+    package = {"name": root["name"], "private": True, "version": root["version"], "dependencies": root["dependencies"]}
+    return json.dumps(package, indent=2) + "\n"
 
 
 def fill_text(text: str, values: dict[str, str], quoted: bool) -> str:
@@ -157,7 +168,7 @@ def fill_path(rel: Path, values: dict[str, str]) -> Path:
 
 
 def placeholders_of(src: Path) -> set[str]:
-    names = set(PLACEHOLDER.findall(src.read_text(encoding="utf-8")))
+    names = set(PLACEHOLDER.findall(template_text(src)))
     rel = src.relative_to(TEMPLATE_DIR)
     return names | {n for part in rel.parts for n in PATH_PLACEHOLDER.findall(part)}
 
@@ -238,7 +249,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     if args.apply:
         for src, target in plan:
             target.parent.mkdir(parents=True, exist_ok=True)
-            text = src.read_text(encoding="utf-8")
+            text = template_text(src)
             if not src.is_relative_to(SITE_DIR):
                 text = fill_text(text, values, src.suffix in QUOTED_SUFFIXES)
             with open(target, "x", encoding="utf-8", newline="\n") as handle:
@@ -513,7 +524,7 @@ def check_template_text(repo: Path) -> Check:
         if rel in OWN_FILES or not (repo / rel).is_file():
             continue
         if rel.startswith("site/"):
-            if src.read_text(encoding="utf-8") != (repo / rel).read_text(encoding="utf-8", errors="replace"):
+            if template_text(src) != (repo / rel).read_text(encoding="utf-8", errors="replace"):
                 changed.append(f"{rel}: differs from the site builder in the template")
             continue
         texts = [fill_text(src.read_text(encoding="utf-8"), values, False),

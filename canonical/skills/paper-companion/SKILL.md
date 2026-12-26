@@ -447,7 +447,9 @@ The job installs the locked Node dependencies outside the checkout, runs
 The `site` artifact contains the checked static pages, including `.nojekyll`.
 The Python builder in the template and in each repository uses the same TeX filter
 and compiler as the local preview. The npm lock file and the licence of the Python
-programs are in `site/` as well. Keep the builder identical across papers.
+programs are in `site/` as well. The runtime ships the lock file alone. When
+creating the paper repository, `init` derives `site/package.json` from its root
+entry. Keep the builder identical across papers.
 
 Download the `site` artifact from the successful run for the commit being published.
 Extract it into a new directory outside the checkout. Check its home page, the

@@ -165,7 +165,7 @@ class TemplateTests(unittest.TestCase):
 
     def test_nothing_that_is_published_names_these_tools(self):
         for path in pc.template_files():
-            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)ai-agents-skills|\bAAS\b|AAS_|paper[-_ ]companion",
+            self.assertNotRegex(pc.template_text(path), r"(?i)ai-agents-skills|\bAAS\b|AAS_|paper[-_ ]companion",
                                 path)
 
     def test_the_sources_of_the_template_are_credited(self):
@@ -313,6 +313,10 @@ class InitTests(unittest.TestCase):
             written = sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.is_file())
             self.assertEqual(written, sorted(a["path"] for a in out["actions"]))
             self.assertEqual(written, template_names())
+            self.assertFalse((pc.SITE_DIR / "package.json").exists())
+            lock = json.loads((repo / "site/package-lock.json").read_text(encoding="utf-8"))
+            package = json.loads((repo / "site/package.json").read_text(encoding="utf-8"))
+            self.assertEqual(package, {"private": True, **lock["packages"][""]})
             self.assertEqual(json.loads((repo / "comparator.json").read_text(encoding="utf-8"))["theorem_names"],
                              ["ExamplePaper.mainTheorem"])
             for path in repo.rglob("*"):
@@ -353,7 +357,7 @@ class InitTests(unittest.TestCase):
             fill_places(repo)
             for name in template_names():
                 if name.startswith("site/"):
-                    source = (pc.TEMPLATE_DIR / name).read_text(encoding="utf-8")
+                    source = pc.template_text(pc.TEMPLATE_DIR / name)
                     self.assertEqual((repo / name).read_bytes(), source.encode("utf-8"), name)
                 elif not name.startswith("scripts/"):
                     self.assertNotRegex((repo / name).read_text(encoding="utf-8"), r"(?i)arxiv(?!\.org/abs/…)(?!: \[)", name)
