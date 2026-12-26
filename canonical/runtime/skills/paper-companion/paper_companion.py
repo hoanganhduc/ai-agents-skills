@@ -131,7 +131,7 @@ def template_files() -> list[Path]:
     for directory, dirs, names in os.walk(TEMPLATE_DIR):
         dirs[:] = [name for name in dirs if name not in ("__pycache__", "node_modules")]
         files.extend(Path(directory) / name for name in names)
-    return sorted(files)
+    return sorted(files, key=lambda path: path.relative_to(TEMPLATE_DIR).as_posix())
 
 
 def fill_text(text: str, values: dict[str, str], quoted: bool) -> str:

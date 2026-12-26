@@ -353,7 +353,8 @@ class InitTests(unittest.TestCase):
             fill_places(repo)
             for name in template_names():
                 if name.startswith("site/"):
-                    self.assertEqual((repo / name).read_bytes(), (pc.TEMPLATE_DIR / name).read_bytes(), name)
+                    source = (pc.TEMPLATE_DIR / name).read_text(encoding="utf-8")
+                    self.assertEqual((repo / name).read_bytes(), source.encode("utf-8"), name)
                 elif not name.startswith("scripts/"):
                     self.assertNotRegex((repo / name).read_text(encoding="utf-8"), r"(?i)arxiv(?!\.org/abs/…)(?!: \[)", name)
             readme = " ".join((repo / "README.md").read_text(encoding="utf-8").split())
@@ -967,7 +968,7 @@ class ScriptTests(unittest.TestCase):
             ("check_inventory.py", [], "ExamplePaper.lean", "import ExamplePaper.Main\n", "", "Unreached Lean files"),
             # lake check does not see a module that only the audit imports.
             ("check_inventory.py", [], "ExamplePaper.lean", "import ExamplePaper.Main\n", "import ExamplePaper.Defs\n",
-             "Unreached Lean files: ExamplePaper/Main.lean"),
+             f"Unreached Lean files: {Path('ExamplePaper/Main.lean')}"),
             ("check_inventory.py", [], "Challenge/Defs.lean", "import Mathlib\n", "import ExamplePaper.Defs\n", "forbidden import"),
             ("check_inventory.py", [], "ExamplePaper/Main.lean", "import ExamplePaper.Defs\n",
              "import ExamplePaper.Defs\nimport Challenge.Defs\n", "across the challenge boundary"),
@@ -1359,11 +1360,11 @@ class VerifyResultsTests(SavedResults, unittest.TestCase):
         pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)
         for name, text in (("ExamplePaper/Main.lean", "-- changed\n"), ("comparator.json", "{}\n"), ("lean-toolchain", "x\n"),
                            ("lakefile.toml", "# changed\n"), ("lake-manifest.json", '{"version": 7}\n')):
-            before = (self.repo / name).read_text(encoding="utf-8")
+            before = (self.repo / name).read_bytes()
             (self.repo / name).write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "have changed since commit"):
                 pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)
-            (self.repo / name).write_text(before, encoding="utf-8")
+            (self.repo / name).write_bytes(before)
         (self.repo / "New.lean").write_text("", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "not committed"):
             pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)
@@ -1382,6 +1383,7 @@ class VerifyResultsTests(SavedResults, unittest.TestCase):
             with self.assertRaises(ValueError):
                 pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)
 
+    @needs_tomllib
     def test_preview_reports_bad_results_before_it_builds(self):
         self.save(commit="f" * 40)
         modules = Path(self.tmp.name) / "node_modules"

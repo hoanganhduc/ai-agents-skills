@@ -44,9 +44,9 @@ in the paper, `paper/CHANGES.md`, and links on the names of libraries.
    whether the repository will be public or private. GitHub runs Verify with 16 GB of
    memory in a public repository and 8 GB in a private one, so a large project may have
    to be public from its first push. With GitHub's free plan only a public repository
-   can have a website, and the website is public in any case. There is no website yet for
-   a paper with a layout of two columns; its repository is finished when Verify, started in
-   step 9, has passed. The original paper and the research repository are never edited; the
+   can have a website, and the website is public in any case. The website requires a
+   single-column paper. For a two-column paper, the Lean job may pass but the site job
+   will fail. The original paper and the research repository are never edited. The
    companion repository holds copies. Unfinished proofs go through `informal-to-lean-formalization-runbook` first, and
    a project older than Lean 4.35.0 is upgraded first.
 2. Make a new folder outside the research repository.
@@ -324,6 +324,10 @@ When the paper changes again:
 - sending unpublished paper text or Lean code to another agent or service.
 
 ## Runtime
+
+Use `check`, `ready` and `preview` only with a trusted repository. They execute the
+repository's Python scripts. Inspect existing scripts before running them, since
+`init` keeps existing files and a template mismatch does not prevent execution.
 
 ```bash
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
