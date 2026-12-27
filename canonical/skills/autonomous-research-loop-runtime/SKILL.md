@@ -110,8 +110,8 @@ driver that runs one iteration per loop until `done` (the POSIX
 A chat session cannot run hundreds of loop iterations: context windows and turn
 boundaries end it. Unattended execution therefore uses `drive`, which respawns a
 FRESH headless agent session per iteration against the on-disk loop files and
-owns the stop conditions itself. Exactly one of `--cmd` or `--provider` selects
-the iteration command; with `--provider` the runtime builds the standard
+owns the stop conditions itself. Choose one of `--cmd`, `--provider`, or the
+Linux/WSL `--reviewed` profile below. With `--provider` the runtime builds the standard
 one-iteration invocation for that install target:
 
 | Provider (target) | Iteration command built by `agent-cmd` / `drive --provider` |
@@ -132,6 +132,112 @@ the collection contract (see [Loop endings](#loop-endings)). Inspect it with
 `agent-cmd --provider <p> --dir <loop> --print-prompt`.
 OpenClaw is not a driver target (no local agent CLI); drive its loops from a
 supported provider instead.
+
+### Host-recorded iterations on Linux and WSL
+
+Use these options for an explicitly approved local-session workflow on a
+trusted project. They use the existing custom-command containment and ledger
+guards. The command can write to the user's filesystem. The driver owns the
+append protocol, but a custom command must itself be trusted. Goal Focus
+enforcement continues to require its own attested provider and submission
+protocol. Keep it enabled on enforced runs.
+
+**Custom result.** Add `--host-append` to `drive --cmd`. The process writes
+one UTF-8 JSON object at the fresh path `AUTOLOOP_RESULT_FILE` and exits zero.
+It can use this Python fragment inside the iteration command.
+
+```python
+import json
+import os
+
+result = dict(iteration=int(os.environ["AUTOLOOP_ITERATION"]),
+              objective=objective, output=summary, remaining_gap=gap,
+              next_action=next_step, decision="revise")
+with open(os.environ["AUTOLOOP_RESULT_FILE"], "x", encoding="utf-8") as out:
+    json.dump(result, out)
+```
+
+All fields are required. The four text fields must be nonempty and the
+decision must be `continue` or `revise`. Leave the ledger files alone. The
+host validates the result and supplies the directory, iteration, elapsed time
+and final budget decision. This avoids launching the credential loader again
+in a child with a different UID mapping or a parent-only interpreter descriptor.
+
+**Codex and agy.** Obtain permission for the two providers and their data
+access first. The CLIs use their own signed-in sessions. The optional
+`--agy-headless` sets the compatibility marker `SSH_CONNECTION=headless`
+only for agy. Check it on the target host. The probes check the CLI exit
+status and may contact the account service. They do not generate research,
+print account data or guarantee future quota. The separate `auth-check`
+command also supports `--provider claude` with its CLI's auth status command.
+
+```bash
+runner="${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh"
+arl=skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh
+"$runner" "$arl" auth-check --provider codex --binary "$CODEX_BIN"
+"$runner" "$arl" auth-check --provider antigravity --binary "$AGY_BIN" --agy-headless
+```
+
+Use absolute paths to trusted executables and directories. Use an existing
+approved legacy loop, or create a fresh one with `init --goal-focus-mode off`
+and an explicit goal, success criteria and budget. A private loop directory
+outside the checkout keeps unpublished notes separate. Choose a wall-time
+budget that covers the intended number of cycles. The following example
+starts real provider calls.
+
+```bash
+"$runner" "$arl" drive --dir "$LOOP" --root "$PROJECT" \
+  --reviewed --codex-bin "$CODEX_BIN" --agy-bin "$AGY_BIN" --agy-headless \
+  --panel off --formal-policy off --notify off \
+  --iteration-timeout 7200 --review-timeout 2400
+```
+
+The reviewed profile checks the sessions before drafting, runs Codex in
+read-only mode and gives agy the saved argument in plan mode with sandboxing.
+`--codex-model` and `--agy-model` override the CLI defaults. The whole-cycle
+timeout defaults to 7200 seconds here and 1800 on existing drive paths.
+The reviewer timeout defaults to 2400 seconds within the cycle budget.
+Local evidence lives in `reviewed/iterNNNN/`. A retry reuses a saved draft
+in the same research context. The review carries its digest and a verdict.
+A partial or rejected review requires revision. A candidate calls for an
+audit. A supported result concerns the stated scope only. None of these
+verdicts automatically resolves the goal.
+
+**Optional policies**
+
+- `--review-branches --git-url "$ORIGIN"` reads other heads on the pinned
+  origin and fetches their objects. Each assessment cites the first 12
+  hexadecimal digits, a source path, and the finding separated by vertical
+  bars. A missing source, stale snapshot or incomplete assessment defers a
+  change in direction. The citation check verifies file existence. The
+  reviewer judges whether the result applies.
+- `--publish-branch "$BRANCH" --git-url "$ORIGIN"` authorizes publication of
+  **all** reviewed drafts, including partial and rejected attempts, to the
+  existing checked-out branch. Use a trusted private repository and approve
+  this disclosure separately. Only the screened argument, its review and any
+  branch snapshot enter `research-loop/iterations/iterNNNN/`. Supply the exact
+  HTTPS or absolute file URL without credentials. Authentication is local.
+  The push checks the expected parent and destination. Changed content,
+  unrelated commits, staging conflicts and a missing branch prevent a push.
+  Pending publications retry on the next completion or restart with the same
+  policy. A publication failure leaves the recorded review intact.
+- Use `--notify zulip --notify-switch "$SWITCH"` for a single authorized
+  channel. The switch is an absolute path to a private, owner-only regular
+  file. Write `on` or `off` to change delivery at the next event without
+  restarting. Missing or invalid settings silence delivery. The switch
+  cannot change the destination, enable a raw hook or override an egress
+  restriction. Telegram works the same way when explicitly selected.
+
+**Persistent Linux service.** Add `--write-user-unit "$UNIT"` to the reviewed
+drive command to render a new `.service` file instead of starting the driver.
+Use the installed runtime and a systemd user manager. Inspect the file with
+`systemd-analyze --user verify "$UNIT"`. Only after approval, put the file in
+the user unit directory, reload the manager and enable it for
+`default.target`. An enabled service resumes from disk when the user manager
+starts. Starting before login requires user lingering. The unit restarts on
+abnormal termination and respects ordinary driver exits, exhausted budgets,
+`PAUSE` and `STOP_REQUESTED`. Keep credentials out of unit files. Never start a
+second driver on a live loop.
 
 ### Default scripted force-loop (all OS)
 

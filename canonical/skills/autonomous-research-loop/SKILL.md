@@ -655,6 +655,13 @@ iteration against on-disk loop files and owns stop conditions:
 # silence with --notify off or AAS_AUTOLOOP_NOTIFY=off
 ```
 
+On Linux and WSL, an approved legacy loop can use `drive --reviewed` for
+Codex drafts and separate agy reviews or `drive --cmd ... --host-append`
+for a custom worker that returns data to the host. See “Host-recorded
+iterations” in `autonomous-research-loop-runtime` for login checks, optional
+branch review and publication, live notification controls and persistent
+user units. The default force-loop continues to use Goal Focus enforcement.
+
 `agent-cmd --provider all --dir <loop_dir>` prints the per-target iteration
 commands and probes binary availability. The driver captures per-iteration
 logs, re-checks the stop conditions every cycle, and treats detected

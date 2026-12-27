@@ -2412,6 +2412,7 @@ def append_iteration(
     args: argparse.Namespace,
     *,
     _host_control: Mapping[str, Any] | None = None,
+    _expected_iteration: int | None = None,
 ) -> dict[str, Any]:
     if (
         _host_control is None
@@ -2521,6 +2522,8 @@ def append_iteration(
     if spent_iterations >= max_iterations:
         raise ValueError("cannot append iteration because spent_iterations reached max_iterations")
     number = len(iterations) + 1
+    if _expected_iteration is not None and number != _expected_iteration:
+        raise ValueError("the ledger advanced before the host received this result")
     remaining_after_append = max_iterations - number
     if remaining_after_append == 0 and args.decision not in TERMINAL_DECISIONS:
         raise ValueError("final allowed iteration must use decision stop or blocked, not a continuing decision")
@@ -2927,7 +2930,8 @@ def append_iteration(
     #
     # A dead-end row lands in the same commit, guarded by the digest of the
     # negative-space ledger its duplicate warning read (or by its absence).
-    expected_absent = [SENTINEL_STOP, SENTINEL_PAUSE] if legacy_pending is not None else []
+    expected_absent = ([SENTINEL_STOP, SENTINEL_PAUSE]
+                       if legacy_pending is not None or _expected_iteration is not None else [])
     expected_hashes = {
         ITERATION_LEDGER_FILE: ledger_hash,
         paths["state"].name: state_hash,
@@ -10192,6 +10196,7 @@ def emit_loop_progress(
     log_dir: Path | None = None,
     notify_cmd: str | None = None,
     notify_channel: str | None = None,
+    strict_notify: bool = False,
     to_stderr: bool = True,
     to_stdout_json: bool = False,
     extra: dict[str, Any] | None = None,
@@ -10281,6 +10286,9 @@ def emit_loop_progress(
             )
             if argv:
                 try:
+                    transport_env = remote_notify_environment()
+                    if strict_notify:
+                        transport_env["AAS_REMOTE_STRICT_NOTIFY_CHANNEL"] = channel
                     completed = subprocess.run(
                         argv,
                         check=False,
@@ -10293,7 +10301,7 @@ def emit_loop_progress(
                             if isinstance(notify_event, dict)
                             else None
                         ),
-                        env=remote_notify_environment(),
+                        env=transport_env,
                     )
                     bridge_result: dict[str, Any] = {}
                     try:
@@ -11529,11 +11537,30 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
             "error": f"Goal-Focus transaction recovery failed: {exc}",
             "exit_code": DRIVE_EXIT_CODES["runtime_error"],
         }
-    iter_timeout = args.iteration_timeout if args.iteration_timeout and args.iteration_timeout > 0 else None
+    reviewed = getattr(args, "reviewed", False)
+    host_append = reviewed or getattr(args, "host_append", False)
+    switch = getattr(args, "notify_switch", None)
+    iter_timeout = args.iteration_timeout
+    if sys.platform.startswith("linux"):
+        import reviewed_drive
+        reviewed_drive.validate_options(args)
+        if iter_timeout is None:
+            iter_timeout = reviewed_drive.DEFAULT_TIMEOUT if reviewed else 1800
+        if getattr(args, "write_user_unit", None):
+            return reviewed_drive.write_service(args, run_dir, root, iter_timeout)
+    elif iter_timeout is None:
+        iter_timeout = 1800
+    if iter_timeout <= 0:
+        iter_timeout = None
     max_failures = min(3, max(1, int(args.max_failures)))
     poll = max(0.0, float(args.poll))
     provider = getattr(args, "provider", None)
     cmd = getattr(args, "cmd", None)
+    if reviewed:
+        if any(provider_excluded(run_dir, p) for p in ("codex", "antigravity")):
+            return {"status": "failed", "action": "drive", "reason": "provider_excluded",
+                    "exit_code": DRIVE_EXIT_CODES["provider_excluded"]}
+        cmd = reviewed_drive.worker_command(args)
     if provider and not (run_dir / LEGACY_VERIFICATION_PENDING).exists() and provider_excluded(run_dir, provider):
         return {"status": "failed", "action": "drive", "reason": "provider_excluded",
                 "exit_code": DRIVE_EXIT_CODES["provider_excluded"]}
@@ -11668,18 +11695,32 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
         if not progress_enabled:
             return
         try:
+            selected = notify_channel
+            if switch and not reviewed_drive.notification_enabled(switch):
+                selected = "off"
             emit_loop_progress(
                 run_dir,
                 event,
                 log_dir=log_dir,
                 notify_cmd=notify_cmd,
-                notify_channel=notify_channel,
+                notify_channel=selected,
+                strict_notify=bool(switch),
                 to_stderr=True,
                 to_stdout_json=False,
                 extra=extra or None,
             )
         except Exception as exc:  # noqa: BLE001 - progress must not kill drive
             sys.stderr.write(f"autoloop-driver: progress emit failed: {exc}\n")
+
+    def _publish_reviewed() -> None:
+        if reviewed and args.publish_branch:
+            import reviewed_git
+            try:
+                reviewed_git.pending(run_dir, root, args.git_url, args.publish_branch)
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                # The review is already banked. A failed push must not consume
+                # another research attempt or trigger a new provider call.
+                sys.stderr.write(f"autoloop-driver: publication pending ({type(exc).__name__})\n")
 
     def _cancel_prepared_dispatch(intent: dict[str, Any], why: str) -> bool:
         dispatch_id = str(intent.get("dispatch_id") or "")
@@ -11781,6 +11822,8 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
         formal_policy=(formal_pol.policy if formal_pol is not None else "off"),
     )
     try:
+        if not (run_dir / SENTINEL_STOP).exists() and not (run_dir / SENTINEL_PAUSE).exists():
+            _publish_reviewed()
         while True:
             # User control is checked before reviews, identity probes, or other
             # pre-dispatch effects; an idle restart cannot override a stop.
@@ -11811,7 +11854,8 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                 else:
                     legacy_verification_waits = 0
                 continue
-            if provider and provider_excluded(run_dir, provider):
+            if ((provider and provider_excluded(run_dir, provider)) or
+                    (reviewed and any(provider_excluded(run_dir, p) for p in ("codex", "antigravity")))):
                 reason = "provider_excluded"
                 break
             goal_focus_present = goal_focus_state_present(run_dir)
@@ -12750,7 +12794,7 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                 )
             else:
                 run_args = cmd
-                use_shell = True
+                use_shell = not reviewed
                 prompt = iteration_prompt(
                     run_dir,
                     panel_enabled=effective_panel_enabled,
@@ -12823,8 +12867,16 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                 "AAS_AUTOLOOP_NOTIFY": notify_channel or "off",
                 "AAS_AUTOLOOP_GOAL_FOCUS_MODE": goal_focus_mode,
             }
-            if goal_focus_mode != "enforce":
-                control_env["AUTOLOOP_PROMPT"] = prompt
+            if goal_focus_mode != "enforce" and not reviewed:
+                if host_append:
+                    control_env["AUTOLOOP_PROMPT"] = (
+                        "Read loop_state.json and the previous ledger row in AUTOLOOP_DIR. "
+                        "Write one JSON object to AUTOLOOP_RESULT_FILE with integer iteration "
+                        "from AUTOLOOP_ITERATION, nonempty strings objective, output, remaining_gap, "
+                        "next_action, and decision (continue or revise). The host alone appends the ledger."
+                    )
+                else:
+                    control_env["AUTOLOOP_PROMPT"] = prompt
             evidence_dir: Path | None = None
             if provider == "deepseek":
                 # The argv pins CodeWhale to DeepSeek. Do not allow its normal
@@ -12945,6 +12997,18 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                     pre_spent = int(read_json(budget_path).get("spent_iterations") or 0)
             except Exception:  # noqa: BLE001
                 pre_spent = 0
+            branch_heads = ""
+            if host_append:
+                # This channel carries data only. No nested launcher, descriptor
+                # inheritance or provider credential projection is needed.
+                result_file = log_path.absolute().with_suffix(".result.json")
+                child_env.pop("AAS_RUNTIME_PYTHON", None)
+                child_env["AUTOLOOP_RESULT_FILE"] = str(result_file)
+                child_env["AUTOLOOP_ITERATION"] = str(pre_spent + 1)
+                if reviewed and args.review_branches:
+                    import reviewed_git
+                    branch_heads = json.dumps(reviewed_git.snapshot(root, args.git_url), sort_keys=True)
+                    child_env["AUTOLOOP_BRANCH_HEADS"] = branch_heads
             try:
                 with _open_exclusive_driver_log(log_path) as log_fh:
                     log_created = True
@@ -13251,6 +13315,41 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                 # reach that handling, so they consult integrity_failure_class
                 # directly before resetting or bypassing the failure counter.
                 ledger_advanced = False
+            review_progress: dict[str, Any] = {}
+            if host_append and rc == 0 and not integrity_failure_class:
+                if (run_dir / SENTINEL_STOP).exists() or (run_dir / SENTINEL_PAUSE).exists():
+                    continue
+                try:
+                    if (ledger_advanced or timed_out or cleanup_error is not None
+                            or goal_focus_mode == "enforce" or goal_focus_is_enforced(run_dir)):
+                        raise ValueError("unexpected worker or ledger state")
+                    flags, checked_files = reviewed_drive.submission(
+                        run_dir, root, result_file, pre_spent + 1, reviewed=reviewed,
+                        refs=branch_heads, url=getattr(args, "git_url", None))
+                    if reviewed and args.publish_branch:
+                        import reviewed_git
+                        flags += ["--source-id", reviewed_git.binding(
+                            args.git_url, args.publish_branch, pre_spent + 1, checked_files)]
+                    append_args = build_parser().parse_args([
+                        "append-iteration", "--dir", str(run_dir),
+                        "--mode", "panel-loop" if reviewed else "bounded-research",
+                        "--wall-time-seconds", str(max(1, int(iteration_duration))),
+                        *flags,
+                    ])
+                    if reviewed:
+                        verdict = json.loads(checked_files["review.json"])["verdict"]
+                        review_progress = {
+                            "review_status": {"supported": "passed", "rejected": "failed"}.get(verdict, "pending"),
+                            "completed_summary": append_args.completed_summary,
+                            "reviewer_providers": ["antigravity"],
+                            "driver_agent": {"name": "Codex", "provider": "codex", "role": "author"},
+                        }
+                    append_iteration(append_args, _host_control=control_env, _expected_iteration=pre_spent + 1)
+                    post_spent = int(read_json(budget_path)["spent_iterations"])
+                    ledger_advanced = post_spent == pre_spent + 1 and ledger_watch.check() is None
+                except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
+                    rc = 126
+                    sys.stderr.write(f"autoloop-driver: host refused submission ({type(exc).__name__})\n")
             quarantined_after_failure = False
             if rc != 0 and goal_focus_mode == "enforce":
                 try:
@@ -13369,6 +13468,8 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                     if timed_out
                     else str(primary_resource_metadata.get("provider_failure_class") or "failure")
                 )
+                if reviewed and not timed_out and rc in (5, 7):
+                    failure_class = "auth" if rc == 7 else "quota"
                 if quarantined_after_failure:
                     failures += 1
                     _progress(
@@ -13985,6 +14086,7 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                 failures = 0
                 quota_waits = 0
                 review_waits = 0
+                _publish_reviewed()
                 _progress(
                     "iteration_ok",
                     source="drive",
@@ -13995,6 +14097,7 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                     started_at=iteration_started_at,
                     finished_at=iteration_finished_at,
                     duration_seconds=iteration_duration,
+                    **review_progress,
                 )
                 # Host-owned advisory review after a legacy ledger-advancing iter.
                 if panel_enabled and ledger_advanced:
@@ -16077,7 +16180,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=sorted(PROVIDER_SPECS),
         help="build and run the standard headless iteration command for this install target",
     )
-    drive.add_argument("--iteration-timeout", type=positive_int, default=1800)
+    if sys.platform.startswith("linux"):
+        import reviewed_drive
+        reviewed_drive.add_options(subparsers, drive)
+    drive.add_argument("--iteration-timeout", type=positive_int, default=None,
+                       help="wall seconds per iteration (1800, or 7200 for --reviewed)")
     drive.add_argument("--max-failures", type=positive_int, default=3)
     drive.add_argument("--poll", type=nonnegative_float, default=5.0)
     drive.add_argument(
