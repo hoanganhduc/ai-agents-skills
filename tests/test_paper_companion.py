@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import os
 import re
@@ -156,7 +157,8 @@ class TemplateTests(unittest.TestCase):
             "LICENSE", "Meta/AxiomsAudit.lean", "Meta/SiteFacts.lean", "NOTICE.md", "README.md", "comparator.json",
             "formalization.yaml", "lakefile.toml", "lean-toolchain", "licenses/LICENSE-TSTJ-Small-Treewidth.txt",
             "paper/CHANGES.md", "scripts/check_axioms.py", "scripts/check_inventory.py",
-            "scripts/expected_paper_labels.tsv", "scripts/gen_correspondence.py",
+            "scripts/expected_paper_labels.tsv", "scripts/gen_correspondence.py", "scripts/field_index.py",
+            "scripts/lean_scan.py",
             "site/COPYING", "site/package.json", "site/package-lock.json", "site/build_site.py",
             "site/site_build.py", "site/site_interactions.py", "site/site_lean.py", "site/site_visual.py",
             "site/tex_compile.py", "site/tex_sanitize.py", "site/assets/THIRD_PARTY_LICENSES.txt",
@@ -364,6 +366,31 @@ class InitTests(unittest.TestCase):
             readme = " ".join((repo / "README.md").read_text(encoding="utf-8").split())
             self.assertIn("by A. Author and B. Author. A copy of the paper is in", readme)
             self.assertIn("title = {{A \"quoted\" title: with a colon}}, year = {}, } ```", readme)
+
+    def test_pending_arxiv_uses_the_same_fields_without_publishing_a_fake_identifier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp, arxiv_id="pending")
+            marker = "XXXX.XXXXXX"
+            for name, count in (("README.md", 3), ("CITATION.cff", 1), ("formalization.yaml", 1)):
+                self.assertEqual((repo / name).read_text(encoding="utf-8").count(marker), count)
+            self.assertEqual([p.name for p in repo.rglob("*.py") if marker in p.read_text(encoding="utf-8")], [])
+            self.assertIn("[arXiv:XXXX.XXXXXX](https://arxiv.org/abs/XXXX.XXXXXX)",
+                          (repo / "README.md").read_text(encoding="utf-8"))
+            self.assertEqual(pc.paper_identity(repo)[1], "")
+            self.assertEqual(pc.check_template_text(repo).status, "pass")
+            self.assertEqual(pc.check_versions(repo).status, "warn")
+            self.assertEqual(checks_by_name(run("ready", "--repo", str(repo))[1])["arxiv_version"]["status"], "fail")
+            for name in ("README.md", "formalization.yaml", "CITATION.cff"):
+                path = repo / name
+                original = path.read_text(encoding="utf-8")
+                write(repo, name, original.replace(marker, "2610.31263", 1))
+                self.assertEqual(pc.check_versions(repo).status, "fail", name)
+                write(repo, name, original)
+            for name in ("README.md", "formalization.yaml", "CITATION.cff"):
+                write(repo, name, (repo / name).read_text(encoding="utf-8").replace(marker, "2610.31263"))
+            self.assertEqual(pc.paper_identity(repo)[1], "2610.31263")
+            self.assertEqual(pc.check_template_text(repo).status, "pass")
+            self.assertEqual(pc.check_versions(repo).status, "pass")
 
     def test_existing_files_are_kept_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -734,6 +761,22 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(pc.check_main_results(repo), pc.Check("main_results", "pass", "ExamplePaper.mainTheorem'"))
 
     @needs_tomllib
+    def test_table_can_list_separately_audited_results_after_the_compared_theorems(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            path = "scripts/check_axioms.py"
+            write(repo, path, (repo / path).read_text(encoding="utf-8").replace(
+                "EXACT_AXIOMS = ()", 'EXACT_AXIOMS = ("ExamplePaper.bound",)'))
+            text = (repo / "README.md").read_text(encoding="utf-8")
+            row = "| [`bound`](ExamplePaper/Main.lean#L8) | Time bound. | None |"
+            text = text.replace("Every example works. | None |", "Every example works. | None |\n" + row)
+            write(repo, "README.md", text)
+            self.assertEqual(pc.check_main_results(repo).status, "pass")
+            for bad in (text.replace("[`bound`]", "[`bogus`]"), text.replace("[`mainTheorem`]", "[`bound`]"),
+                        text.replace(row, row + "\n" + row)):
+                write(repo, "README.md", bad)
+                self.assertEqual(pc.check_main_results(repo).status, "fail")
+
     def test_links_lead_to_files_headings_and_the_lines_of_lean_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp)
@@ -954,6 +997,8 @@ class ScriptTests(unittest.TestCase):
     def test_each_script_refuses_what_it_is_for(self):
         cases = [
             ("check_axioms.py", ["--scan"], "ExamplePaper/Main.lean", "fun _ => trivial", "sorry", "forbidden token sorry"),
+            ("check_axioms.py", ["--scan"], "ExamplePaper/Main.lean", "end ExamplePaper",
+             "#print axioms mainTheorem\nend ExamplePaper", "put #print axioms only"),
             ("check_axioms.py", ["--scan"], "ExamplePaper/Defs.lean", "/-- An example", "axiom bad : False\n/-- An example",
              "forbidden token axiom"),
             ("check_axioms.py", ["--scan"], "ExamplePaper/Main.lean", "fun _ => trivial", "by native_decide",
@@ -970,6 +1015,10 @@ class ScriptTests(unittest.TestCase):
             ("check_axioms.py", ["--scan"], "comparator.json", '"ExamplePaper.Main"', '"ExamplePaper"',
              "ExamplePaper.lean does not itself declare ExamplePaper.mainTheorem"),
             ("check_inventory.py", [], "ExamplePaper.lean", "import ExamplePaper.Main\n", "", "Unreached Lean files"),
+            ("check_inventory.py", [], "lakefile.toml", 'name = "Challenge"', 'name = "Challenge"\nsrcDir = "bad"',
+             "unsupported srcDir or roots"),
+            ("check_inventory.py", [], "lakefile.toml", 'name = "Challenge"', 'name = "Challenge"\nroots = ["Foo"]',
+             "unsupported srcDir or roots"),
             # lake check does not see a module that only the audit imports.
             ("check_inventory.py", [], "ExamplePaper.lean", "import ExamplePaper.Main\n", "import ExamplePaper.Defs\n",
              f"Unreached Lean files: {Path('ExamplePaper/Main.lean')}"),
@@ -1022,6 +1071,79 @@ class ScriptTests(unittest.TestCase):
                     restore()
                     self.assertNotEqual(code, 0, said)
                     self.assertIn(message, said)
+
+    def test_all_public_audit_is_distinct_from_the_site_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            path = repo / "ExamplePaper/Main.lean"
+            path.write_text(path.read_text(encoding="utf-8") +
+                            "\ntheorem extra : True := trivial\nprivate theorem hidden : True := trivial\n",
+                            encoding="utf-8")
+            self.assertEqual(script(repo, "check_axioms.py", "--scan")[0], 0)
+            self.changed(repo, "scripts/check_axioms.py", 'AUDIT_MODE = "marked"', 'AUDIT_MODE = "all_public"')
+            self.assertIn("missing extra", script(repo, "check_axioms.py", "--scan")[1])
+            self.changed(repo, "paper/paper.tex", "\\end{document}",
+                         "% lax begin ExamplePaper.Works\nExample.\n% lax end\n\\end{document}")
+            self.assertEqual(script(repo, "check_axioms.py", "--write-audit")[0], 0)
+            audit = (repo / "Meta/AxiomsAudit.lean").read_text(encoding="utf-8")
+            self.assertIn("#print axioms extra", audit)
+            self.assertIn("#print axioms ExamplePaper.Works", audit)
+            self.assertNotIn("hidden", audit)
+            self.assertNotIn("extra", script(repo, "gen_correspondence.py", "--names")[1])
+            self.assertEqual(script(repo, "check_axioms.py", "--scan")[0], 0)
+            self.changed(repo, "scripts/check_axioms.py", "EXACT_AXIOMS = ()", 'EXACT_AXIOMS = ("extra",)')
+            log = ("'ExamplePaper.mainTheorem' depends on axioms: [propext, Quot.sound, Classical.choice]\n"
+                   "'ExamplePaper.Works' does not depend on any axioms\n'extra' does not depend on any axioms\n")
+            self.assertIn("extra: unexpected axiom set", script(repo, "check_axioms.py", stdin=log)[1])
+
+    def test_restricted_scan_does_not_run_on_site_facts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            self.changed(repo, "scripts/check_axioms.py", "STRICT_SCAN = False", "STRICT_SCAN = True")
+            code, said = script(repo, "check_axioms.py", "--scan")
+            self.assertEqual(code, 0, said)
+            self.changed(repo, "ExamplePaper/Defs.lean", "def Works", "#eval 1\ndef Works")
+            self.assertIn("Restricted source check failed", script(repo, "check_axioms.py", "--scan")[1])
+
+    def test_field_table_checks_source_statement_proof_and_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            tex = TEX.replace(r"\section{Results}", r"\section{Results}\label{sec:all}")
+            write(repo, "paper/paper.tex", tex)
+            path = "ExamplePaper/Main.lean"
+            self.changed(repo, path, "end ExamplePaper",
+                         "/-- Theorem 1.1 (thm:main), line 7. -/\ndef Fact : Prop := True\n"
+                         "theorem ok : Fact := trivial\nstructure Claims : Prop where\n  one : Fact\n"
+                         "theorem claims : Claims where\n  one := ok\nend ExamplePaper")
+            gen = "scripts/gen_correspondence.py"
+            self.changed(repo, gen, "FIELD_GROUPS = ()",
+                         'FIELD_GROUPS = [("ExamplePaper/Main.lean", "Claims", "claims")]')
+            self.changed(repo, gen, 'FIELD_PREFIX = ""', 'FIELD_PREFIX = "ExamplePaper."')
+            self.changed(repo, gen, 'FIELD_SHA256 = ""', f'FIELD_SHA256 = "{hashlib.sha256(tex.encode()).hexdigest()}"')
+            self.changed(repo, gen, "FIELD_LABELS = {}",
+                         'FIELD_LABELS = {"sec:all": ("section", "1"), "thm:main": ("theorem", "1.1")}')
+            doc = "CORRESPONDENCE.md"
+            row = "| Theorem 1.1 (`thm:main`) | [7](paper/paper.tex#L7) | [`Fact`](x) | — | A fact. |"
+            write(repo, doc, (repo / doc).read_text(encoding="utf-8") +
+                  "\n<!-- field index: begin -->\n" + row + "\n<!-- field index: end -->\n")
+            code, said = script(repo, "gen_correspondence.py")
+            self.assertEqual(code, 0, said)
+            self.assertIn("[`ok`](ExamplePaper/Main.lean#L10)", (repo / doc).read_text(encoding="utf-8"))
+            self.assertEqual(script(repo, "gen_correspondence.py", "--check")[0], 0)
+            for file, old, new, error in [
+                (path, "one := ok", "wrong := ok", "fields of claims"),
+                (path, "one := ok", "one := Fact", "not a theorem"),
+                (doc, "[`Fact`]", "[`Removed`]", "Field index: missing"),
+                (doc, "[7](paper/paper.tex", "[8](paper/paper.tex", "line 8"),
+                ("paper/paper.tex", "Results}", "Claims}", "paper.tex changed"),
+                (gen, '("section", "1")', '("section", "2")', "FIELD_LABELS"),
+            ]:
+                with self.subTest(file=file, old=old):
+                    undo = self.changed(repo, file, old, new)
+                    code, said = script(repo, "gen_correspondence.py", "--check")
+                    self.assertNotEqual(code, 0)
+                    self.assertIn(error, said)
+                    undo()
 
     def test_the_audit_reads_wrapped_results_and_refuses_bad_ones(self):
         name = "ExamplePaper.mainTheorem"
@@ -1346,12 +1468,18 @@ class VerifyResultsTests(SavedResults, unittest.TestCase):
 
     def test_a_step_that_failed_or_did_not_run_is_never_shown_as_passed(self):
         self.save({"comparator": "failure", "axioms": "skipped", "lake_check": "not_run", "correspondence": "failure"})
-        # The outcomes of the three scripts are those of this work tree, whatever Verify recorded.
+        # A local success cannot replace a failure in the workflow report, or vice versa.
         scripts = [pc.Check(name, status, "") for name, status in zip(self.SCRIPT_NAMES, ("not_run", "fail", "pass"))]
         record, _ = pc.build_site.verify_results(self.repo, self.results, [], scripts)
         self.assertEqual({c["check"]: c["result"] for c in record["theorems"][0]["checks"]},
-                         {"lake check": "not run", "module inventory": "not run", "source scan": "failed",
-                          "correspondence": "passed", "axiom audit": "not run", "comparator": "failed"})
+                         {"lake check": "not run", "module inventory": "passed", "source scan": "passed",
+                          "correspondence": "failed", "axiom audit": "not run", "comparator": "failed"})
+        self.assertEqual([c["result"] for c in record["reruns"]], ["not run", "failed", "passed"])
+        for outcome, label in (("skipped", "not run"), ("failure", "failed")):
+            self.save({"correspondence": outcome})
+            record, _ = pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)
+            self.assertIn({"check": "correspondence", "result": label}, record["theorems"][0]["checks"])
+            self.assertIn({"check": "correspondence", "result": "passed"}, record["reruns"])
         for step, shown in (("axioms", "axiom audit"), ("lake_check", "lake check")):
             self.save({step: "failure"})
             record, _ = pc.build_site.verify_results(self.repo, self.results, [], self.SCRIPTS)

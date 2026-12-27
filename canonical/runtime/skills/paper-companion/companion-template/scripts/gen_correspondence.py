@@ -37,6 +37,14 @@ NOTES = {}
 PASSAGES = {}
 # By Lean name: what each theorem of comparator.json says that is no result of the paper and has no mark there.
 BEYOND = {}
+# Optional field tables after the standard index. Each group is (file, Prop structure, proof theorem).
+FIELD_GROUPS = ()
+FIELD_PREFIX = ""
+# Full declaration name -> section label, for fields without a passage.
+FIELD_UNLOCATED = {}
+# Reviewed source and cleveref labels, including equations, figures, sections and items.
+FIELD_SHA256 = ""
+FIELD_LABELS = {}
 # End of the settings.
 OUTPUT = ROOT / "CORRESPONDENCE.md"
 PAPER = ROOT / "paper/paper.tex"
@@ -503,7 +511,7 @@ def render():
     output += ["", "## Verbatim paper statements", "", *quotes, END]
     counts = (f"{len(statements)} statements, {unmarked} of them without a mark, "
               f"{len({p.name for p in passages})} declarations")
-    return "\n".join(output), counts
+    return "\n".join(output), counts, declared
 
 
 def main():
@@ -515,11 +523,18 @@ def main():
     if args.names:
         print("\n".join(marked_names()))
         return
-    index, counts = render()
+    index, counts, declared = render()
     text = OUTPUT.read_text(encoding="utf-8")
     if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(BEGIN) > text.index(END):
         raise SystemExit("CORRESPONDENCE.md: expected one pair of markers around the generated index")
     content = text[:text.index(BEGIN)] + index + text[text.index(END) + len(END):]
+    if FIELD_GROUPS:
+        import field_index
+        content = field_index.update(content, declared, FIELD_GROUPS, FIELD_PREFIX,
+                                     FIELD_UNLOCATED, FIELD_SHA256, FIELD_LABELS)
+        field_index.check_links(content, declared)
+    elif "<!-- field index:" in text or FIELD_LABELS or FIELD_UNLOCATED or FIELD_SHA256 or FIELD_PREFIX:
+        raise SystemExit("A detailed index needs FIELD_GROUPS")
     if args.check:
         if text != content:
             raise SystemExit("CORRESPONDENCE.md is stale. Run python3 scripts/gen_correspondence.py")

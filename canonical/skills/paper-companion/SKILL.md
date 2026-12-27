@@ -25,6 +25,11 @@ paper's own.
   heading, sentence, folder or further document is added, dropped or reworded for one
   paper. Where a place to fill quotes a sentence, use this sentence word for word.
 - In the scripts, only the block of settings near the top belongs to the paper.
+- When updating an existing README, start from that file. Keep its useful wording,
+  order, citation keys and examples wherever the template allows. Correct outdated
+  paths, links, claims and commands. Before expanding a passage, look for a short
+  explanation or a link that can replace repeated detail. Use the same wording
+  across repositories for shared parts.
 - When a paper needs something that the template lacks, or a reader wants another
   wording, do not change the one repository. Propose the change of the template to the
   user, make it there first, and carry it over to every repository.
@@ -62,7 +67,9 @@ in the paper, `paper/CHANGES.md`, and links on the names of libraries.
      `git init -b main`.
    - On the user's request, run `init` and show the plan; files are added only with
      `--apply`, after the user approves the list. Give `--paper-title` as plain text
-     ("k ≥ 3", no TeX), and `--arxiv-id none` when the paper is not on arXiv. The user
+     ("k ≥ 3", no TeX). Give `--arxiv-id` the unversioned identifier when known,
+     `pending` while waiting for the first identifier, or `none` for a paper
+     without an arXiv entry. The user
      chooses the licence of the copy of the paper, `--paper-license`: the one that it has
      on arXiv, another Creative Commons licence, or `none` when arXiv has only its own
      licence and the authors give no other. An existing file is never overwritten, so a
@@ -107,8 +114,9 @@ in the paper, `paper/CHANGES.md`, and links on the names of libraries.
      instances it picks. Definitions of a pinned dependency are imported, not copied; name
      the dependency in `CHALLENGE_IMPORTS` of `scripts/check_inventory.py`. When the Lean
      code is final, compare these copies with the project once more.
-   - Mark the other results too, and list every marked name in `Meta/AxiomsAudit.lean`
-     (`scripts/gen_correspondence.py --names` prints them). The settings of that script
+   - Mark the other results too. Generate `Meta/AxiomsAudit.lean` with
+     `python3 scripts/check_axioms.py --write-audit` after reviewing the settings below.
+     `scripts/gen_correspondence.py --names` prints the names for the website. Its settings
      hold a note for each statement without a mark (`NOTES`); the published results that a
      Lean statement takes as hypotheses, "None" included for each main result
      (`HYPOTHESES`); what each marked passage outside the numbered statements is about
@@ -122,7 +130,11 @@ in the paper, `paper/CHANGES.md`, and links on the names of libraries.
      not say who compared or approved the statements. An answer in a conversation is not a
      sentence to publish under the user's name; only `review` in `formalization.yaml` speaks
      of a review.
-5. Fill every place that the template leaves open; `check` lists them. Signs such as ≥ in
+5. In the table of main results, give the comparator theorems first. If the
+   original README also lists the other theorems in `EXACT_AXIOMS`, keep them in
+   that order and specify which theorems the comparator checks. Only the comparator
+   theorems go in `status.main_results` in `formalization.yaml`.
+   Fill every place that the template leaves open; `check` lists them. Signs such as ≥ in
    the two BibTeX titles of `README.md` are written in TeX there. The user confirms who made
    the formalization, how the work is cited, the sentence on the use of AI, and
    `automation` and `review` in `formalization.yaml`: a status that claims a check by the
@@ -179,14 +191,39 @@ publication and do not call the repository ready.
    concrete construction", "receiver aliases"). Each main definition names the number and
    label of what it formalizes, and the spelling is that of the paper. The TeX source has no
    comments but the marks.
-4. **Texts.** The places to fill are written for a reader who knows the paper and nothing
-   else: no plans ("will be submitted"), no file that is not there, no history, nothing on
-   our tools or settings. Every library, tool and published result is a link, and a
-   theorem of a library links to its line at the pinned commit. For each result that the
-   paper takes from published work, `README.md` says whether Lean assumes it or where it
-   is proved. For each statement or clause that is not formalized, it says in the same place
-   what the paper uses it for and what the Lean proofs use instead: the reader must see
-   neither a gap in a main result nor a superfluous statement in the paper.
+4. **Texts.** Use the two documents for different reading needs.
+   - Keep `README.md` concise. A researcher new to the paper and Lean should be able
+     to find the contribution, the scope of the proofs, verification commands and
+     links to details. Give the problem, result and main idea in a few short
+     paragraphs before listing files or declarations. Keep a brief example if it
+     helps. Explain only the terms needed for this first reading.
+   - In or beside the results table, distinguish programs, inputs, assumptions and
+     cost models. Keep any qualification that changes what a reader may conclude.
+     When a bound has a very large degree, give the degree and its practical meaning.
+   - Use `CORRESPONDENCE.md` for specialists comparing statements and proofs. Put
+     worked examples, encodings, alternative formulations, proof comparisons and
+     detailed operation counts there, or link directly to the paper or code if it
+     already explains them. Link to the relevant heading from the README. Keep
+     extended explanations outside the generated tables.
+   - In both documents omit plans, absent files, work history and details of our tools
+     or settings.
+   - In explanatory prose, link the name of each result, author, library or tool in a
+     consistent style. Link library theorems to their lines at the pinned commit. Keep
+     full bibliographic entries in the citation material. For each published result,
+     say whether Lean assumes it or where it is proved. For a conditional statement,
+     name the hypothesis, say whether it is proved and identify which results depend
+     on it. For each omitted clause, explain its role in the paper and what the Lean
+     proof uses instead.
+   - Explain in the index why a printed statement can have several Lean counterparts.
+     Use complete summaries even in narrow tables. Summarize a long conclusion
+     with its essential hypotheses and link the full statement. Check for sentences cut
+     off before a citation as well as at the end of a cell. Keep ellipses in formulas.
+     Edit passage descriptions in `PASSAGES` and optional field descriptions in the
+     detailed Markdown rows. Regenerate the index and read both tables again.
+   - State which checks cover which results, what a pass establishes and what a reader
+     must still compare with the paper. Keep a useful summary table without repeating
+     its contents in the places to fill. Check that the README, index and metadata
+     agree on the scope of each result and check.
 5. **The use of AI** is stated once, in the section of `README.md` for it, and with the
    same sentence in `formalization.yaml`. The user decides which tools and models it names,
    each with the official name that its maker uses: look the name up on the maker's pages.
@@ -199,10 +236,15 @@ publication and do not call the repository ready.
    file header or credit, not in a commit message either, and no name of this skill or of
    its runtime. The work of others keeps its credit, in `NOTICE.md` and in the headers of
    the adapted files.
-7. **Outside readers.** With the user's consent, agents that get only the folder say what
-   each file is for, and list what they cannot place or understand. Check each point,
-   correct the facts, and ask again. A wish for another wording is a proposal for the
-   template, not for this repository.
+7. **Outside readers.** With the user's consent, give independent readers only the
+   companion folder and the same questions, without earlier findings. Ask what problem
+   the paper solves, how the main idea works, which results Lean proves, and what each
+   check establishes. Ask which files or terms were unclear, what helped and which
+   details they would skip on a first reading. Request a location and a short quotation
+   for each difficulty. Check each point against the paper and Lean. Decide whether
+   a short clarification, a direct link or removing repetition solves it. Have readers
+   reassess the changed passages. Propose changes to shared wording in the template.
+   Keep manuscript suggestions separate.
 8. The user reads `README.md` and the list of files.
 
 These commands, run in the repository, make lists to read; an empty list proves nothing.
@@ -238,6 +280,14 @@ comments of the paper and of the Lean files. Show the user every hit that stays,
 message and author of the commit.
 
 ## Versions of the paper
+
+While awaiting the first arXiv identifier, use the same overview and citation
+fields as for a paper with an identifier. Use `XXXX.XXXXXX` in the link after the
+authors, the BibTeX `eprint`, the `preferred-citation` URL in `CITATION.cff` and the
+source ID in `formalization.yaml`. Both texts say "version 1 of the paper".
+The website omits the pending link. `check` warns and `ready` blocks publication.
+Once the identifier is known, replace it in all four places, confirm the
+primary class and follow the version and PDF checks below.
 
 A paper can have many versions. The repository holds the newest; arXiv keeps the others.
 Versions have the numbers of arXiv: a copy with another text than version N there is
@@ -402,6 +452,44 @@ trust the Lean release, Lake, Bubblewrap, what the pinned dependencies define,
 `.lake` that the steps before it wrote in the same run. `Challenge.lean` stands for the
 paper only once the user has compared it with the paper.
 
+### Optional checks for larger formalizations
+
+The default `AUDIT_MODE = "marked"` checks the website names, including `BEYOND`.
+In `scripts/check_axioms.py`, `"all_public"` takes their union with every public
+theorem and lemma found in the default libraries. The site still receives only the
+website names. `EXACT_AXIOMS` lists any additional theorems that need exactly the
+three standard axioms. Regenerate the audit after a change and compare the names
+with the previous set. An unexplained omission needs review. `STRICT_SCAN = True`
+also runs the restricted lexical check on the libraries, the copied definitions and
+the audit. The separately checked challenge and the fixed website program are excluded
+from this additional scan. Both scans are textual.
+The inventory expects conventional module paths. It refuses `srcDir` and `roots`
+overrides that change those paths. Keep `#print axioms` only in the audit so a
+dependency log cannot contribute a second copy of a result.
+
+For a single-file article that groups propositions in Prop structures, a detailed
+index can follow the standard index in `CORRESPONDENCE.md`. Keep its description
+of the formal model and any proof guide outside `<!-- field index: begin -->` and
+`<!-- field index: end -->`. Inside them put one row per field, in the five-column
+format of `scripts/field_index.py`. The inputs of a row are its label, its linked
+paper line ranges, the name of the proposition and the description. Review all
+changed ranges against the original text, including the names in the docstrings.
+In the settings of `scripts/gen_correspondence.py`:
+
+- `FIELD_GROUPS` lists (Lean file, structure, proof theorem) triples. Both declarations
+  have a `where` block, one field per line, with a named proposition or proof.
+  `FIELD_PREFIX` is the namespace with its trailing dot, omitted from links.
+- `FIELD_UNLOCATED` maps each proposition without a paper passage to the label
+  of its section. Do not invent a passage to make it appear on the website.
+- `FIELD_LABELS` records the kind and printed number of each label from the compiled
+  article's cleveref entries, including list items. `FIELD_SHA256` pins the reviewed
+  bytes of `paper/paper.tex`. Review both again after any source change.
+  The independent four-column list still names only numbered statements.
+
+The Visual view supports `\begin{restated}{label}` followed by a proof for an earlier
+statement. It compares the repeated text after removing labels and normalizing
+whitespace. Check proof ownership and references on the rendered pages.
+
 ## A trial before the push
 
 Where files changed after the last build, or Lean never ran on them, the first run of Verify
@@ -476,9 +564,9 @@ cards name, and the `/visual/` part. It needs pdfLaTeX with zref, poppler's
 results of a commit whose Lean files, pins or `comparator.json` differ from the work
 tree. It:
 
-- runs the repository's three scripts first and stops unless all pass: they also
-  read `paper/` and `scripts/`, which may have changed since Verify ran, so the
-  pages show these outcomes and not the ones that Verify recorded;
+- runs the repository's three scripts first and stops unless all pass. Each card
+  reports these reruns under "Site build". The original Verify outcomes on the
+  cards and badges remain unchanged, including failed and skipped checks;
 - filters `paper/*.tex` with the lax-formalization TeX filter, unchanged, and
   lists every refusal with its line;
 - compiles the filtered paper twice with the bundled LaTeX compiler, once
@@ -500,9 +588,11 @@ tree. It:
   covers the whole float, and markers in display mathematics (`$$ … $$` excepted),
   verbatim text, two-column layouts or a box outside a float are refused; `check` finds
   them too, but a layout of two columns only when `paper.tex` asks for it;
-- takes the kind, statement, docstring and source lines of each marked name from
-  the results of Verify; a name that is both a module and a declaration fails,
-  like a name not found;
+- takes the kind, signature, docstring and source ranges of each marked name from
+  Verify. A definition card also shows its source from the matching checkout.
+  When several marks overlap a statement, the main link prefers a comparator
+  theorem and each declaration links to its own passage. Missing and ambiguous
+  names fail the build;
 - colours Lean code with Shiki at build time and moves its colours into a
   stylesheet, so the pages need no inline style or script under their
   Content-Security-Policy;
@@ -517,8 +607,11 @@ tree. It:
   statement, proof and title with pandoc
   and the paper's own one-line macro definitions, and each formula with KaTeX into
   MathML, writing styled letters as Unicode mathematical characters; a fragment that
-  pandoc or KaTeX cannot convert is shown as its LaTeX source with a link to the printed
-  page and is listed (`visual_conversion`). It draws the results with Graphviz,
+  pandoc or KaTeX cannot convert is shown as its LaTeX source and is listed
+  (`visual_conversion`). The statement's page link is omitted for proof fallbacks
+  because the proof may appear later. HTML conversion resolves `\labelcref` and
+  omits the layout command `\qedhere`. The quoted TeX keeps both commands.
+  It draws the results with Graphviz,
   one box per result linking to its page and an arrow from A to B when the
   proof or statement of B refers to A with `\ref`; the drawing says that these
   arrows are not checked and lists them as text (`visual_graph`). It writes a

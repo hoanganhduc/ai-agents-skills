@@ -5,9 +5,9 @@
 -- import the modules of Mathlib, or of another library, that hold the definitions.
 
 /-!
-# The main results as statements to check
+# Statements checked by the comparator
 
-This file states the main results of `{{MAIN_MODULE}}`, each with `sorry` in place of its proof.
+This file states exactly the theorems selected in `comparator.json` from `{{MAIN_MODULE}}`, each with `sorry` in place of its proof.
 -- fill: "The files in `Challenge/` repeat every definition of this project that these statements use.
 -- They import nothing from the project, so they can be read on their own."; or, without this folder,
 -- "It imports nothing from the project, so it can be read on its own."
@@ -20,7 +20,7 @@ configuration names all theorems below. The comparison succeeds only if
 * the proofs use no axioms except `propext`, `Quot.sound` and `Classical.choice`;
 * the Lean kernel accepts the proofs.
 
-A reader who wants to know what has been proved therefore needs to read only this file and its imports.
+This file and its imports specify the claims covered by the comparison.
 The comparison ignores comments and the names of bound variables. Whether the definitions express the
 notions of the paper remains a question for the reader. The `sorry`s here are intentional. No other
 file of the project imports this one or contains a `sorry`.

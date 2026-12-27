@@ -20,6 +20,8 @@ import tex_sanitize
 
 HERE = Path(__file__).resolve().parent
 REPORT_SCHEMA = "site.report.v1"
+# Keep a literal placeholder only in the citations so replacing it leaves this shared file intact.
+PENDING_ARXIV = "X" * 4 + "." + "X" * 6
 # The date of a version of a paper that is not on arXiv.
 DATE = r"\(\d{1,2} [A-Z][a-z]+ \d{4}\)"
 # The repository's own checks that need no Lean, as its Verify workflow runs them. They read lakefile.toml with
@@ -167,6 +169,12 @@ def cited_paper(repo: Path) -> str:
     return block[1] if block else ""
 
 
+def arxiv_pending(repo: Path) -> bool:
+    """Keep the draft citation separate from the identifier used to build website links."""
+    return re.search(r"""(?m)^\s+url:\s*["']?https://arxiv\.org/abs/""" +
+                     re.escape(PENDING_ARXIV) + r"""["']?\s*$""", cited_paper(repo)) is not None
+
+
 def paper_identity(repo: Path) -> tuple[str, str]:
     """The title of the paper and its arXiv identifier, from preferred-citation in CITATION.cff; empty without one."""
     cited = cited_paper(repo)
@@ -242,6 +250,14 @@ def check_versions(repo: Path) -> Check:
                 "without paper/CHANGES.md the paper has only version 1")
         return Check("paper_version", "fail", f"{held}, but " + " and ".join(problems))
     arxiv = paper_identity(repo)[1]
+    if any(PENDING_ARXIV in text for text in (readme, metadata, cited_paper(repo))):
+        marker = PENDING_ARXIV
+        if not (arxiv_pending(repo) and f"[arXiv:{marker}](https://arxiv.org/abs/{marker})" in readme
+                and f"eprint = {{{marker}}}" in readme and f'id: "arXiv:{marker}"' in metadata):
+            return Check("paper_version", "fail", "The arXiv link, BibTeX, CITATION.cff and formalization.yaml disagree")
+        if version != 1 or "/abs/" in said["README.md"] or "on arXiv" in said["formalization.yaml"]:
+            return Check("paper_version", "fail", "A pending identifier is only for the first draft awaiting arXiv")
+        return Check("paper_version", "warn", "Version 1 awaits an arXiv identifier. Replace the placeholder before publication.")
     if not arxiv:
         dates = {name: (re.search(DATE, text) or [""])[0] for name, text in said.items()}
         if version > 1:
@@ -341,6 +357,8 @@ def attach_sources(repo: Path, facts: dict[str, dict]) -> dict[str, str]:
             item["path"] = path.relative_to(repo).as_posix()
             lines = path.read_text(encoding="utf-8").split("\n")
             code[f"src:{item['name']}"] = "\n".join(lines[start - 1:end])
+            if item["kind"] == "def":
+                item["definition_source"] = code[f"src:{item['name']}"]
 
     for item in facts.values():
         visit(item)
@@ -505,8 +523,8 @@ def verify_results(repo: Path, directory: Path, names: list[str], scripts: list[
 
     Verify records one outcome for each step: success, failure, or that it did not run. A step's outcome holds for
     every name it covers; the comparator covers the theorems of comparator.json. The steps that need no Lean also
-    read paper/ and scripts/, which may have changed since that run, so ``scripts``, their results on this work
-    tree in the order of SCRIPTS, replaces what Verify recorded for them."""
+    read paper/ and scripts/, which may have changed since that run. Keep their results on this work
+    tree in a separate list, in the order of SCRIPTS."""
     texts = {}
     for name in VERIFY_FILES:
         try:
@@ -523,8 +541,9 @@ def verify_results(repo: Path, directory: Path, names: list[str], scripts: list[
     steps, commit = (record.get(k) if isinstance(record, dict) else None for k in ("steps", "commit"))
     if not isinstance(steps, dict) or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("verification.json has no steps or no commit")
-    steps = {**steps, **{step: {"pass": "success", "fail": "failure"}.get(check.status, "skipped")
-                         for step, check in zip(SCRIPTS, scripts)}}
+    reruns = [{"check": dict(LIBRARY_STEPS)[step],
+               "result": {"pass": "passed", "fail": "failed"}.get(check.status, "not run")}
+              for step, check in zip(SCRIPTS, scripts)]
     other = other_lean_content(repo, commit)
     if other:
         raise ValueError(other)
@@ -562,7 +581,7 @@ def verify_results(repo: Path, directory: Path, names: list[str], scripts: list[
         else:
             source["status"] = "passed" if passed else "incomplete"
     main = set(config["theorem_names"])
-    return {"sources": [source], "theorems": [e for n, e in entries.items() if n in main],
+    return {"sources": [source], "reruns": reruns, "theorems": [e for n, e in entries.items() if n in main],
             "declarations": [e for n, e in entries.items() if n not in main]}, facts
 
 

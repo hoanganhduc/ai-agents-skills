@@ -16,7 +16,7 @@ keep a second copy of the template here.
 
 | Field | Decision |
 |---|---|
-| Paper | Title as plain text, arXiv identifier and version (or none), and where the LaTeX source comes from |
+| Paper | Title as plain text, arXiv identifier and version (`pending` while awaiting the first identifier, `none` without arXiv), and where the LaTeX source comes from |
 | Lean project | Repository and commit; Lean release (4.35.0 or later); Mathlib commit; other pinned dependencies |
 | Companion repository | Local path; intended GitHub owner and name; public (Verify gets 16 GB of memory, and a website is possible on the free plan) or private (8 GB) |
 | Main theorems | Label in the paper, Lean name, file; the one module that declares them all |
@@ -46,20 +46,41 @@ keep a second copy of the template here.
    *Approval:* each statement to check, after the user has compared it with the paper, for
    exactly the differences that are recorded. Compare the definitions in `Challenge/` with
    those of the project at the end of this step.
-6. Fill the places that `check` lists. *Approval:* the text on authorship, AI use, review
+   For a project with an existing proof inventory or field tables, follow the skill's
+   optional checks for larger formalizations. Compare the old and new declaration
+   names, field assignments and paper references. Regenerate the audit with
+   `python3 scripts/check_axioms.py --write-audit`. Check that proofs after a
+   `restated` environment appear on the page of the original statement.
+6. For an existing README, start from the previous text and keep what remains accurate.
+   Keep the README focused on the problem, main idea, results, limitations and how to
+   verify them. Keep essential assumptions beside each result. Link to the relevant
+   section of `CORRESPONDENCE.md` for worked examples, alternative formulations,
+   proof comparisons and detailed costs. Check that the summary makes sense on its
+   own and that a specialist can follow each link. Use consistent links to published
+   results in prose and keep full citations together.
+   Use one format for the paper link, BibTeX, `CITATION.cff` and `formalization.yaml`.
+   Replace the pending identifier in all four places and confirm the primary class
+   before publication. Fill the places that `check` lists. *Approval:* the text on authorship, AI use, review
    status and citation.
 7. Fill `scripts/expected_paper_labels.tsv` with the rows that the generator prints, their
    numbers and pages compared with the PDF, and run
    `python3 scripts/gen_correspondence.py`; run `check` (`other_files` may fail until
    step 8), then `ready`. Look at each `not_run` item by hand, as its text says, and record
-   the result.
+   the result. Read the generated passage summaries and any detailed field descriptions
+   for unfinished sentences, including before citations. Correct the former in `PASSAGES`
+   and the latter in the Markdown rows. Regenerate and check again.
 8. Make it a repository for readers, as the skill's section says: files, Lean modules,
    comments, texts, the statement on AI, no mention of ai-agents-skills. *Approval:* the
    list of files and modules that go, and the reading by agents that get only the folder.
+   Give readers the same questions without prior findings. Ask what they understood,
+   where they got stuck, which examples helped and which details could move to the
+   index. Include a reader with a general background in the field who has never read
+   the paper.
    A repository that has not passed this step is not ready, even when Lean accepts it.
 9. *Approval:* readers who did not write them compare the Lean comments, the documents
    and the marks with the paper and the Lean statements. Correct what a second reader
-   confirms. After Verify, even a changed comment in a Lean file needs a new run.
+   confirms. Have the readers revisit the revised passages and keep suggestions for
+   the manuscript separate. After Verify, even a changed comment in a Lean file needs a new run.
 10. Steps 8 and 9 moved lines: run `python3 scripts/gen_correspondence.py`, correct the
     links to lines, and run `check` until nothing fails. The user reads `README.md` and the
     list of what becomes public. *Approval for each:* the first commit; creating the GitHub

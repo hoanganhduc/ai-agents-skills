@@ -144,6 +144,8 @@ def check_lines(name: str, verification: dict | None) -> list[str]:
         lines.append(f'{check["check"].capitalize()}: {check["result"]}{reason}')
     if "axioms" in entry:
         lines.append("Axioms: " + (", ".join(entry["axioms"]) or "none"))
+    if verification.get("reruns"):
+        lines.append("Site build: " + ", ".join(f"{r['check']} {r['result']}" for r in verification["reruns"]))
     return [*lines, *ran_by(verification), MEANING]
 
 
@@ -204,6 +206,9 @@ def card(mark: dict, info: dict, code: dict[str, str], meta: dict, verification:
         if info.get("doc"):
             body.append(f'<p class="card-doc">{inline_doc(info["doc"])}</p>')
         body.append(code.get(f"sig:{name}", ""))
+        if kind == "def" and code.get(f"src:{name}"):
+            body.append('<details class="definition-source" open><summary>Definition</summary>'
+                        + code[f"src:{name}"] + '</details>')
     checks = check_lines(name, verification)
     body.append('<ul class="card-checks">' + "".join(f"<li>{esc(line)}</li>" for line in checks) + "</ul>")
     links = [f'<a href="#m{number}">Link to this passage</a>']
@@ -349,7 +354,8 @@ def about_page(meta: dict) -> str:
         "prints the axioms of every marked declaration. <em>Comparator</em>, for a main theorem: "
         "<code>lake comparator</code> finds that the library proves the statement in <code>Challenge.lean</code>, "
         "with the same definitions.</p>\n"
-        "<p>Three checks need no Lean and ran again when this site was built, on the files that it was built from. "
+        "<p>Three checks ran again on the sources used to build this site. Each card lists the new outcomes "
+        "under <em>Site build</em>. The badges use the original Verify outcomes. "
         "<em>Module inventory</em>: the library, the axiom audit and the statement to check reach every Lean file. "
         "<em>Source scan</em>: the Lean files contain no <code>sorry</code>, "
         "<code>admit</code>, <code>axiom</code> or <code>native_decide</code>, except the placeholder proofs of the "

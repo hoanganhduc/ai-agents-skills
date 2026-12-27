@@ -3,5 +3,4 @@ import {{LEAN_PACKAGE}}
 -- {{MAIN_FILE}}
 #print axioms {{MAIN_THEOREM}}
 
--- fill: a comment with the path of each file, as above, and below it one line for each name that
--- `python3 scripts/gen_correspondence.py --names` prints and that this file declares
+-- fill: regenerate the imports and declarations with `python3 scripts/check_axioms.py --write-audit`

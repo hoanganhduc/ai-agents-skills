@@ -171,6 +171,8 @@ def closure(roots, modules, libraries):
 
 def main():
     config = tomllib.loads((ROOT / "lakefile.toml").read_text(encoding="utf-8"))
+    if config.get("srcDir", ".") != ".":
+        raise SystemExit("lakefile.toml: the inventory requires the project root as srcDir")
     defaults = config.get("defaultTargets")
     if defaults != DEFAULTS:
         raise SystemExit(f"lakefile.toml: defaultTargets must be {DEFAULTS}, found {defaults}")
@@ -181,6 +183,8 @@ def main():
             raise SystemExit("lakefile.toml: lean_lib without a name")
         if name in libraries:
             raise SystemExit(f"lakefile.toml: duplicate library {name}")
+        if lib.get("srcDir", ".") != "." or lib.get("roots", [name]) != [name]:
+            raise SystemExit(f"lakefile.toml: unsupported srcDir or roots for {name}")
         libraries[name] = lib
 
     modules = {}

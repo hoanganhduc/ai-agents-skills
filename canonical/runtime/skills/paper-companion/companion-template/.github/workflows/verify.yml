@@ -49,7 +49,7 @@ jobs:
           axiom-audit: false
           lake-check: "true"
 
-      - name: Compare the main results with the statements in Challenge.lean
+      - name: Compare the theorems listed in comparator.json with Challenge.lean
         id: comparator
         if: ${{ !cancelled() && steps.lean.outcome == 'success' }}
         run: nice -n 19 ionice -c3 lake comparator --config comparator.json

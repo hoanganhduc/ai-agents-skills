@@ -13,11 +13,13 @@ sources:
     authors: ["<author of the paper>"]
     id: "arXiv:{{ARXIV_ID}}"
     type: "article"
-    location: "paper/paper.tex, <version N of the paper, with its date when the paper is not on arXiv; or version N on arXiv>, and paper/paper.pdf, compiled from it"
+    location: "paper/paper.tex, <version N of the paper, with its date for a paper without arXiv, without a date while awaiting the first identifier; or version N on arXiv>, and paper/paper.pdf, compiled from it"
     relationship: "formalizes"
     license: "{{PAPER_LICENSE}}"
 # fill: one entry of this form for each other source that the Lean code formalizes or adapts, with the
-# place in it under location and what is taken from it under note; or nothing
+# place in it under location and what is taken from it under note, or nothing.
+# State the case actually used and distinguish any stronger result in the source.
+# Keep the scope, hypotheses and models consistent with the README and statement index.
 
 # fill: one entry for each other formalization from which Lean files or passages come and for each library that
 # lakefile.toml requires besides Mathlib, with the second line below only when something was copied; or nothing.

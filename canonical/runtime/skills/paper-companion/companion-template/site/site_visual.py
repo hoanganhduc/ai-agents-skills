@@ -11,8 +11,8 @@ are read from the filtered TeX (the public text of the paper) at build time.
 - Numbers and pages come only from LaTeX's .aux file; citation numbers from the
   .aux (BibTeX) or the order of biblatex's .bbl.
 - The paper's own one-line macro definitions serve pandoc (text) and KaTeX
-  (formulas, written as MathML). A fragment that does not convert is shown as its LaTeX source with a
-  link to the printed page, and the checks page lists it.
+  (formulas, written as MathML). A fragment that does not convert is shown as its LaTeX source and
+  listed on the checks page. Only the statement has a known page anchor.
 
 The method follows the visual-paper skill of math-paper-skills
 (https://github.com/amelieloher/math-paper-skills, commit fb1899d; Scott
@@ -46,9 +46,10 @@ MACRO_LINE = re.compile(r"^\s*\\(?:newcommand|renewcommand|providecommand|Declar
 OPTIONAL = r"\s*(?:\[((?:[^\[\]{}]|\{[^{}]*\})*)\])?"
 # thmtools' restatable prints a theorem once where it stands and again wherever \macro* is used.
 RESTATABLE = re.compile(r"\\begin\{restatable\}" + OPTIONAL + r"\s*\{(\w+)\}\s*\{(\w+)\}")
+RESTATED = re.compile(r"\\begin\{restated\}\s*\{([^{}]+)\}")
 SECTION = re.compile(r"\\section\s*(?:\[[^\]]*\])?\s*\{")
 LABEL = re.compile(r"\\label\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}")
-REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref)\*?\s*\{([^{}]+)\}")
+REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref|labelcref)\*?\s*\{([^{}]+)\}")
 CITE = re.compile(r"\\(?:cite|parencite|textcite)\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}")
 CREF_LABEL = re.compile(r"\\newlabel\{([^{}@]+)@cref\}\{\{\[([^\]]*)\]\[[^\]]*\]\[[^\]]*\]([^{}]*)\}\{\[[^\]]*\]\[(\d+)\]")
 PLAIN_LABEL = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{([^{}]*)\}\{(\d+)\}(?:\{[^{}]*\}\{([A-Za-z*]+)\.)?")
@@ -246,10 +247,32 @@ def extract(paper: Path, root: str, kinds: tuple[str, ...] = ()) -> dict:
             proofs.append((i, match.group(1) or ""))
     items: list[Item] = []
     again: dict[str, Item] = {}  # by the \macro that prints it a second time
+    repetitions: dict[int, Item] = {}  # by the line where a labelled restatement ends
     section_titles: list[str] = []
     i = start
     while i < len(lines):
         code = site_lean.code_part(lines[i][2])
+        repeat = RESTATED.search(code)
+        if not repeat and r"\begin{restated}" in code:
+            problems.append(f"{lines[i][0]}:{lines[i][1]}: a restatement needs the original label")
+        if repeat:
+            where = f"{lines[i][0]}:{lines[i][1]}"
+            try:
+                last = _close(lines, i, "restated")
+                body = _span(lines, i, last, "restated", RESTATED)["tex"]
+            except ValueError as error:
+                problems.append(str(error))
+                i += 1
+                continue
+            original = next((it for it in items if it.label == repeat[1]), None)
+            if not original:
+                problems.append(f"{where}: unknown earlier statement {repeat[1]}")
+            elif LABEL.sub("", body).split() != LABEL.sub("", original.tex).split():
+                problems.append(f"{where}: restatement differs from {repeat[1]}")
+            else:
+                repetitions[last] = original
+            i = last + 1
+            continue
         for match in SECTION.finditer(code):
             following = "\n".join([code] + [site_lean.code_part(l[2]) for l in lines[i + 1:i + 6]])
             section_titles.append((_braced(following, match.end() - 1) or "").strip())
@@ -285,16 +308,25 @@ def extract(paper: Path, root: str, kinds: tuple[str, ...] = ()) -> dict:
     by_label = {item.label: item for item in items if item.label}
     for index, argument in proofs:
         named = [t for t in _refs(argument) if t in by_label]
-        if named:
+        before = index - 1
+        while before >= start and not site_lean.code_part(lines[before][2]).strip():
+            before -= 1
+        if before in repetitions:
+            owner = repetitions[before]
+            if named and named[0] != owner.label:
+                problems.append(f"{lines[index][0]}:{lines[index][1]}: conflicting proof of {owner.label}")
+                continue
+        elif named:
             owner = by_label[named[0]]
         else:
-            before = index - 1
-            while before >= start and not site_lean.code_part(lines[before][2]).strip():
-                before -= 1
             second = re.fullmatch(r"\s*\\(\w+)\*?\s*", site_lean.code_part(lines[before][2]))
             owner = again.get(second[1]) if second else next(
                 (it for it in items if it.file == lines[before][0] and it.end == lines[before][1]), None)
-        if owner is None or owner.proof is not None:
+        if owner is None:
+            continue
+        if owner.proof is not None:
+            if owner in repetitions.values():
+                problems.append(f"{lines[index][0]}:{lines[index][1]}: duplicate proof of {owner.label}")
             continue
         try:
             owner.proof = _span(lines, index, _close(lines, index, "proof"), "proof")
@@ -365,7 +397,7 @@ NOT_RESULTS = {"equation", "ams", "align", "gather", "multline", "section", "sub
                "paragraph", "subparagraph", "chapter", "part", "appendix", "figure", "table", "subfigure",
                "subtable", "footnote", "hfootnote", "mpfootnote", "enumi", "enumii", "enumiii", "enumiv", "item",
                "page", "line", "lstnumber", "lstlisting", "listing", "algorithm", "algocf", "cite", "doc", "",
-               "subequation", "subequations"}
+               "subequation", "subequations", "eitem", "step", "ovstep"}
 
 
 def aux_mismatches(found: dict, aux: dict) -> tuple[list[str], list[str]]:
@@ -399,6 +431,10 @@ def ref_text(target: str, aux: dict, envs: dict[str, str], items: dict[str, Item
     kind, number, _ = aux["labels"].get(target, ("", "?", 0))
     if kind == "equation":
         return f"({number})"
+    if kind == "eitem":
+        return f"Rule ({number})"
+    if kind == "ovstep":
+        return f"Step {number}"
     name = items[target].kind if target in items else envs.get(kind) or KIND_NAMES.get(kind, kind.capitalize())
     return f"{name} {number}".strip()
 
@@ -410,13 +446,17 @@ def prepare(tex: str, aux: dict, envs: dict[str, str], items: dict[str, Item], i
     """
     tex = "\n".join(site_lean.code_part(line) for line in tex.split("\n"))
     tex = LABEL.sub("", tex)
+    # This command only moves the proof-end symbol in the printed article.
+    tex = re.sub(r"\\qedhere(?![A-Za-z@])", "", tex)
 
     def ref(m: re.Match) -> str:
         parts = []
         for target in (t.strip() for t in m.group(2).split(",") if t.strip()):
             kind, number, _ = aux["labels"].get(target, ("", "?", 0))
             page = pdf_page(aux, target)
-            if m.group(1) == "ref":
+            if m.group(1) == "labelcref":
+                text = f"({number})" if kind in {"part", "eitem", "equation"} else number
+            elif m.group(1) == "ref":
                 text = number
             elif m.group(1) == "eqref":
                 text = f"({number})"
@@ -736,12 +776,12 @@ def _heading(item: Item, aux: dict, done: dict[str, str]) -> str:
     return f'{name} <span class="result-title">({title})</span>'
 
 
-def _mark_for(item: Item, marks: list[dict]) -> int | None:
-    """The number of the first marked passage that overlaps the statement, for the link into /lean/."""
-    for mark in marks:
-        if mark["file"] == item.file and mark["begin_line"] <= item.end and mark["end_line"] >= item.begin:
-            return mark["number"]
-    return None
+def _marks_for(item: Item, marks: list[dict], verification: dict | None) -> list[dict]:
+    """Prefer a comparator theorem, preserving source order within each group."""
+    main = {t["lean_name"] for t in (verification or {}).get("theorems", [])}
+    matching = [m for m in marks if m["file"] == item.file and m["begin_line"] <= item.end
+                and m["end_line"] >= item.begin]
+    return sorted(matching, key=lambda m: m.get("name") not in main)
 
 
 def map_page(found: dict, aux: dict, done: dict[str, str], meta: dict, verification: dict | None,
@@ -817,9 +857,9 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
     parts.append('<div class="statement">' + (statement if statement is not None else
                  _fallback("statement", item.tex, failed.get(f"{item.id}/statement", ""), page, pdf, up)) + "</div>")
     links = []
-    mark = _mark_for(item, marks)
-    if mark is not None:
-        links.append(f'<a href="{up}lean/index.html#m{mark}">As printed, with its Lean card</a>')
+    matching = _marks_for(item, marks, verification)
+    if matching:
+        links.append(f'<a href="{up}lean/index.html#m{matching[0]["number"]}">As printed, with its Lean card</a>')
     elif pdf:
         links.append(f'<a href="{up}lean/index.html#p{pdf}">As printed</a>')
     if pdf:
@@ -833,9 +873,11 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
         cards = []
         for name in item.lean_names:
             lines = "".join(f"<li>{site_build.esc(line)}</li>" for line in site_build.check_lines(name, verification))
+            jumps = [f'<a href="{up}lean/index.html#m{m["number"]}">Passage {m["number"]}</a>'
+                     for m in matching if m.get("name") == name]
             cards.append(f'<li class="lean-card"><a class="card-name" href="{up}lean/decl/'
                          f'{site_build.esc(site_build.page_file(name))}">{site_build.esc(name)}</a>'
-                         f'<ul class="card-checks">{lines}</ul></li>')
+                         f'<ul class="card-checks">{lines}</ul>' + " · ".join(jumps) + '</li>')
         parts.append('<p class="note">Lean declarations marked in this statement.</p>'
                      f'<ul class="lean-cards">{"".join(cards)}</ul>')
     else:
@@ -844,7 +886,7 @@ def item_page(item: Item, found: dict, aux: dict, done: dict[str, str], failed: 
     if item.proof:
         proof = done.get(f"{item.id}/proof")
         parts.append('<div class="proof">' + (proof if proof is not None else
-                     _fallback("proof", item.proof["tex"], failed.get(f"{item.id}/proof", ""), page, pdf, up))
+                     _fallback("proof", item.proof["tex"], failed.get(f"{item.id}/proof", ""), 0, 0, up))
                      + "</div>")
         parts.append(_source_details(item.proof, meta, "proof"))
     else:
@@ -919,8 +961,8 @@ def checks_page(found: dict, failed: dict[str, str], meta: dict, verification: d
         "lines, with the same sha256.</li>",
         "<li>Numbers and pages were read from the <code>.aux</code> file of this build of the paper; none was "
         "counted by the site.</li>",
-        "<li>Passages that could not be shown as HTML, which appear as LaTeX source with a link to the printed "
-        f"page: {('<ul>' + unconverted + '</ul>') if unconverted else 'none.'}</li>",
+        "<li>Passages that could not be shown as HTML appear as LaTeX source. Only statements with a known "
+        f"PDF destination have a page link. Affected passages: {('<ul>' + unconverted + '</ul>') if unconverted else 'none.'}</li>",
         f"<li>Numbered results without a <code>\\label</code>: {site_build.esc('; '.join(unlabelled)) or 'none'}.</li>",
         "</ul>",
         "<h2>What these pages do not show</h2><ul>",
@@ -1076,4 +1118,8 @@ def pages_against_records(site: Path, public: Path, root: str, kinds: tuple[str,
         if code is None or " ".join(_shown(code.group(1)).split()) != " ".join(
                 f"{keyword} {info.get('signature', '')}".split()):
             problems.append(f"/lean/ card of {name}: its statement differs from the facts of the build")
+        if info.get("definition_source") is not None:
+            snippets = CARD_CODE.findall(chunk)
+            if len(snippets) != 2 or _shown(snippets[1]).split() != info["definition_source"].split():
+                problems.append(f"/lean/ card of {name}: its definition differs from the source")
     return problems

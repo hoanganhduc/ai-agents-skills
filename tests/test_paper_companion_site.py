@@ -454,6 +454,28 @@ class VisualTests(unittest.TestCase):
             items = {item.id: item for item in site_visual.extract(paper, "main.tex")["items"]}
         self.assertEqual(items["thm:again"].proof["begin"], 33)
 
+    def test_proof_after_labelled_restatement(self):
+        body = r"\begin{lemma}\label{lem:a}A \emph{small} result.\end{lemma}"
+        repeat = "\\begin{restated}{lem:a}\nA \\emph{small} result.\n\\end{restated}\n"
+        proof = "% a comment\n\n\\begin{proof}\nBy \\cref{lem:b}.\n\\end{proof}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = Path(tmp)
+            def read(extra):
+                (paper / "a.tex").write_text("\\newtheorem{lemma}{Lemma}\n\\begin{document}\n" + body +
+                                             "\n\\section{Proofs}\n" + extra + "\\end{document}\n", encoding="utf-8")
+                return site_visual.extract(paper, "a.tex")
+            found = read(repeat + proof)
+            self.assertEqual(found["problems"], [])
+            item, = found["items"]
+            self.assertEqual(item.proof["begin"], 10)
+            self.assertEqual(item.refs, ["lem:b"])
+            for extra in (repeat.replace("lem:a", "lem:z") + proof, repeat.replace("small", "big") + proof,
+                          repeat.replace("{lem:a}", "") + proof, repeat + proof + repeat + proof,
+                          repeat + proof + proof.replace("{proof}", "{proof}[Proof of \\cref{lem:a}]", 1),
+                          repeat.replace("\\end{restated}", "") + proof):
+                with self.subTest(extra=extra):
+                    self.assertTrue(read(extra)["problems"])
+
     def test_theorems_declared_with_thmtools_are_read(self):
         main = VISUAL_MAIN.replace(
             "\\newtheorem{definition}[theorem]{Definition}\n",
@@ -529,6 +551,50 @@ class VisualTests(unittest.TestCase):
             page.write_text(page.read_text(encoding="utf-8").replace("<em>works</em>", "works"), encoding="utf-8")
             self.assertEqual(site_visual.fragments_on_pages(out, found, done),
                              ["thm:main: the page does not show its statement as converted"])
+
+    def test_label_only_references_and_end_of_proof_layout(self):
+        aux = {"labels": {"x": ("part", "a", 9), "y": ("eitem", "2", 7), "z": ("lemma", "4", 2)}}
+        tex = r"\labelcref{x}, \labelcref{y} and \labelcref{z}.\qedhere"
+        self.assertEqual(site_visual.prepare(tex, aux, {}, {}, str, str), "(a), (2) and 4.")
+        self.assertEqual(site_visual._refs(tex), ["x", "y", "z"])
+        self.assertEqual(site_visual.ref_text("y", aux, {}, {}), "Rule (2)")
+
+    def test_overlapping_marks_prefer_the_comparator_and_link_every_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = site_visual.extract(self.paper(tmp), "main.tex")
+            item = found["items"][0]
+            item.lean_names = ["Paper.extra", "Paper.main"]
+            marks = [{"name": name, "number": n, "file": "main.tex", "begin_line": 9, "end_line": 14}
+                     for n, name in enumerate(item.lean_names, 1)]
+            record = {"theorems": [{"lean_name": "Paper.main", "checks": []}]}
+            page = site_visual.item_page(item, found, site_visual.read_aux(VISUAL_AUX), {}, {}, marks,
+                                         {"title": "T", "built": "now"}, record)
+            self.assertIn('#m2">As printed, with its Lean card', page)
+            self.assertIn("lean/index.html#m1", page)
+            self.assertNotIn("See it as printed", page.split("<h2>Proof</h2>")[1])
+
+    def test_definition_body_on_card_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = self.paper(tmp)
+            found = site_visual.extract(paper, "main.tex")
+            meta = {"title": "T", "built": "now"}
+            out = Path(tmp) / "site"
+            site_visual.write_pages(out, found=found, aux=site_visual.read_aux(VISUAL_AUX), done={}, failed={},
+                                    marks=[], meta=meta, verification=None)
+            name = "Paper.main"
+            info = {"kind": "def", "signature": name + " : Prop", "definition_source": "def main : Prop := True"}
+            mark = {"number": 1, "name": name, "regions": [], "file": "main.tex", "begin_line": 10, "end_line": 14}
+            code = {key + ":" + name: '<pre class="shiki"><code>' + source + '</code></pre>'
+                    for key, source in [("sig", "def " + info["signature"]), ("src", info["definition_source"])]}
+            card = site_build.card(mark, info, code, meta, None)
+            self.assertIn("def main : Prop := True", card)
+            target = out / "lean/index.html"
+            target.parent.mkdir()
+            target.write_text(card, encoding="utf-8")
+            args = (out, paper, "main.tex", (), {name: info}, None)
+            self.assertEqual(site_visual.pages_against_records(*args), [])
+            target.write_text(card.replace(":= True", ":= False"), encoding="utf-8")
+            self.assertIn("definition", " ".join(site_visual.pages_against_records(*args)))
 
     def test_pages_are_read_back_against_the_records(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,6 +32,7 @@ exits 1), 1 otherwise, 2 for a usage error.
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import json
 import os
@@ -63,8 +64,8 @@ build_site.REPORT_SCHEMA = "paper-companion.report.v1"
 VALUE_RULES = {
     "PAPER_TITLE": (r"[^\x00-\x1f\x7f]+", "one line of plain text, without TeX"),
     "AUTHORS": (r"[^\x00-\x1f\x7f]+", "one line of text"),
-    "ARXIV_ID": (r"none|\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?/\d{7}",
-                 "an arXiv identifier without version, or none for a paper that is not on arXiv"),
+    "ARXIV_ID": (r"none|pending|\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?/\d{7}",
+                 "an unversioned arXiv identifier, pending while awaiting one, or none for a paper without arXiv"),
     "REPOSITORY": (r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", "the GitHub repository, as owner/name"),
     "LEAN_PACKAGE": (r"[A-Z][A-Za-z0-9_]*", "a Lean library name such as MyPaper"),
     "LEAN_TOOLCHAIN": (r"leanprover/lean4:v\d+\.\d+\.\d+", "an official Lean release such as leanprover/lean4:v4.37.0"),
@@ -146,7 +147,9 @@ def template_text(src: Path) -> str:
 
 
 def fill_text(text: str, values: dict[str, str], quoted: bool) -> str:
-    if values.get("ARXIV_ID") == "none":
+    if values.get("ARXIV_ID") == "pending":
+        values = {**values, "ARXIV_ID": build_site.PENDING_ARXIV}
+    elif values.get("ARXIV_ID") == "none":
         # What names an arXiv version goes: the link after the authors, and each line with the identifier. A comment
         # of the template may name it too; it leaves the choice to the author.
         text = re.sub(r" \(\[arXiv:[^()]*\]\([^()]*\)\)", "", text)
@@ -354,7 +357,7 @@ def check_places(repo: Path) -> Check:
 
 
 def check_main_results(repo: Path) -> Check:
-    """README.md, in the table of Section 2, and formalization.yaml name the theorems of comparator.json in its order."""
+    """Section 2 begins with the comparator list. Additional exact-axiom results may follow it."""
     config, why = comparator_config(repo)
     if config is None:
         return Check("main_results", "fail", why)
@@ -366,7 +369,23 @@ def check_main_results(repo: Path) -> Check:
     entries = ["".join(found) for found in
                re.findall(r"""(?m)^\s*- declaration:\s*(?:"([^"]+)"|'([^']+)'|([^\s"']\S*))""", metadata)]
     problems = []
-    if len(rows) != len(names) or not all(f".{name}".endswith(f".{row}") for name, row in zip(names, rows)):
+    expected = list(names)
+    if len(rows) > len(names):
+        # Read the settings without importing repository code.
+        path = repo / "scripts/check_axioms.py"
+        if path.is_file():
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in tree.body:
+                    if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                            and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "EXACT_AXIOMS"):
+                        extra = ast.literal_eval(node.value)
+                        if isinstance(extra, (tuple, list)) and all(isinstance(n, str) for n in extra):
+                            expected.extend(n for n in extra if n not in expected)
+                        break
+            except (SyntaxError, ValueError, UnicodeError):
+                return Check("main_results", "fail", "Cannot read EXACT_AXIOMS in scripts/check_axioms.py")
+    if len(rows) != len(expected) or not all(f".{name}".endswith(f".{row}") for name, row in zip(expected, rows)):
         problems.append(f"the table in Section 2 of README.md has {rows}")
     if entries != names:
         problems.append(f"main_results in formalization.yaml has {entries}")
@@ -517,7 +536,7 @@ def departure(pieces: list[str], text: str) -> str:
 
 def check_template_text(repo: Path) -> Check:
     """Outside its places to fill, its values and its settings, each file has the text of the template."""
-    values = {"ARXIV_ID": paper_identity(repo)[1] or "none"}
+    values = {"ARXIV_ID": "pending" if build_site.arxiv_pending(repo) else paper_identity(repo)[1] or "none"}
     changed = []
     for src in template_files():
         rel = src.relative_to(TEMPLATE_DIR).as_posix()
@@ -599,7 +618,11 @@ def cmd_ready(args: argparse.Namespace) -> int:
     check_status = overall(repo_checks(repo) + script_checks(repo))
     items = [Check("check", {"pass": "pass", "fail": "fail"}.get(check_status, "not_run"),
                    "every check passed" if check_status == "pass" else f"check status: {check_status}")]
-    items += [Check(name, "not_run", f"look by hand: {task}") for name, task in BY_HAND.items()]
+    for name, task in BY_HAND.items():
+        if name == "arxiv_version" and build_site.arxiv_pending(repo):
+            items.append(Check(name, "fail", "Replace the pending arXiv identifier and confirm the version and primary class."))
+        else:
+            items.append(Check(name, "not_run", f"look by hand: {task}"))
     ready = all(c.status == "pass" for c in items)
     emit(Report("ready", "ready" if ready else "not_ready", items))
     return 0 if ready else 1
