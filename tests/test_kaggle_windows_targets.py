@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 
 from installer.ai_agents_skills.agents import detect_agents, target_for
-from installer.ai_agents_skills.apply import apply_json_setting_action, uninstall_origin
+from installer.ai_agents_skills.apply import apply_json_setting_action, apply_plan, uninstall_origin
+from installer.ai_agents_skills.capabilities import codewhale_skills_dir_issue
 from installer.ai_agents_skills.json_merge import merge_json_value, restore_json_value
 from installer.ai_agents_skills.lifecycle import (
     apply_uninstall_action,
@@ -17,8 +19,10 @@ from installer.ai_agents_skills.lifecycle import (
 )
 from installer.ai_agents_skills.manifest import load_manifests
 from installer.ai_agents_skills.planner import build_plan
+from installer.ai_agents_skills.post_install_smoke import smoke_state
 from installer.ai_agents_skills.state import state_for_root
 from installer.ai_agents_skills.state import artifact_signature, signatures_match
+from installer.ai_agents_skills.verify import verify
 
 
 class KaggleWindowsTargetTests(unittest.TestCase):
@@ -29,6 +33,93 @@ class KaggleWindowsTargetTests(unittest.TestCase):
             self.assertEqual(target.home, root / ".codewhale")
             self.assertEqual(target.skills_dir, root / ".codewhale" / "skills")
             self.assertFalse(target.instruction_blocks_enabled)
+
+    def test_codewhale_legacy_skills_dir_blocks_install_even_with_isolation_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / ".codewhale"
+            home.mkdir()
+            config = home / "config.toml"
+            text = 'skills_dir = "~/.deepseek/skills"\n[skills]\nscan_codewhale_only = true\n'
+            config.write_text(text, encoding="utf-8")
+            plan = build_plan(
+                root, load_manifests(), ["paper-companion"],
+                detect_agents(root, ["codewhale"]), runtime_profile="none",
+            )
+            skill = next(a for a in plan["actions"] if a["artifact_type"] == "skill-file")
+            self.assertEqual(skill["operation"], "skip")
+            self.assertIn("skills_dir", skill["reason"])
+            self.assertFalse(any(a["operation"] != "skip" for a in plan["actions"]))
+            self.assertEqual(config.read_text(encoding="utf-8"), text)
+            self.assertFalse((root / ".deepseek").exists())
+
+    def test_codewhale_directory_check_uses_the_parsed_top_level_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / ".codewhale"
+            home.mkdir()
+            config = home / "config.toml"
+            config.write_text(r'"skills\u005fdir" = "~/.deepseek/skills"', encoding="utf-8")
+            self.assertIsNotNone(codewhale_skills_dir_issue(root))
+            config.write_text('skills_dir = "./~/.codewhale/skills"', encoding="utf-8")
+            self.assertIsNotNone(codewhale_skills_dir_issue(root))
+            config.write_text('# skills_dir = "ignored"\n[providers.demo]\nskills_dir = "ignored"\n', encoding="utf-8")
+            self.assertIsNone(codewhale_skills_dir_issue(root))
+            with mock.patch.dict("sys.modules", {"tomllib": None, "tomli": None}):
+                self.assertIsNone(codewhale_skills_dir_issue(root))
+                config.write_text('label = "skills_dir"\n[skills]\nscan_codewhale_only = true\n', encoding="utf-8")
+                self.assertIsNone(codewhale_skills_dir_issue(root))
+                config.write_text('skills_dir = "elsewhere"', encoding="utf-8")
+                self.assertIn("tomli", codewhale_skills_dir_issue(root) or "")
+
+    @unittest.skipIf(os.name == "nt", "WSL uses POSIX mount paths")
+    def test_codewhale_mounted_profile_accepts_its_windows_skills_dir(self) -> None:
+        root = Path("/mnt/d/profiles/demo")
+        with (
+            mock.patch.object(Path, "is_symlink", return_value=False),
+            mock.patch.object(Path, "exists", return_value=True),
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(Path, "read_text") as read,
+        ):
+            read.return_value = r"skills_dir = 'D:\profiles\demo\.codewhale\skills'"
+            self.assertIsNone(codewhale_skills_dir_issue(root))
+            read.return_value = r"skills_dir = 'D:\profiles\other\.codewhale\skills'"
+            self.assertIsNotNone(codewhale_skills_dir_issue(root))
+
+    @unittest.skipIf(os.name == "nt", "native Windows apply is dry-run-only")
+    def test_codewhale_checks_the_current_global_skills_dir_after_install(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / ".codewhale"
+            home.mkdir()
+            config = home / "config.toml"
+            baseline = '[providers.deepseek]\nmodel = "demo"\n'
+            config.write_text(baseline, encoding="utf-8")
+            plan = build_plan(
+                root, load_manifests(), ["paper-companion"],
+                detect_agents(root, ["codewhale"]), runtime_profile="none",
+            )
+            apply_plan(root, plan, dry_run=False)
+            installed = config.read_text(encoding="utf-8")
+            self.assertIn("scan_codewhale_only = true", installed)
+            self.assertEqual(verify(root)["status"], "ok")
+            self.assertEqual(smoke_state(root)["status"], "ok")
+            for value, visible in (
+                ("~/.codewhale/skills/", True),
+                (str(home / "skills"), True),
+                ("~/.deepseek/skills", False),
+                ("~/custom", False),
+            ):
+                with self.subTest(value=value):
+                    config.write_text(f"skills_dir = '{value}'\n" + installed, encoding="utf-8")
+                    result = verify(root, {"paper-companion"}, {"codewhale"})
+                    self.assertEqual(result["status"], "ok" if visible else "failed")
+                    checks = {c["name"]: c["ok"] for c in result["results"][0]["checks"]}
+                    self.assertEqual(checks["agent-visible"], visible)
+                    smoke = smoke_state(root, {"paper-companion"}, {"codewhale"})
+                    self.assertEqual(smoke["status"], "ok" if visible else "degraded")
+                    checks = {c["name"]: c["ok"] for c in smoke["results"][0]["checks"]}
+                    self.assertEqual(checks["codewhale-skills-dir"], visible)
 
     def test_kaggle_manifest_declares_every_windows_target(self) -> None:
         supported = set(load_manifests()["skills"]["skills"]["kaggle-research-compute"]["supported_agents"])

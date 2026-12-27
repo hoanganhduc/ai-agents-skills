@@ -569,7 +569,7 @@ TARGET_SURFACES: tuple[TargetSurface, ...] = (
         "toml-merge",
         "managed [skills] isolation block in ~/.codewhale/config.toml",
         "official-source-v0.9.12",
-        "The managed setting enables scan_codewhale_only so compatible Claude/OpenCode/legacy DeepSeek roots cannot shadow CodeWhale-owned skills.",
+        "The managed setting enables scan_codewhale_only. An explicit top-level skills_dir can still redirect the primary root. The installer checks that setting and leaves it unchanged.",
     ),
     TargetSurface(
         "codewhale",

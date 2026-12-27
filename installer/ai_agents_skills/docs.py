@@ -4339,8 +4339,16 @@ unsupported; unset that variable before real-system install. See
 CodeWhale is a first-class target distinct from the legacy DeepSeek target.
 The installer copies directory-layout skills into `~/.codewhale/skills/`, uses
 the shared runtime root, and merges a managed `[skills]` block enabling
-`scan_codewhale_only`. Existing `.deepseek` state remains legacy compatibility
-data and is not reassigned to CodeWhale. CodeWhale loads one global
+`scan_codewhale_only`. A top-level `skills_dir` in `~/.codewhale/config.toml`
+can still point CodeWhale at another directory. The planner skips CodeWhale
+skills in that case, and `verify` and `smoke` flag existing copies. The installer
+leaves this setting alone. To use the managed skills, set `skills_dir` to
+`"~/.codewhale/skills"` and check `skills.selected` in `codewhale doctor --json`.
+On Python 3.10, checking an explicit directory requires `tomli`.
+
+The installer keeps DeepSeek and CodeWhale separate. Before retiring
+`~/.deepseek`, check the MCP config, memory paths, local skills and the
+instruction sources in `codewhale doctor --context-json`. CodeWhale loads one global
 `AGENTS.md`, the first of `~/.codewhale/AGENTS.md`, `~/.agents/AGENTS.md` and
 `~/.deepseek/AGENTS.md` that loads, and skips a missing, empty or
 whitespace-only file and a symlink, so making its own file load would hide the

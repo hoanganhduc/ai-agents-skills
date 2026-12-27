@@ -15,7 +15,7 @@ from .agents import (
     antigravity_legacy_plugin_dir,
     antigravity_plugin_root,
 )
-from .capabilities import effective_install_mode_with_evidence
+from .capabilities import codewhale_skills_dir_issue, effective_install_mode_with_evidence
 from .discovery import current_platform
 from .manifest import REPO_ROOT
 from .managed_permissions import managed_boundary_block_reason, plan_managed_parent_chain
@@ -1420,6 +1420,8 @@ def target_skill_block_reason(
 ) -> str | None:
     if agent.name == "copilot" and requested_mode == "symlink":
         return "Copilot symlinked skill loading has not been verified"
+    if agent.name == "codewhale":
+        return codewhale_skills_dir_issue(root)
     if agent.name != "openclaw":
         return None
     if requested_mode in {"reference", "symlink"}:

@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .capabilities import normalized_path_within, resolved_path_within, skill_path_is_agent_visible
+from .capabilities import (
+    codewhale_skills_dir_issue,
+    normalized_path_within,
+    resolved_path_within,
+    skill_path_is_agent_visible,
+)
 from .render import MANAGED_MARKER, block_id
 from .runtime import runtime_mode_ok, runtime_newline_ok
 from .sanitize import has_sensitive_material
@@ -313,6 +318,10 @@ def agent_visible_check(path: Path, artifact: dict[str, Any], root: Path | None 
     )
     if not named_for_agent or root is None:
         return {"name": "agent-visible", "ok": named_for_agent}
+    if artifact.get("agent") == "codewhale":
+        issue = codewhale_skills_dir_issue(root)
+        if issue:
+            return {"name": "agent-visible", "ok": False, "detail": issue}
     expected = agent_skill_file_now(root, str(artifact.get("agent")), str(artifact["skill"]))
     if expected is None:
         return {"name": "agent-visible", "ok": named_for_agent}

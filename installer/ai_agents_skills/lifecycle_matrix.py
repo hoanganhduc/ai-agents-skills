@@ -515,7 +515,7 @@ def expected_verify_status(root: Path) -> str:
 def smoke_managed_skill_files(root: Path) -> dict[str, Any]:
     state = load_state(root)
     results = [
-        smoke_artifact(item)
+        smoke_artifact(item, root=root)
         for item in state.get("artifacts", [])
         if item.get("artifact_type") == "skill-file"
     ]

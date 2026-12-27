@@ -178,7 +178,7 @@ def runtime_smoke_scope(
 def smoke_state(root: Path, skills: set[str] | None = None, agents: set[str] | None = None) -> dict[str, Any]:
     state = load_state(root)
     results = [
-        smoke_artifact(item)
+        smoke_artifact(item, root=root)
         for item in state.get("artifacts", [])
         if item.get("artifact_type") == "skill-file"
         and (not skills or item.get("skill") in skills)

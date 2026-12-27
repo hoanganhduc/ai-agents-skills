@@ -152,7 +152,53 @@ def looks_like_real_system_root(root: Path, home: Path | None = None) -> bool:
     return False
 
 
-def smoke_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
+def codewhale_skills_dir_issue(root: Path) -> str | None:
+    """Check the global root without following a user-selected install destination."""
+    from .state import translate_path_for_root
+
+    home = root / ".codewhale"
+    config = home / "config.toml"
+    try:
+        if home.is_symlink() or config.is_symlink() or (config.exists() and not config.is_file()):
+            return "Cannot verify CodeWhale skills_dir through a redirected or non-file config"
+        if not config.exists():
+            return None
+        text = config.read_text(encoding="utf-8")
+        try:
+            import tomllib
+        except ModuleNotFoundError:  # Python 3.10
+            try:
+                import tomli as tomllib
+            except ModuleNotFoundError:
+                # A file starting with a table has no top-level assignments.
+                # Otherwise require a parser for any possible override, including
+                # a quoted key containing Unicode escapes.
+                lines = (line.strip() for line in text.splitlines())
+                statements = (line for line in lines if line and not line.startswith("#"))
+                for index, line in enumerate(statements):
+                    if index == 0 and line.startswith("["):
+                        return None
+                    key = line.partition("=")[0]
+                    if "skills_dir" in key or "\\u" in key or "\\U" in key:
+                        return "Checking CodeWhale skills_dir on Python 3.10 requires tomli"
+                return None
+        settings = tomllib.loads(text)
+    except (OSError, ValueError):
+        return "Cannot read CodeWhale skills_dir from config.toml"
+    # scan_codewhale_only controls additional search roots. An explicit
+    # top-level skills_dir can still redirect the primary root to DeepSeek.
+    configured = settings.get("skills_dir")
+    if configured is None:
+        return None
+    if isinstance(configured, str):
+        if configured.startswith(("~/", "~\\")) and Path(configured) == Path("~/.codewhale/skills"):
+            return None
+        if Path(translate_path_for_root(root, configured)) == home.absolute() / "skills":
+            return None
+    return "CodeWhale skills_dir points outside ~/.codewhale/skills; check the top-level setting in config.toml"
+
+
+def smoke_artifact(artifact: dict[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     path = Path(artifact["artifact"])
     agent = artifact.get("agent")
     install_mode = artifact.get("install_mode")
@@ -188,6 +234,11 @@ def smoke_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
     else:
         status = "unsupported"
         reason = f"unknown install mode: {install_mode}"
+    if agent == "codewhale" and root is not None:
+        issue = codewhale_skills_dir_issue(root)
+        checks.append({"name": "codewhale-skills-dir", "ok": issue is None})
+        if issue:
+            reason = issue
     if not all(check["ok"] for check in checks):
         status = "degraded" if status == "ok" else status
     return {
