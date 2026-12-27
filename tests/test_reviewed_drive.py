@@ -32,7 +32,7 @@ if sys.argv[1:] == ['login','status']:
 assert sys.argv[1]=='exec' and 'read-only' in sys.argv and sys.argv[-1]=='-'
 prompt=sys.stdin.read()
 n=re.search(r'END_ARGUMENT_([0-9]+)',prompt)[1]
-with (base/'drafts').open('a') as f: f.write(n+'\\n')
+with (base/'drafts').open('a', encoding="utf-8") as f: f.write(n+'\\n')
 print(f'# Argument {n}\\n\\nOne observation.')
 for sha in re.findall(r'": "([a-f0-9]{40})"',prompt):
     print('- '+sha[:12]+' | note.md | This requires a separate hypothesis.')
@@ -46,7 +46,7 @@ assert os.environ.get('SSH_CONNECTION') == 'headless'
 if sys.argv[1:] == ['usage','--json']:
     sys.exit(int((base/'signed-out').exists()))
 assert sys.argv[1]=='-p' and '--sandbox' in sys.argv and 'plan' in sys.argv
-assert 'One observation' in Path('argument.md').read_text()
+assert 'One observation' in Path('argument.md').read_text(encoding="utf-8")
 if (base/'reject-once').exists():
     (base/'reject-once').unlink()
     sys.exit(1)
@@ -81,7 +81,7 @@ class ReviewedDriveTests(unittest.TestCase):
         self.pair = ["--reviewed", "--agy-headless"]
         for provider, script in [("codex", DRAFT), ("agy", REVIEW)]:
             p = self.base / provider
-            p.write_text(script)
+            p.write_text(script, encoding="utf-8")
             p.chmod(0o700)
             self.pair.extend([f"--{provider}-bin", str(p)])
 
@@ -89,7 +89,7 @@ class ReviewedDriveTests(unittest.TestCase):
         result = subprocess.run([*self.launch, *args], cwd=self.repo, env=self.env,
                                 encoding="utf-8", errors="replace", capture_output=True, timeout=40)
         if success:
-            logs = [p.read_text()[-400:] for p in (self.loop / 'driver_logs').glob('*.log')]
+            logs = [p.read_text(encoding="utf-8")[-400:] for p in (self.loop / 'driver_logs').glob('*.log')]
             self.assertEqual(result.returncode, 0, (result.stderr[-600:], result.stdout[-450:], logs))
         return result
 
@@ -103,7 +103,7 @@ class ReviewedDriveTests(unittest.TestCase):
                         *args, success=success)
 
     def rows(self):
-        return [json.loads(s) for s in (self.loop / "iterations.jsonl").read_text().splitlines()]
+        return [json.loads(s) for s in (self.loop / "iterations.jsonl").read_text(encoding="utf-8").splitlines()]
 
     def test_auth_preflight(self):
         self.cli("auth-check", "--provider", "codex", "--binary", self.base / "codex")
@@ -119,7 +119,7 @@ class ReviewedDriveTests(unittest.TestCase):
         self.init()
         program = """import json,os
 assert not any(k in os.environ for k in ('AAS_RUNTIME_PYTHON','AAS_PROVIDER_SECRETS_FILE','OPENAI_API_KEY'))
-with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
+with open(os.environ['AUTOLOOP_RESULT_FILE'],'x', encoding="utf-8") as out:
     json.dump(dict(iteration=int(os.environ['AUTOLOOP_ITERATION']), objective='Research',
                    decision='revise', output='Progress', remaining_gap='Unknown',next_action='Review'),out)
 """
@@ -141,14 +141,14 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
         self.init(2)
         (self.base / 'reject-once').touch()
         self.drive(*self.pair)
-        self.assertEqual((self.base / "drafts").read_text().splitlines(), ["1", "2"])
+        self.assertEqual((self.base / "drafts").read_text(encoding="utf-8").splitlines(), ["1", "2"])
         rows = self.rows()
         self.assertEqual([x['decision'] for x in rows], ["revise", "blocked"])
         self.assertIn("partial", rows[0]['completed_summary'])
         self.assertEqual(rows[0]['proposed_next_action'], 'Check assumptions')
         self.assertEqual(rows[1]['objective'].split()[0], 'Consolidate')
         events = [json.loads(line) for line in
-                  (self.loop / 'driver_logs/progress.jsonl').read_text().splitlines()]
+                  (self.loop / 'driver_logs/progress.jsonl').read_text(encoding="utf-8").splitlines()]
         completed = [e for e in events if e['event'] == 'iteration_ok']
         self.assertEqual([e['review_status'] for e in completed], ['pending', 'pending'])
         self.assertIn('partial', completed[0]['notification']['sections']['completed'])
@@ -168,14 +168,14 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
         self.init()
         target = self.base / 'research.service'
         self.drive(*self.pair, "--write-user-unit", target)
-        text = target.read_text()
+        text = target.read_text(encoding="utf-8")
         self.assertIn('Restart=on-abnormal', text)
         self.assertIn('"--iteration-timeout" "7200"', text)
         self.assertIn('WantedBy=default.target', text)
         self.assertFalse((self.base / "drafts").exists())
         result = self.drive(*self.pair, "--write-user-unit", target, success=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(target.read_text(), text)
+        self.assertEqual(target.read_text(encoding="utf-8"), text)
 
 
     def test_submission_is_data_only(self):
@@ -187,7 +187,7 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
             return workflow.submission(self.loop, self.repo, path, 1, reviewed=False, refs="", url=None)
         for override in (dict(iteration=2), dict(iteration=True), dict(decision="stop"),
                          dict(next_action=""), dict(dir="other"), dict(stop_reason="success")):
-            path.write_text(json.dumps({**row, **override}))
+            path.write_text(json.dumps({**row, **override}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 submit()
         path.unlink()
@@ -201,7 +201,7 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
         folder = self.loop / "reviewed/iter0001"
         folder.mkdir(parents=True)
         _, context = workflow._context(self.loop, 1, "")
-        (folder / "context.sha256").write_text(workflow._digest(context.encode()))
+        (folder / "context.sha256").write_text(workflow._digest(context.encode()), encoding="utf-8")
         argument = b"First draft\n"
         (folder / "argument.md").write_bytes(argument)
         digest = workflow._digest(argument)
@@ -211,7 +211,7 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
         (folder / "review.json").write_bytes(data)
         request = self.base / "submitted"
         receipt = dict(iteration=1, argument_sha256=digest, review_sha256=workflow._digest(data))
-        request.write_text(json.dumps(receipt))
+        request.write_text(json.dumps(receipt), encoding="utf-8")
 
         def read():
             return workflow.submission(self.loop, self.repo, request, 1, reviewed=True, refs="", url=None)
@@ -223,10 +223,10 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
         with self.assertRaisesRegex(ValueError, "receipt"):
             read()
         receipt["argument_sha256"] = workflow._digest((folder / "argument.md").read_bytes())
-        request.write_text(json.dumps(receipt))
+        request.write_text(json.dumps(receipt), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "different argument"):
             read()
-        (folder / "context.sha256").write_text("wrong")
+        (folder / "context.sha256").write_text("wrong", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "context"):
             read()
 
@@ -240,11 +240,11 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
             (folder / name).write_bytes(data)
         tag = policy.binding(url, "main", 1, files)
         (self.loop / "iterations.jsonl").write_text(json.dumps(
-            {"iteration": 1, "evidence_checked": {"source_ids": [tag]}}) + "\n")
+            {"iteration": 1, "evidence_checked": {"source_ids": [tag]}}) + "\n", encoding="utf-8")
         with mock.patch.object(policy, "publish") as publish:
             with self.assertRaises(ValueError):
                 policy.pending(self.loop, self.repo, url, "other")
-            (folder / "argument.md").write_text("Changed")
+            (folder / "argument.md").write_text("Changed", encoding="utf-8")
             with self.assertRaises(ValueError):
                 policy.pending(self.loop, self.repo, url, "main")
             publish.assert_not_called()
@@ -261,14 +261,14 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
     def test_switch_is_private_and_never_reroutes(self):
         switch = self.base / "switch"
         self.assertFalse(workflow.notification_enabled(str(switch)))
-        switch.write_text("on\n")
+        switch.write_text("on\n", encoding="utf-8")
         switch.chmod(0o600)
         self.assertTrue(workflow.notification_enabled(str(switch)))
-        switch.write_text("off")
+        switch.write_text("off", encoding="utf-8")
         self.assertFalse(workflow.notification_enabled(str(switch)))
-        switch.write_text("telegram")
+        switch.write_text("telegram", encoding="utf-8")
         self.assertFalse(workflow.notification_enabled(str(switch)))
-        switch.write_text("on")
+        switch.write_text("on", encoding="utf-8")
         switch.chmod(0o644)
         self.assertFalse(workflow.notification_enabled(str(switch)))
         switch.chmod(0o600)
@@ -284,7 +284,7 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
     def test_live_switch_between_events_without_restart(self):
         self.init()
         switch = self.base / "switch"
-        switch.write_text("off")
+        switch.write_text("off", encoding="utf-8")
         switch.chmod(0o600)
         bridge = self.runtime / "workspace/skills/remote-bridge/run_remote_bridge.sh"
         bridge.parent.mkdir()
@@ -293,19 +293,19 @@ with open(os.environ['AUTOLOOP_RESULT_FILE'],'x') as out:
 import sys,os,json
 event=json.load(sys.stdin)
 assert os.environ['AAS_REMOTE_STRICT_NOTIFY_CHANNEL']=='zulip'
-with open(os.environ['HOME']+'/captured','a') as out:out.write(event['event']+'\\n')
+with open(os.environ['HOME']+'/captured','a', encoding="utf-8") as out:out.write(event['event']+'\\n')
 print(json.dumps(dict(ok=True,delivery=dict(delivered=True))))
-""")
+""", encoding="utf-8")
         bridge.chmod(0o700)
         program = """import json,os,sys
 from pathlib import Path
-Path(sys.argv[1]).write_text('on')
+Path(sys.argv[1]).write_text('on', encoding="utf-8")
 Path(os.environ['AUTOLOOP_RESULT_FILE']).write_text(json.dumps(dict(iteration=1,objective='Check',
-    output='Partial',remaining_gap='Unknown',next_action='review',decision='revise')))
+    output='Partial',remaining_gap='Unknown',next_action='review',decision='revise')), encoding="utf-8")
 """
         self.drive("--host-append", "--cmd", shlex.join(['/usr/bin/python3', '-I', '-c', program, str(switch)]),
                    "--notify", "zulip", "--notify-switch", switch)
-        events = (self.home / "captured").read_text().splitlines()
+        events = (self.home / "captured").read_text(encoding="utf-8").splitlines()
         self.assertNotIn("drive_start", events)
         self.assertEqual(events.count("iteration_ok"), 1)
 
@@ -317,7 +317,7 @@ Path(os.environ['AUTOLOOP_RESULT_FILE']).write_text(json.dumps(dict(iteration=1,
         self.git("init", "--initial-branch=main")
         self.git("config", "user.name", "Offline Test")
         self.git("config", "user.email", "offline@localhost")
-        (self.repo / "note.md").write_text("a local proof\n")
+        (self.repo / "note.md").write_text("a local proof\n", encoding="utf-8")
         self.git("add", "note.md")
         self.git("commit", "-m", "fixture")
         bare = self.base / "origin.git"
@@ -332,15 +332,15 @@ Path(os.environ['AUTOLOOP_RESULT_FILE']).write_text(json.dumps(dict(iteration=1,
         self.init(2)
         url = self.git_fixture()
         parent = self.git("rev-parse", "HEAD")
-        (self.repo / "note.md").write_text("unrelated edits")
-        (self.repo / "private.txt").write_text("untracked draft")
+        (self.repo / "note.md").write_text("unrelated edits", encoding="utf-8")
+        (self.repo / "private.txt").write_text("untracked draft", encoding="utf-8")
         self.drive(*self.pair, "--review-branches", "--git-url", url, "--publish-branch", "main")
         self.assertEqual(self.rows()[0]["proposed_next_action"], "Check assumptions")
         self.assertEqual(self.git("rev-list", "--count", parent + "..HEAD"), "2")
         files = set(self.git("diff", "--name-only", parent, "HEAD").splitlines())
         self.assertEqual(files, {f"research-loop/iterations/iter{n:04d}/{name}" for n in (1,2)
                                  for name in ("argument.md", "review.json", "branches.json")})
-        self.assertEqual((self.repo / "note.md").read_text(), "unrelated edits")
+        self.assertEqual((self.repo / "note.md").read_text(encoding="utf-8"), "unrelated edits")
         heads = self.git("ls-remote", "--heads", "origin")
         self.assertIn(self.git("rev-parse", "HEAD") + "\trefs/heads/main", heads)
         self.assertIn(parent + "\trefs/heads/evidence", heads)
@@ -370,7 +370,7 @@ Path(os.environ['AUTOLOOP_RESULT_FILE']).write_text(json.dumps(dict(iteration=1,
                     policy.publish(self.repo, remote, branch, 1, files)
             with self.assertRaises(ValueError):
                 policy.publish(self.repo, url, "main", 1, dict(files, unrelated=b"private"))
-            (self.repo / "other").write_text("other")
+            (self.repo / "other").write_text("other", encoding="utf-8")
             self.git("add", "other")
             with self.assertRaises(ValueError):
                 policy.publish(self.repo, url, "main", 1, files)
