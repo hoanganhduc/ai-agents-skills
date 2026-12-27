@@ -52,7 +52,32 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check explicit text encodings in tests and runtime code
+        run: python -m unittest -v tests.test_suite_text_encoding
+
+      - name: Run sanitizer checks
+        run: make sanitize-check
+
+      - name: Verify generated docs are current
+        run: make docs-check
+
+      - name: Run static checks
+        run: make static-check
+
   linux:
+    needs: preflight
     # ubuntu-latest moved to 26.04, where the trusted-local resource check finds
     # no trusted env binary and containment-support fails; the trusted-local
     # runtime is used on 24.04 hosts.
@@ -66,12 +91,6 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-
-      - name: Run sanitizer checks
-        run: make sanitize-check
-
-      - name: Run static checks
-        run: make static-check
 
       - name: Install and report containment support
         run: .github/scripts/containment-support.sh
@@ -96,15 +115,13 @@ jobs:
       - name: Run runtime smoke
         run: make runtime-smoke
 
-      - name: Verify generated docs are current
-        run: make docs-check
-
       - name: Build docs site
         run: |
           python -m pip install -r docs/requirements.txt
           make docs-site
 
   linux-lifecycle:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -120,6 +137,7 @@ jobs:
         run: python .github/scripts/ci_test_checkout.py -- make lifecycle-test ARGS="--matrix stress --platform-shape all"
 
   linux-capture:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -192,6 +210,7 @@ jobs:
           python -m unittest -v tests/test_url_to_pdf_runtime.py -k ChromiumPdfFixtureTests
 
   python-compat:
+    needs: preflight
     # Same containment requirement as the linux job.
     runs-on: ubuntu-24.04
     # Runs the whole suite like the linux job; 15 minutes no longer covered it.
@@ -231,6 +250,7 @@ jobs:
         run: make docs-check
 
   macos:
+    needs: preflight
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -289,7 +309,7 @@ jobs:
       - name: Check POSIX credential entrypoints
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -m unittest tests.test_secret_entrypoints tests.test_suite_text_encoding -v
+        run: python -m unittest tests.test_secret_entrypoints -v
 
       - name: Run runtime smoke
         run: make runtime-smoke
@@ -310,6 +330,7 @@ jobs:
         run: python .github/scripts/ci_test_checkout.py -- make lifecycle-test ARGS="--scenario kimi-only-auto --platform-shape macos"
 
   windows:
+    needs: preflight
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
