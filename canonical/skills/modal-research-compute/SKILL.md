@@ -49,7 +49,7 @@ This skill is the integration layer for the local `research_compute` broker.
 ## Unified remote offload
 
 Route through the broker's configured `routing_order`; the recommended order is
-`local > Kaggle > Modal > Hetzner > GitHub Actions`. A valid custom configured order
+`local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`. A valid custom configured order
 is honored, with local fixed first and supported remote lanes unique, reordered, or
 omitted. GitHub Actions is the last recommended lane and is appropriate only
 for proportionate validation of a private repository's own committed experiment
@@ -111,7 +111,7 @@ numbers you supply, so an unmeasured peak RSS defeats the check.
    does not fit, and `cores_oversubscribed=…` means it fits but will run at a
    fraction of the estimated throughput.
 4. Use `run plan` as the decision boundary. Execute a selected Kaggle or Hetzner lane
-   through its corresponding lane skill; `run submit` dispatches only Modal/GitHub Actions.
+   through its corresponding lane skill; `run submit job.json` dispatches only Modal/GitHub Actions.
    Execute an accepted local plan under the broker's reported worker limits.
 5. Use the selected lane's `wait` and `fetch` commands to retrieve results and logs.
 
@@ -229,7 +229,7 @@ Points to watch, from Lean 4 projects with Mathlib that ran on Modal in December
 - Windows hosts should install `modal` into the selected Python environment and ensure `modal.exe` is on `PATH` so broker deploy can find it.
 - Broker state persists under the runtime memories tree, while fetched outputs materialize under the caller workspace by default.
 - One-time per machine, run `bootstrap`: it generates `research-compute.toml` from the example if absent (never overwriting an existing one), authenticates `gh`, checks deps, and runs `doctor`. Use this to set up a host that does not have the full system installer.
-- GitHub Actions ToS compliance: the broker's `gha` lane runs only inside a private research repo, executes that repo's own committed experiment code (parameters are data, never executed), is budget-gated, and is the last recommended automatic backend after local, Kaggle, Modal, and Hetzner — never a general compute pool. Configure it under `[gha]` in `research-compute.toml`.
+- GitHub Actions ToS compliance: the broker's `gha` lane runs only inside a private research repo, executes that repo's own committed experiment code (parameters are data, never executed), is budget-gated, and is the last recommended automatic backend after local, Kaggle, Colab, Modal, and Hetzner — never a general compute pool. Configure it under `[gha]` in `research-compute.toml`.
 
 ## Recommended templates
 
@@ -239,3 +239,9 @@ the `workflow-templates` artifact profile, or `--with-deps` to pull backing skil
 - `compute-offload-sizing-gate` -- Pre-dispatch worksheet: measure the workload, read the declared lane capacity, write the manifest in the correct dialect, assert the plan, and verify the realized allocation.
 - `autonomous-research-loop-runbook` -- Bounded autonomous research-loop runbook with four stop conditions, single-path solving, mandatory cross-agent verification, fresh-agent backtracking, and five-lane broker-routed heavy-compute offload with per-lane safety gates.
 - `engineering-delivery-loop-runbook` -- Bounded build-and-deliver loop runbook: single-path implementation with seen-to-fail proof, cross-agent diff verification, behavior-preserving cleanup, and five-lane broker-routed heavy-compute offload with per-lane safety gates.
+
+For a portable directory or ZIP, use the `colab-research-compute` launcher
+and `plan --bundle PATH`. The pinned form adds `--backend colab`. Follow
+that skill for separate approval of the account, inputs, runtime, network
+and compute-unit exposure before `submit --bundle`. Colab is disabled by
+default and handles one CPU or GPU unit per attempt.

@@ -42,18 +42,18 @@ This skill is the Kaggle Kernels lane of the local `research_compute` broker.
 It packages a portable job bundle, submits one CPU kernel, polls its exact
 accepted version and downloads bounded evidence. Multi-run/GPU execution
 remains disabled; planning those shapes does not enable them. It is peer to
-the Modal, Hetzner, and GitHub Actions lanes, subject to the selected policy.
+the Colab, Modal, Hetzner, and GitHub Actions lanes, subject to the selected policy.
 
 ## When to prefer this skill
 
 - the workload is CPU-heavy batch work and fits one CPU kernel; the broker treats this as a free lane without a CPU cost gate, not a promise of unlimited provider quota
 - the measured workload fits the configured per-kernel RAM and session estimates; qualify the actual account/image before relying on those estimates
-- routing policy permits Kaggle: the default order is `local > Kaggle > Modal > Hetzner > GitHub Actions`
+- routing policy permits Kaggle: the default order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`
 
 ## Unified routing
 
-The umbrella doc `compute-offload-routing.md` explains backend selection across the five lanes
-(local, Kaggle, Modal, Hetzner, GitHub Actions), the keep-local rules, and the local
+The umbrella doc `compute-offload-routing.md` explains backend selection across the six lanes
+(local, Kaggle, Colab, Modal, Hetzner, GitHub Actions), the keep-local rules, and the local
 self-preservation veto. The per-lane contract for Kaggle — enabled CPU driver verbs,
 planning-only GPU/multi-run estimates, and guardrails — is in
 `references/kaggle-offload.md`. The broker router is the decision boundary: `plan`

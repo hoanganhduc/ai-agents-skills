@@ -1065,7 +1065,7 @@ class HetznerRoutingTests(unittest.TestCase):
         # precedes Hetzner. The Hetzner scenarios above pin routing_order explicitly, so this
         # only tracks the shipped default.
         self.assertEqual(rc_config.BrokerConfig.__dataclass_fields__["routing_order"].default_factory(),
-                         ["local", "kaggle", "modal", "hetzner", "gha"])
+                         ["local", "kaggle", "colab", "modal", "hetzner", "gha"])
 
     def test_e_config_defaults_refresh_to_current_generation(self) -> None:
         """Plan section 12: the shipped defaults are the current orderable generation -- the

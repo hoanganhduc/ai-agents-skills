@@ -61,7 +61,7 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
         omit_routing_order: bool = False,
     ) -> None:
         text = EXAMPLE.read_text(encoding="utf-8")
-        marker = 'routing_order = ["local", "kaggle", "modal", "hetzner", "gha"]'
+        marker = 'routing_order = ["local", "kaggle", "colab", "modal", "hetzner", "gha"]'
         self.assertIn(marker, text)
         if omit_routing_order:
             text = text.replace(
@@ -87,6 +87,8 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
 
             self.assertTrue(result["ok"])
             self.assertTrue(result["config"]["generated"])
+            self.assertEqual(result["doctor"]["routing_order"],
+                             ["local", "kaggle", "colab", "modal", "hetzner", "gha"])
             self.assertTrue(config_path.exists())
 
             text = config_path.read_text(encoding="utf-8")
@@ -108,7 +110,7 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = self._make_workspace(Path(tmp))
             configured = ["local", "modal", "hetzner", "gha"]
-            recommended = ["local", "kaggle", "modal", "hetzner", "gha"]
+            recommended = ["local", "kaggle", "colab", "modal", "hetzner", "gha"]
             self._install_example_config(ws, routing_order=json.dumps(configured))
 
             result = self._run_cli(ws, "doctor")
@@ -141,7 +143,7 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(
                 result["routing_order"],
-                ["local", "kaggle", "modal", "hetzner", "gha"],
+                ["local", "kaggle", "colab", "modal", "hetzner", "gha"],
             )
             self.assertEqual(result["warnings"], [])
 

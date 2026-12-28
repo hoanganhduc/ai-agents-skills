@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import secrets
 import shutil
@@ -15,22 +16,33 @@ from typing import Any
 
 from .config import DEFAULT_ROUTING_ORDER, caller_cwd, default_config_path, example_config_path, load_config, modal_config_path, routing_order_error, workspace_root
 from .modal_backend import cancel_function_call, deploy_modal_app, modal_ready_summary, run_remote_job, submit_remote_job, wait_for_result
-from . import github_actions_backend as gha
+from . import colab_backend, colab_driver, colab_service, github_actions_backend as gha
+from .portable_bundle import Bundle
 from .fanout import plan_fanout
 from .planner import normalize_job, plan_job
 from .state import append_event, attempt_dir, ensure_root, job_dir, manifest_path, next_attempt_id, plan_path, read_json, status_path, write_json
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="research-compute", description="Codex broker for Modal-backed research compute.")
+    parser = argparse.ArgumentParser(prog="research-compute", description="Research compute broker")
     parser.add_argument("--config", default=None, help="Path to research-compute.toml")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("doctor", help="Check broker, Modal, and config readiness")
+    colab = subparsers.add_parser("colab-doctor", allow_abbrev=False, help="Offline readiness, or read-only account discovery")
+    colab.add_argument("--probe", action="store_true", help="Contact Google to check tier and eligible specs")
+    login = subparsers.add_parser("colab-login", allow_abbrev=False, help="Authorize the personal Colab account by loopback OAuth")
+    login.add_argument("--port", type=int, default=8765)
+    login.add_argument("--usage", action="store_true", help="Request email scope for account CU monitoring")
+    estimate = subparsers.add_parser("colab-estimate", allow_abbrev=False, help="Read account and forecast a bundle without dispatch")
+    estimate.add_argument("--bundle", required=True)
+    subparsers.add_parser("colab-usage", help="Read account compute units, aggregate rate and active assignments")
+    service = subparsers.add_parser("colab-service", allow_abbrev=False, help="Print or explicitly install the Ubuntu user service")
+    service.add_argument("--install", action="store_true")
+    subparsers.add_parser("status", help="Read a job's local state").add_argument("job_id")
 
     plan_parser = subparsers.add_parser("plan", help="Plan a broker manifest")
-    plan_parser.add_argument("manifest", help="Path to a job manifest JSON file or '-' for stdin")
 
     fanout_parser = subparsers.add_parser(
         "fanout-plan",
@@ -38,8 +50,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fanout_parser.add_argument("manifest", help="Path to a job manifest JSON file or '-' for stdin")
 
-    submit_parser = subparsers.add_parser("submit", help="Submit a broker manifest")
-    submit_parser.add_argument("manifest", help="Path to a job manifest JSON file or '-' for stdin")
+    submit_parser = subparsers.add_parser("submit", allow_abbrev=False, help="Submit a broker manifest")
+    for action in (plan_parser, submit_parser):
+        source = action.add_mutually_exclusive_group(required=True)
+        source.add_argument("manifest", nargs="?", help="Broker manifest JSON file or '-' for stdin")
+        source.add_argument("--bundle", help="Portable folder or ZIP with manifest.json and run.sh")
+        action.add_argument("--backend", help="Pin one backend for a portable bundle")
+    submit_parser.add_argument("--confirm", action="store_true", help="Approve upload, execution and release of the dedicated VM")
+    submit_parser.add_argument("--bundle-sha256", help="Digest of the reviewed portable bundle")
+    submit_parser.add_argument("--plan-sha256", help="Digest of reviewed account, runtime, code and limits")
+    submit_parser.add_argument("--allow-network", action="store_true", help="Accept a network-capable Colab runtime")
+    submit_parser.add_argument("--allow-compute-units", action="store_true", help="Approve potential CU usage for this bundle")
     submit_parser.add_argument("--wait", action="store_true", help="Wait for completion after submission")
     submit_parser.add_argument("--timeout", type=float, default=None, help="Maximum seconds to wait when --wait is used")
 
@@ -92,7 +113,34 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, **result}, indent=2))
         return 0
 
+    if args.command in ("colab-login", "colab-usage"):
+        try:
+            if args.command == "colab-usage":
+                result = colab_backend.usage_snapshot(colab_backend.Colab())
+                print(json.dumps({"ok": result["available"], **result}, indent=2))
+                return int(not result["available"])
+            print(json.dumps({"ok": True, **colab_backend.login(args.port, usage=args.usage)}))
+            return 0
+        except (ValueError, OSError, RuntimeError) as error:
+            print(json.dumps({"ok": False, "error": str(error) if isinstance(error, colab_backend.ColabError)
+                              else "colab_authentication_failed"}))
+            return 1
+
     try:
+        if args.command == "colab-estimate":
+            config = load_config(config_path) if config_path.is_file() else None
+            base = Path(os.environ.get("CODEX_CALLER_CWD") or Path.cwd())
+            bundle = Bundle(base / Path(args.bundle).expanduser(), backend="colab")
+            print(json.dumps({"ok": True, **colab_backend.estimate_bundle(config, bundle)}, indent=2))
+            return 0
+        if args.command == "colab-doctor":
+            config = load_config(config_path) if config_path.is_file() else None
+            result = colab_backend.doctor(config, live=args.probe)
+            active = bool(config and result["enabled"] and colab_service.active(config.state_root(root)))
+            result.update(controller_active=active, ready=result["ready"] and active)
+            ok = not args.probe or "tier" in result
+            print(json.dumps({"ok": ok, **result}, indent=2))
+            return int(not ok)
         config = load_config(config_path)
         state_root = ensure_root(config.state_root(root))
     except FileNotFoundError:
@@ -115,7 +163,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        if args.command == "doctor":
+        if args.command == "colab-service":
+            result = colab_service.service(config_path, root, state_root, install=args.install)
+        elif args.command == "status":
+            result = colab_driver.status(state_root, args.job_id)
+        elif args.command in ("plan", "submit") and args.bundle:
+            result = command_bundle(args, config, state_root)
+        elif getattr(args, "backend", None) or any(getattr(args, key, None) for key in
+                                                ("confirm", "bundle_sha256", "plan_sha256", "allow_network", "allow_compute_units")):
+            raise ValueError("Bundle routing and approval flags require --bundle")
+        elif args.command == "doctor":
             result = command_doctor(config=config, config_path=config_path, state_root=state_root)
         elif args.command == "plan":
             job = load_manifest(args.manifest)
@@ -133,6 +190,19 @@ def main(argv: list[str] | None = None) -> int:
                 wait=args.wait,
                 timeout=args.timeout,
             )
+        elif args.command in ("wait", "fetch", "cancel", "resume") and colab_driver.record_path(
+                state_root, args.job_id).exists():
+            if args.command == "cancel":
+                result = colab_driver.cancel(state_root, args.job_id)
+            elif args.command == "fetch":
+                base = Path(os.environ.get("CODEX_CALLER_CWD") or Path.cwd())
+                dest = base / Path(args.dest).expanduser() if args.dest else None
+                result = colab_driver.fetch(state_root, args.job_id, dest)
+            else:
+                if args.command == "resume":
+                    result = colab_driver.resume(state_root, args.job_id)
+                if args.command == "wait" or args.wait:
+                    result = colab_driver.wait(state_root, args.job_id, args.timeout)
         elif args.command == "wait":
             result = command_wait(job_id=args.job_id, config=config, state_root=state_root, timeout=args.timeout)
         elif args.command == "fetch":
@@ -156,8 +226,36 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
         return 1
 
-    print(json.dumps({"ok": True, **result}, indent=2))
-    return 0
+    unsuccessful = (args.command == "submit" and result.get("submitted") is False
+                    or args.command == "plan" and args.bundle and result["status"] == "rejected"
+                    or result.get("wait_timeout") is True
+                    or result.get("backend") == "colab" and result.get("status") in
+                    (colab_driver.PAUSED | (colab_driver.TERMINAL - {"completed"})))
+    print(json.dumps({"ok": not unsuccessful, **result}, indent=2))
+    return int(unsuccessful)
+
+
+def command_bundle(args, config, state_root):
+    base = Path(os.environ.get("CODEX_CALLER_CWD") or Path.cwd())
+    bundle = Bundle(base / Path(args.bundle).expanduser(), backend=args.backend)
+    job = normalize_job(bundle.job, config=config)
+    plan = plan_job(job, config=config, resources=load_local_resources(),
+                    modal_ready=modal_ready_summary(config, modal_config_path())["modal_ready"],
+                    state_root=state_root, bundle=bundle)
+    if args.command == "plan":
+        reviewed = colab_driver.review(bundle, plan, config)
+        return {"job_id": bundle.job_id, "plan": plan, "bundle_sha256": bundle.sha256,
+                "status": "planned" if plan["accepted"] else "rejected", **reviewed,
+                "upload_files": bundle.manifest["upload_files"], "output_files": bundle.outputs,
+                "enable_internet": bundle.manifest.get("enable_internet", False),
+                "constraints": job["constraints"], "bytes": len(bundle.data)}
+    record = colab_driver.submit(state_root, bundle, plan, config, confirm=args.confirm,
+                                 digest=args.bundle_sha256, plan_digest=args.plan_sha256,
+                                 allow_network=args.allow_network,
+                                 allow_compute_units=args.allow_compute_units)
+    if args.wait and record.get("status") == "approved":
+        return colab_driver.wait(state_root, bundle.job_id, args.timeout)
+    return record
 
 
 def command_doctor(*, config: Any, config_path: Path, state_root: Path) -> dict[str, Any]:
@@ -179,6 +277,7 @@ def command_doctor(*, config: Any, config_path: Path, state_root: Path) -> dict[
         **modal_summary,
     }
     recommended_order = list(DEFAULT_ROUTING_ORDER)
+    summary["colab"] = colab_backend.doctor(config)
     summary["warnings"] = []
     validation_error = routing_order_error(routing_order)
     if validation_error:
@@ -969,10 +1068,13 @@ def _bootstrap_doctor(*, config_path: Path, root: Path) -> dict[str, Any]:
 
 def persist_plan(*, state_root: Path, job: dict[str, Any], plan: dict[str, Any]) -> None:
     job_root = ensure_root(job_dir(state_root, job["job_id"]))
-    write_json(manifest_path(state_root, job["job_id"]), job)
-    write_json(plan_path(state_root, job["job_id"]), plan)
-    append_event(job_root / "events.jsonl", {"event": "planned", "job_id": job["job_id"], "decision": plan["decision"]})
-    update_status(state_root=state_root, job_id=job["job_id"], status="planned", plan=plan)
+    with colab_driver.job_lock(job_root):
+        if colab_driver.record_path(state_root, job["job_id"]).exists():
+            raise ValueError("job_id already belongs to a Colab attempt")
+        write_json(manifest_path(state_root, job["job_id"]), job)
+        write_json(plan_path(state_root, job["job_id"]), plan)
+        append_event(job_root / "events.jsonl", {"event": "planned", "job_id": job["job_id"], "decision": plan["decision"]})
+        update_status(state_root=state_root, job_id=job["job_id"], status="planned", plan=plan)
 
 
 def update_status(

@@ -45,19 +45,19 @@ Use this skill when the task is about:
 
 This skill is the Hetzner Cloud lane of the local `research_compute` broker. It rents a
 disposable server, runs a portable job bundle on it at full cores, fetches the results,
-and destroys the server. It is peer to the Kaggle, Modal, and GitHub Actions lanes.
+and destroys the server. It is peer to the Kaggle, Colab, Modal, and GitHub Actions lanes.
 
 ## When to prefer this skill
 
 - the local machine is CPU, memory, or disk constrained for the requested workload, or must stay responsive so a local run would trip the self-preservation veto
 - the workload is CPU-heavy or high-memory (GPU work is out of scope in v1, so the router skips Hetzner and continues to the next GPU-capable lane)
 - a dedicated, disposable, full-core box is a better fit than a throttled local run
-- the recommended routing order is `local > Kaggle > Modal > Hetzner > GitHub Actions`, so Hetzner follows the free Kaggle lane and Modal for non-GPU work when a token and budget are available; a valid custom order keeps local first and may reorder or omit unique remote lanes
+- the recommended routing order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`, so Hetzner follows Kaggle, Colab and Modal for non-GPU work when a token and budget are available; a valid custom order keeps local first and may reorder or omit unique remote lanes
 
 ## Unified routing
 
-The umbrella doc `compute-offload-routing.md` explains backend selection across the five
-lanes (local, Kaggle, Modal, Hetzner, GitHub Actions), the keep-local rules, and the local
+The umbrella doc `compute-offload-routing.md` explains backend selection across the six
+lanes (local, Kaggle, Colab, Modal, Hetzner, GitHub Actions), the keep-local rules, and the local
 self-preservation veto. The per-lane contract for Hetzner — driver verbs, guardrails, the
 lifecycle invariant, budget, and teardown — is in `references/hetzner-offload.md`. The
 broker router is the decision boundary: `plan` and `doctor` choose the backend; this skill

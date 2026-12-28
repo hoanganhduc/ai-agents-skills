@@ -148,7 +148,7 @@ class CrossSkillImportsAreDeclaredTests(unittest.TestCase):
 
     def test_the_compute_lanes_declare_the_shared_broker(self) -> None:
         skills = _runtime_skills()
-        for skill in ("hetzner-research-compute", "kaggle-research-compute"):
+        for skill in ("hetzner-research-compute", "kaggle-research-compute", "colab-research-compute"):
             with self.subTest(skill=skill):
                 self.assertIn("modal-research-compute", _required_closure(skills, skill))
 

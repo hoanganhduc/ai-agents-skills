@@ -751,6 +751,36 @@ class PosixSecretEntrypointTests(unittest.TestCase):
             for key in (COMPUTE_KEYS | MODAL_KEYS | PROVIDER_KEYS | (SKILL_KEYS - {"LEANEXPLORE_API_KEY"})):
                 self.assertIsNone(child[key], key)
 
+    def test_hexagon_token_is_isolated_and_helper_must_be_trusted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            wrapper = self._stage_entrypoint(root, skill="hexagon-submit",
+                                             wrapper="run_hexagon_submit.sh", python_entrypoint="hexagon_submit.py")
+            runner = wrapper.parents[3] / "run_skill.sh"
+            self._copy_test_runner(runner)
+            runner.chmod(0o755)
+            helper = wrapper.with_name("hexagon_submit.py")
+            helper.write_text(
+                'import os\nassert os.environ["HEXAGON_SUBMISSION_TOKEN"] == "synthetic"\n'
+                'assert not any(k in os.environ for k in ("AAS_HEXAGON_SECRETS_FILE", "KAGGLE_API_TOKEN",'
+                ' "OPENAI_API_KEY", "AAS_COMPUTE_SECRETS_FILE"))\nprint("isolated")\n', encoding="utf-8")
+            env = self._env(root)
+            private = self._private_file(root, "submission.env", "HEXAGON_SUBMISSION_TOKEN=synthetic\n")
+            env.update(AAS_HEXAGON_SECRETS_FILE=str(private), HEXAGON_SUBMISSION_TOKEN="ambient",
+                       KAGGLE_API_TOKEN="private", OPENAI_API_KEY="private")
+            def launch():
+                return subprocess.run(["/bin/bash", str(runner), "skills/hexagon-submit/run_hexagon_submit.sh"],
+                                      env=env, capture_output=True, encoding="utf-8", timeout=30)
+            ok = launch()
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(ok.stdout.strip(), "isolated")
+            helper.chmod(0o664)
+            self.assertEqual(launch().returncode, 127)
+            helper.chmod(0o644)
+            other = helper.rename(helper.with_suffix(".copy"))
+            helper.symlink_to(other)
+            self.assertEqual(launch().returncode, 127)
+
     def _run_open_math_doctor(self, root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         wrapper = self._stage_entrypoint(
             root,

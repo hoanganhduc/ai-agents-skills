@@ -7,7 +7,7 @@ no clean quota API), and a fail-closed `gpu_budget_gate` for GPU submits. No net
 no `kaggle` CLI invocation, and no kernel is ever run here; the kernel-lifecycle driver
 ships alongside the skill.
 
-Routing order is local > kaggle > modal > hetzner > gha. Kaggle sits right behind local
+Routing order is local > kaggle > colab > modal > hetzner > gha. Kaggle sits right behind local
 because its CPU compute is FREE and does NOT consume the GPU quota, so a CPU batch that
 fits Kaggle's constraints is preferred over the paid/quota'd lanes (Modal, Hetzner, GHA).
 
@@ -26,16 +26,21 @@ What makes Kaggle different (the quota model this file encodes):
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
 import math
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from .portable_bundle import BundleError
 
 # Per-kernel free-tier resources (verified 2026, plan §2): ~4 vCPU (2x Xeon) / ~32 GB RAM /
 # 12h max session. Used as conservative fallbacks; override via [kaggle] if the tier changes.
@@ -289,12 +294,36 @@ def adequacy(estimate: dict[str, Any], config: Any) -> tuple[bool, str]:
     return True, "cpu_chunkable_resumable"
 
 
+def bundle_account_ready() -> bool:
+    """Check Kaggle in its own guarded launcher. Never load its token here."""
+    if not os.environ.get("AAS_COMPUTE_SECRETS_FILE") or os.name != "posix":
+        return False
+    runtime = Path(__file__).resolve().parents[2]
+    launcher = runtime / "run_skill.sh"
+    target = "skills/kaggle-research-compute/run_kaggle_research_compute.sh"
+    if not launcher.is_file() or not (runtime / "workspace" / target).is_file():
+        return False
+    # The outer launcher's descriptor aliases do not survive a fresh subprocess.
+    env = {key: os.environ[key] for key in ("HOME", "AAS_COMPUTE_SECRETS_FILE", "AAS_SKILL_VENV",
+                                            "AAS_AUTOLOOP_COMPUTE_WORKSPACE") if key in os.environ}
+    env["PATH"] = "/usr/bin:/bin"
+    try:
+        proc = subprocess.run([str(launcher), target, "bootstrap"], stdout=subprocess.PIPE, env=env,
+                              stderr=subprocess.DEVNULL, timeout=60, encoding="utf-8")
+        data = json.loads(proc.stdout)
+        return (proc.returncode == 0 and data["ok"] is True and data["api_token_present"] is True
+                and data["kaggle_cli_version"]["ok"] is True and data["account"]["usable"] is True)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+
+
 def probe(
     estimate: dict[str, Any],
     *,
     config: Any,
     resources: dict[str, Any] | None = None,
     state_root: Path | None = None,
+    portable: bool = False,
 ) -> dict[str, Any]:
     """Router-facing feasibility check consumed by the planner cascade.
 
@@ -314,6 +343,8 @@ def probe(
     has_token = token_present()
     if enabled and has_token:
         usable, usable_reason = account_usable(config, resources)
+    elif enabled and portable and bundle_account_ready():
+        has_token, usable, usable_reason = True, True, "guarded_kaggle_account"
     else:
         usable, usable_reason = False, ("kaggle_disabled" if not enabled else "no_kaggle_api_token")
 
@@ -414,3 +445,73 @@ def doctor(config: Any) -> dict[str, Any]:
         and out["python_supported"]
     )
     return out
+
+
+MANAGED_BY = "ai-agents-skills"
+KERNEL_WORKDIR = "/kaggle/working"
+MAX_KERNEL_SOURCE_BYTES = 1_000_000
+
+
+def _thin_runner_embedded(
+    job_id: str,
+    round_idx: int,
+    chunk_idx: int,
+    num_chunks: int,
+    zip_b64: str,
+    bundle_digest: str,
+) -> str:
+    """Self-contained Python runner: Kaggle script kernels only ship the code_file.
+
+    Nested bundle/ directories are NOT uploaded by the Kaggle API. Embed the
+    portable job as base64 zip, extract to bundle/, then invoke run.sh.
+    """
+    return (
+        "#!/usr/bin/env python3\n"
+        f"# {MANAGED_BY} kernel runner (embed-zip): job={job_id} round={round_idx} "
+        f"chunk={chunk_idx}/{num_chunks}\n"
+        "import base64, hashlib, io, os, subprocess, sys, zipfile\n"
+        f"os.chdir({KERNEL_WORKDIR!r})\n"
+        f"BUNDLE_ZIP_B64 = {zip_b64!r}\n"
+        "raw = base64.b64decode(BUNDLE_ZIP_B64)\n"
+        f"EXPECTED_BUNDLE_SHA256 = {bundle_digest!r}\n"
+        "if hashlib.sha256(raw).hexdigest() != EXPECTED_BUNDLE_SHA256:\n"
+        "    raise SystemExit('embedded bundle digest mismatch')\n"
+        "if os.path.isdir('bundle'):\n"
+        "    import shutil as _sh; _sh.rmtree('bundle')\n"
+        "os.makedirs('bundle', exist_ok=True)\n"
+        "with zipfile.ZipFile(io.BytesIO(raw)) as zf:\n"
+        "    zf.extractall('bundle')\n"
+        "os.chmod('bundle/run.sh', 0o755)\n"
+        "cores = str(os.cpu_count() or 1)\n"
+        "env = os.environ.copy()\n"
+        f"env['CHUNK_IDX'] = str({chunk_idx})\n"
+        f"env['NUM_CHUNKS'] = str({num_chunks})\n"
+        "env['CORES'] = cores\n"
+        "env['OUT'] = os.path.join(os.getcwd(), 'out')\n"
+        "os.makedirs(env['OUT'], exist_ok=True)\n"
+        "rc = subprocess.call(['bash', 'run.sh'], env=env, cwd='bundle')\n"
+        # Copy unit checkpoints and engine JSON to /kaggle/working/out for fetch
+        "import shutil, pathlib\n"
+        "src = pathlib.Path('bundle/out')\n"
+        "dst = pathlib.Path('out')\n"
+        "dst.mkdir(exist_ok=True)\n"
+        "if src.is_dir():\n"
+        "    for p in src.iterdir():\n"
+        "        if p.is_file():\n"
+        "            shutil.copy2(p, dst / p.name)\n"
+        "sys.exit(rc)\n"
+    )
+
+
+def _kernel_source(bundle: bytes, job_id: str, round_idx: int = 0,
+                   chunk_idx: int = 0, num_chunks: int = 1) -> tuple[bytes, dict[str, int]]:
+    source = _thin_runner_embedded(job_id, round_idx, chunk_idx, num_chunks,
+        base64.b64encode(bundle).decode("ascii"), hashlib.sha256(bundle).hexdigest()).encode("utf-8")
+    size = {"kernel_source_bytes": len(source), "kernel_source_limit_bytes": MAX_KERNEL_SOURCE_BYTES}
+    if len(source) >= MAX_KERNEL_SOURCE_BYTES:
+        raise BundleError(
+            f"generated Python source is {len(source)} bytes; must be less than "
+            f"{MAX_KERNEL_SOURCE_BYTES} bytes. Shrink the job's upload_files: remove unnecessary "
+            "data/build artifacts or supply a smaller explicit input bundle, then review a new dry-run. "
+            "No inputs were dropped and Internet was not enabled.", evidence=size)
+    return source, size

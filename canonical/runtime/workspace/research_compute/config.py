@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_ROUTING_ORDER = ("local", "kaggle", "modal", "hetzner", "gha")
+DEFAULT_ROUTING_ORDER = ("local", "kaggle", "colab", "modal", "hetzner", "gha")
 SUPPORTED_BACKENDS = frozenset(DEFAULT_ROUTING_ORDER)
 
 
@@ -44,6 +44,28 @@ class FunctionMap:
     modal_highmem_cpu: str = "run_highmem_job"
     modal_gpu: str = "run_gpu_job"
     modal_sandbox_experimental: str = "run_sandbox_job"
+
+
+@dataclass
+class ColabConfig:
+    enabled: bool = False
+    gpu_families: list[str] = field(default_factory=lambda: ["T4"])
+    max_wall_seconds: int = 43200
+    max_file_bytes: int = 128 * 1024**2
+    max_result_bytes: int = 1024**3
+    notify_zulip: bool = True
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool or type(self.notify_zulip) is not bool:
+            raise ValueError("colab enabled and notify_zulip must be booleans")
+        if not isinstance(self.gpu_families, list) or not all(
+            isinstance(g, str) and g.isascii() and g.isalnum() for g in self.gpu_families
+        ):
+            raise ValueError("colab.gpu_families must be a list of accelerator names")
+        if any(type(n) is not int or n <= 0 for n in (
+            self.max_wall_seconds, self.max_file_bytes, self.max_result_bytes
+        )):
+            raise ValueError("Colab time and output limits must be positive integers")
 
 
 @dataclass
@@ -140,6 +162,7 @@ class BrokerConfig:
     fanout_gha_startup_seconds: float = 60.0
     functions: FunctionMap = field(default_factory=FunctionMap)
     defaults: BrokerDefaults = field(default_factory=BrokerDefaults)
+    colab: ColabConfig = field(default_factory=ColabConfig)
 
     def state_root(self, workspace_root: Path) -> Path:
         root = Path(self.broker_state_root)
@@ -218,6 +241,7 @@ def load_config(path: Path | None = None) -> BrokerConfig:
         # Preserve malformed values so `doctor` and the planners can return a structured
         # fail-closed diagnostic instead of crashing here during list coercion.
         routing_order=data.get("routing_order", list(DEFAULT_ROUTING_ORDER)),
+        colab=ColabConfig(**data.get("colab", {})),
         gha_enabled=bool(data.get("gha", {}).get("enabled", False)),
         gha_included_minutes=int(data.get("gha", {}).get("included_minutes", 0)),
         gha_repos=dict(data.get("gha", {}).get("repos", {})),

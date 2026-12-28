@@ -175,7 +175,7 @@ eligible native PowerShell contracts, subject to their prerequisites. Native
 PowerShell wrapper checks are separate evidence from temporary installation.
 CMD runtime entrypoints are not published because CMD cannot preserve arbitrary
 argument vectors safely. On Linux and macOS temporary smoke exercises `run_skill.sh`. The default runtime smoke currently covers
-`autonomous-research-loop-runtime`, `axiom-axle-mcp`, `calibre`, `deep-research-workflow`, `docling`, `formal-skeleton-helper`, `get-available-resources`, `graph-verifier`, `hetzner-research-compute`, `kaggle-research-compute`, `lax-formalization`, `lean-explore-mcp`, `lean-formalization-intake`, `lean-strict-verification-gate`, `manim-math-animation`, `modal-research-compute`, `open-math-os`, `opengauss`, `paper-companion`, `remote-bridge`, `research-digest-wrapper`, `scope-consent-runtime`, `self-improving-agent`, `send-email`, `slides-to-video`, `submission-venue-selector`, `url-to-screenshot-runtime`, `venue-ranking-evidence`, `vnthuquan`, `zenodo-artifact`, forcing copy-mode runtime installation in a temporary
+`autonomous-research-loop-runtime`, `axiom-axle-mcp`, `calibre`, `colab-research-compute`, `deep-research-workflow`, `docling`, `formal-skeleton-helper`, `get-available-resources`, `graph-verifier`, `hetzner-research-compute`, `hexagon-submit`, `kaggle-research-compute`, `lax-formalization`, `lean-explore-mcp`, `lean-formalization-intake`, `lean-strict-verification-gate`, `manim-math-animation`, `modal-research-compute`, `open-math-os`, `opengauss`, `paper-companion`, `remote-bridge`, `research-digest-wrapper`, `scope-consent-runtime`, `self-improving-agent`, `send-email`, `slides-to-video`, `submission-venue-selector`, `url-to-screenshot-runtime`, `venue-ranking-evidence`, `vnthuquan`, `zenodo-artifact`, forcing copy-mode runtime installation in a temporary
 root. It requires Python plus any dependencies needed by the selected smoke
 contracts, including `psutil` and `networkx` for the default CI path. Passing
 `--skills` may only select skills that are supported by this runtime-smoke
@@ -189,6 +189,7 @@ Runtime smoke coverage classes are explicit for every runtime-backed skill:
 | `autonomous-research-loop-runtime` | `offline-smoke` | yes | Smoke validates local loop ledger initialization, append, validation, and status without network, package installs, provider CLIs, config writes, or subagent spawning. The headless driver checks additionally require a host that can contain a primary process, and report themselves as skipped where it cannot. |
 | `axiom-axle-mcp` | `offline-smoke` | yes | Smoke validates inert AXLE setup guidance without installing packages or starting services. |
 | `calibre` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
+| `colab-research-compute` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
 | `deep-research-workflow` | `offline-smoke` | yes | Selftest smoke is offline and validates the workflow guard contracts. |
 | `digest-bridge` | `static-only` | no | Digest bridge helpers are covered by static/runtime inventory checks; no generic input digest is shipped for smoke. |
 | `docling` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
@@ -197,6 +198,7 @@ Runtime smoke coverage classes are explicit for every runtime-backed skill:
 | `getscipapers-requester` | `manual-native` | no | External paper retrieval is intentionally manual/network-gated and has no generic offline smoke. |
 | `graph-verifier` | `offline-smoke` | yes | Smoke validates a small local graph fixture and JSON result without network. |
 | `hetzner-research-compute` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
+| `hexagon-submit` | `offline-smoke` | yes | Offline readiness only; no credentials, network, provisioning or publication. |
 | `kaggle-research-compute` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
 | `lax-formalization` | `offline-smoke` | yes | Offline readiness only; no credentials, network, provisioning or publication. |
 | `lean-explore-mcp` | `offline-smoke` | yes | Smoke validates inert LeanExplore MCP setup guidance without installing packages, starting services, or calling live APIs. |

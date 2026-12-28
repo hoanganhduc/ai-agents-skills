@@ -30,7 +30,7 @@
       "requirement": "required for runtime-backed skills and the installer",
       "linux": "Native Python 3.10+ detected from environment override, repo venv, python3, or python.",
       "windows": "Native Python 3.10+ detected from environment override, repo venv, C:\\Python3*, per-user Python installs, Program Files installs, py -3, python.exe, or python.",
-      "used_by": ["installer", "zotero", "calibre", "docling", "get-available-resources", "research-digest-wrapper", "rss-news-digest", "digest-bridge", "tikz-draw", "graph-verifier", "submission-venue-selector", "venue-ranking-evidence", "annotated-review", "modal-research-compute", "hetzner-research-compute", "kaggle-research-compute", "session-logs", "lean-formalization-intake", "lean-explore-mcp", "lean-strict-verification-gate"]
+      "used_by": ["installer", "zotero", "calibre", "docling", "get-available-resources", "research-digest-wrapper", "rss-news-digest", "digest-bridge", "tikz-draw", "graph-verifier", "submission-venue-selector", "venue-ranking-evidence", "annotated-review", "modal-research-compute", "hetzner-research-compute", "kaggle-research-compute", "colab-research-compute", "hexagon-submit", "session-logs", "lean-formalization-intake", "lean-explore-mcp", "lean-strict-verification-gate"]
     },
     "bash-or-posix-shell": {
       "display_name": "Bash or POSIX-compatible shell",
@@ -551,6 +551,14 @@
     "hetzner": {
       "description": "Hetzner Cloud API token from a dedicated least-privilege project is configured outside this repo and read from the HCLOUD_TOKEN environment variable at runtime; it is never written to argv, logs, an hcloud context file, or a provisioned server.",
       "used_by": ["hetzner-research-compute"]
+    },
+    "hexagon": {
+      "description": "A Hexagon account with ORCID and a dedicated submissions:write bearer credential is required for private drafts and final deposits. Offline validation works without it.",
+      "used_by": ["hexagon-submit"]
+    },
+    "colab": {
+      "description": "Personal Colab requires a Google Cloud quota project with the Colab API enabled, a desktop OAuth client, a private user refresh token and a Linux user service. Setup and live runs require separate user action.",
+      "used_by": ["colab-research-compute"]
     },
     "kaggle": {
       "description": "The new single Kaggle API token is configured outside this repo and projected through the guarded KAGGLE_API_TOKEN environment variable at runtime; kagglehub validates it and the kaggle CLI authenticates kernel ops with it. It is never pathname-read, written to argv, logs, a legacy kaggle.json, or a kernel, and the legacy KAGGLE_USERNAME + KAGGLE_KEY pair is not used. ToS: use for modest, legitimate research workloads only.",

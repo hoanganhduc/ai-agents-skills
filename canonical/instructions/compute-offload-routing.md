@@ -3,7 +3,7 @@
 Umbrella router guidance for heavy compute. The `research_compute` broker chooses a backend
 by available resources and safety gates. Its recommended default priority is:
 
-> **local > Kaggle > Modal > Hetzner > GitHub Actions**
+> **local > Kaggle > Colab > Modal > Hetzner > GitHub Actions**
 
 Kaggle sits right behind local as the broker's **free CPU** lane. Live Kaggle
 submission is limited to one-unit CPU bundles; GPU and multi-run remain
@@ -72,6 +72,7 @@ wrong hardware.
 | Manifest | Resource block key | Read by |
 |---|---|---|
 | Broker job (`plan`, `fanout-plan`, `submit`) | top-level **`constraints`** | `research_compute/planner.py` |
+| Colab bundle `manifest.json` | Flat Kaggle fields, one unit, declared `output_files` | `colab_driver.py` |
 | Kaggle bundle `manifest.json` | flat top level: `cores`, `memory_mb`, `total_units`, `checkpoint_glob` | `kaggle_driver.py` |
 
 A rejection carries the `unknown_manifest_key` risk flag. Fix the manifest and
@@ -85,6 +86,7 @@ below are the shape of the comparison, not a substitute for reading them.
 
 | Lane | Per unit | Parallel units | Aggregate | Cost |
 |---|---|---|---|---|
+| Colab CPU or GPU | Eligible runtime spec and pre-upload hardware check | 1 | Dedicated runtime | Compute-unit use requires explicit approval |
 | Kaggle CPU | Configured `kernel_cores`, `kernel_ram_gb`, `session_hours` estimates | 1 live CPU unit; configured `concurrency` is planning-only | One kernel live; aggregate fan-out is planning-only | free CPU model; provider limits require qualification |
 | Modal `run_cpu_job` | `cpu=4.0`, `memory=8192` | per-call | 4 vCPU / 8 GB | paid |
 | Modal `run_highmem_job` | `cpu=16.0`, `memory=65536` | per-call | 16 vCPU / 64 GB | paid |
@@ -115,9 +117,10 @@ only control is the worker count.
 
 1. **local** -- chosen only when the self-preservation projection proves it stays safe for the whole run.
 2. **Kaggle** -- the first offload tier for free CPU batch work that fits one configured kernel's RAM/session estimates. Live submission requires a reviewed one-unit CPU bundle, matching owner and bundle SHA-256, and a qualified POSIX controller. The guarded `KAGGLE_API_TOKEN` projection and account checks establish host readiness, not a guaranteed provider allocation. GPU and multi-run remain disabled even when a plan reports them as feasible.
-3. **Modal** -- the next offload tier: remote CPU, high-memory CPU, or GPU, when the host has authenticated Modal API liveness and the job estimate is within the configured per-job USD cap. Modal is the paid on-demand GPU workhorse (see GPU policy below).
-4. **Hetzner** -- the next offload tier after Modal, for CPU / high-memory work, when `HCLOUD_TOKEN` is present and the budget allows. A disposable server runs the portable bundle at full cores, then is destroyed. Hetzner Cloud has no on-demand GPU, so GPU-requested jobs skip it (see GPU policy below).
-5. **GitHub Actions** -- the last automatic lane: a private research repo's own committed experiment code, budget-gated on included minutes, proportionate, never a general compute pool.
+3. **Colab** handles a portable `--bundle` on a personal account when enabled on a Linux controller. Follow `colab-research-compute/SKILL.md` for per-job review of account, network access, potential compute-unit charges and dedicated VM cleanup. A hard network isolation policy excludes this lane.
+4. **Modal** -- the next offload tier: remote CPU, high-memory CPU, or GPU, when the host has authenticated Modal API liveness and the job estimate is within the configured per-job USD cap. Modal is the paid on-demand GPU workhorse (see GPU policy below).
+5. **Hetzner** -- the next offload tier after Modal, for CPU / high-memory work, when `HCLOUD_TOKEN` is present and the budget allows. A disposable server runs the portable bundle at full cores, then is destroyed. Hetzner Cloud has no on-demand GPU, so GPU-requested jobs skip it (see GPU policy below).
+6. **GitHub Actions** -- the last automatic lane: a private research repo's own committed experiment code, budget-gated on included minutes, proportionate, never a general compute pool.
 
 
 ## User-requested compute resources (strict allowlist)
@@ -165,6 +168,8 @@ lane, so GPU routing is cheapest-first by the same priority as CPU routing:
 - **Kaggle** -- modeled as a free GPU lane within a self-imposed weekly cap for
   planning only. Live GPU push is refused pending atomic reservation; a passing
   GPU plan is not dispatch readiness.
+- **Colab** can run a portable GPU bundle if the configured GPU is eligible.
+  The controller checks the allocated accelerator before sending the job.
 - **Modal** -- always GPU-capable; the paid on-demand GPU destination.
 - **Hetzner** -- never: Hetzner Cloud has no on-demand GPU, so a GPU job always skips it.
 - **GitHub Actions** -- GPU only via paid "larger runners" (Team/Enterprise; not free minutes,
@@ -179,7 +184,7 @@ Applicable per-lane budgets still bind.
 
 ## Multi-backend parallel fan-out (v2)
 
-**Kaggle participation is planning-only.** The scheduler can model Kaggle chunks,
+Colab supports a single unit and is excluded from fan-out. **Kaggle participation is planning-only.** The scheduler can model Kaggle chunks,
 but the Kaggle driver refuses live multi-run and GPU execution. The design below
 does not authorize dispatch or establish recovery for those shapes.
 

@@ -927,6 +927,8 @@ def plan_fanout(
             f"Unsupported policy.backend '{backend_override}'.",
             "invalid_backend_override",
         )
+    if backend_override == "colab" or backends_allowlist == ["colab"]:
+        return rejected("Colab runs one portable bundle on one runtime.", "colab_fanout_unsupported")
     if backend_override and backend_override != "local" and not allow_remote:
         return rejected(
             f"policy.backend='{backend_override}' conflicts with allow_remote=false.",

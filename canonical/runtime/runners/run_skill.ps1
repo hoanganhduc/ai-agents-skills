@@ -86,7 +86,8 @@ $pointerNames = @(
     "AAS_FILE_DELIVERY_SECRETS_FILE",
     "REMOTE_BRIDGE_SECRETS_FILE",
     "SEND_EMAIL_SECRETS_FILE",
-    "AAS_OPENMATH_SECRETS_FILE"
+    "AAS_OPENMATH_SECRETS_FILE",
+    "AAS_HEXAGON_SECRETS_FILE"
 )
 $pointerValues = @{}
 foreach ($name in $pointerNames) {
@@ -143,7 +144,7 @@ $ambientSecretKeys = @(
     "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN",
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY", "XAI_API_KEY",
     "GROK_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY", "OPENCODE_API_KEY",
-    "GH_TOKEN", "GITHUB_TOKEN", "OPENMATH_API_KEY", "OPENMATH_PLATFORM_KEY",
+    "GH_TOKEN", "GITHUB_TOKEN", "HEXAGON_SUBMISSION_TOKEN", "OPENMATH_API_KEY", "OPENMATH_PLATFORM_KEY",
     "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
     "GROQ_API_KEY", "TOGETHER_API_KEY", "OPENROUTER_API_KEY"
 )
@@ -179,6 +180,9 @@ $flatContracts = @{
         Pointer = "AAS_CALIBRE_SECRETS_FILE"; Format = "json"; Keys = @(
             "GDRIVE_CREDENTIALS", "CALIBRE_GDRIVE_FOLDER_ID"
         )
+    }
+    "skills\hexagon-submit\run_hexagon_submit.ps1" = @{
+        Pointer = "AAS_HEXAGON_SECRETS_FILE"; Format = "env"; Keys = @("HEXAGON_SUBMISSION_TOKEN")
     }
     "skills\open-math-os\run_open_math_os.ps1" = @{
         Pointer = "AAS_OPENMATH_SECRETS_FILE"; Format = "env"; Keys = @("OPENMATH_API_KEY")
@@ -241,6 +245,7 @@ if ($flatContracts.ContainsKey($normalizedLower)) {
 } elseif ($normalizedLower -in @(
     "skills\modal-research-compute\run_modal_research_compute.ps1",
     "skills\modal-research-compute\modal_research_compute.py",
+    "skills\colab-research-compute\run_colab_research_compute.ps1",
     "skills\kaggle-research-compute\run_kaggle_research_compute.ps1",
     "skills\kaggle-research-compute\kaggle_research_compute.py",
     "skills\hetzner-research-compute\run_hetzner_research_compute.ps1",

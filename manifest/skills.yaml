@@ -1396,6 +1396,38 @@
         "offline-smoke"
       ]
     },
+    "colab-research-compute": {
+      "description": "Plan and run a reviewed single-unit CPU or GPU research bundle on personal Google Colab through the Linux broker, with per-job consent, verified downloads and Zulip delivery status.",
+      "profiles": [
+        "full-research"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "codewhale",
+        "copilot",
+        "opencode",
+        "antigravity",
+        "grok",
+        "kimi",
+        "chatgpt-local-coder"
+      ],
+      "required_dependencies": [
+        "python-runtime"
+      ],
+      "optional_dependencies": [],
+      "optional_capabilities": [
+        "remote-cpu",
+        "remote-gpu"
+      ],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible",
+        "offline-smoke"
+      ]
+    },
     "kaggle-research-compute": {
       "description": "Use when a research or engineering task needs automatic heavy-compute routing to free Kaggle Kernels through the local broker, with exact-version CPU push, poll and fetch, explicit Internet policy, and resumable host evidence; live GPU and multi-run remain disabled.",
       "profiles": [
@@ -1925,6 +1957,37 @@
         "lax-paper-artifact",
         "lax-paper-workflow"
       ],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible",
+        "offline-smoke"
+      ]
+    },
+    "hexagon-submit": {
+      "description": "Prepare, validate and submit mathematical works to Hexagon Math through its official API, with resumable TeX or ZIP uploads, preview and explicit approval before submission.",
+      "profiles": [
+        "formal-research",
+        "formal-research-remote",
+        "full-research"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "codewhale",
+        "copilot",
+        "opencode",
+        "antigravity",
+        "grok",
+        "kimi",
+        "chatgpt-local-coder"
+      ],
+      "required_dependencies": [
+        "python-runtime"
+      ],
+      "optional_dependencies": [],
+      "optional_capabilities": [],
       "verification": [
         "file-exists",
         "metadata-valid",

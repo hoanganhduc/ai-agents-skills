@@ -12,12 +12,13 @@ zotero_pointer="${AAS_ZOTERO_SECRETS_FILE:-}"
 delivery_pointer="${AAS_FILE_DELIVERY_SECRETS_FILE:-}"
 remote_pointer="${REMOTE_BRIDGE_SECRETS_FILE:-}"
 email_pointer="${SEND_EMAIL_SECRETS_FILE:-}"
+hexagon_pointer="${AAS_HEXAGON_SECRETS_FILE:-}"
 openmath_pointer="${AAS_OPENMATH_SECRETS_FILE:-}"
 unset AAS_SECRETS_FILE OPENCLAW_SECRETS_FILE AAS_SKILL_SECRETS_FILE
 unset AAS_COMPUTE_SECRETS_FILE AAS_PROVIDER_SECRETS_FILE
 unset AAS_CALIBRE_SECRETS_FILE AAS_ZOTERO_SECRETS_FILE
 unset AAS_FILE_DELIVERY_SECRETS_FILE REMOTE_BRIDGE_SECRETS_FILE SEND_EMAIL_SECRETS_FILE
-unset AAS_OPENMATH_SECRETS_FILE
+unset AAS_OPENMATH_SECRETS_FILE AAS_HEXAGON_SECRETS_FILE
 
 # The loader keeps no email-bearing variable, so capture their values here,
 # with builtins and after the pointers are gone. Only the open-math-os branch
@@ -52,7 +53,7 @@ ambient_secret_keys=(
   CLAUDE_API_KEY CLAUDE_CODE_OAUTH_TOKEN COPILOT_GITHUB_TOKEN COPILOT_PROVIDER_API_KEY
   COPILOT_PROVIDER_BEARER_TOKEN GEMINI_API_KEY GOOGLE_API_KEY DEEPSEEK_API_KEY XAI_API_KEY
   GROK_API_KEY KIMI_API_KEY MOONSHOT_API_KEY OPENCODE_API_KEY GH_TOKEN GITHUB_TOKEN
-  OPENMATH_API_KEY OPENMATH_PLATFORM_KEY OPENCODE_SERVER_PASSWORD OPENCODE_SERVER_USERNAME
+  HEXAGON_SUBMISSION_TOKEN OPENMATH_API_KEY OPENMATH_PLATFORM_KEY OPENCODE_SERVER_PASSWORD OPENCODE_SERVER_USERNAME
   GROQ_API_KEY TOGETHER_API_KEY OPENROUTER_API_KEY
 )
 for key in "${ambient_secret_keys[@]}"; do
@@ -220,6 +221,12 @@ case "$command_rel" in
     [ -n "$skill_pointer" ] && export AAS_SKILL_SECRETS_FILE="$skill_pointer"
     select_flat_projection AAS_SKILL_SECRETS_FILE env SEMANTIC_SCHOLAR_API_KEY UNPAYWALL_EMAIL
     ;;
+  skills/hexagon-submit/run_hexagon_submit.sh)
+    credential_contract=1
+    hexagon_pointer="$(default_private_projection "$hexagon_pointer" hexagon.env)"
+    [ -n "$hexagon_pointer" ] && export AAS_HEXAGON_SECRETS_FILE="$hexagon_pointer"
+    select_flat_projection AAS_HEXAGON_SECRETS_FILE env HEXAGON_SUBMISSION_TOKEN
+    ;;
   skills/open-math-os/run_open_math_os.sh)
     credential_contract=1
     openmath_pointer="$(default_private_projection "$openmath_pointer" openmath.env)"
@@ -276,6 +283,16 @@ case "$command_rel" in
     ;;
   skills/zotero/send_telegram.sh|skills/zotero/send_queue_worker.sh|skills/zotero/send_queue.py)
     credential_contract=1
+    ;;
+  skills/colab-research-compute/run_colab_research_compute.sh)
+    # OAuth stays in controller-owned files. The pointer is only for the
+    # existing Kaggle launcher when the portable planner reaches that lane.
+    credential_contract=1
+    uses_compute_workspace=1
+    [ -n "$compute_pointer" ] && export AAS_COMPUTE_SECRETS_FILE="$compute_pointer"
+    projection_pointer_env=AAS_COMPUTE_SECRETS_FILE
+    projection_retain_pointer=1
+    projection_retain_env+=(AAS_AUTOLOOP_COMPUTE_WORKSPACE XDG_RUNTIME_DIR)
     ;;
   skills/modal-research-compute/run_modal_research_compute.sh|skills/kaggle-research-compute/run_kaggle_research_compute.sh|skills/hetzner-research-compute/run_hetzner_research_compute.sh|skills/hetzner-research-compute/run_hetzner_reaper.sh)
     credential_contract=1

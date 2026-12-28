@@ -12,13 +12,13 @@ default_archive_backend = "local"
 # Automatic backend order. The planner takes the first feasible, within-budget
 # backend. A custom order must keep "local" exactly once and first; the supported
 # remote lanes may then be reordered or omitted, but not duplicated. Naming a backend
-# in a job's policy ("local"|"kaggle"|"modal"|"hetzner"|"gha") overrides the order.
+# in a job's policy ("local"|"kaggle"|"colab"|"modal"|"hetzner"|"gha") overrides the order.
 # `doctor` warns on deviations and identifies invalid orders; automatic planning
 # rejects an invalid order rather than falling open to an unlisted lane.
 # Kaggle sits right behind local: its CPU compute is free and does NOT consume the
 # GPU quota, so a CPU job that fits Kaggle's constraints is preferred over the
 # paid/quota'd lanes (Modal, Hetzner, GHA).
-routing_order = ["local", "kaggle", "modal", "hetzner", "gha"]
+routing_order = ["local", "kaggle", "colab", "modal", "hetzner", "gha"]
 
 # Per-job user allowlist (strict): set on the job, not here.
 #   policy.backends = ["kaggle", "hetzner"]   # only these lanes; no silent local/modal fallthrough
@@ -30,7 +30,7 @@ routing_order = ["local", "kaggle", "modal", "hetzner", "gha"]
 # OR the job explicitly requests it (policy.gpu / constraints.gpu) -- an explicit
 # request ALWAYS wins, even if auto-detection says CPU. A GPU-requested job walks
 # routing_order for the first GPU-capable + available lane: local (only if the box
-# has a GPU) -> Kaggle (free GPU under the weekly GPU-hour self-cap) -> Modal (paid
+# has a GPU) -> Kaggle (planning only) -> Colab (approved bundles) -> Modal (paid
 # on-demand GPU workhorse); Hetzner has no on-demand GPU and is skipped; GitHub
 # Actions GPU is opt-in ([gha].gpu_enabled, off).
 # Optional Modal monthly spend cap (USD). 0 = rely on per_job_cost_cap_usd only.
@@ -211,3 +211,13 @@ kaggle_startup_seconds = 300.0    # Kaggle kernels queue/start latency
 modal_startup_seconds = 45.0
 hetzner_startup_seconds = 180.0   # provision + boot latency
 gha_startup_seconds = 60.0        # Actions runner queue latency
+
+# Personal Google Colab. A Google OAuth login and a running Ubuntu controller
+# are required. No runtime is allocated by discovery or by an offline smoke.
+[colab]
+enabled = false
+gpu_families = ["T4"]
+max_wall_seconds = 43200
+max_file_bytes = 134217728
+max_result_bytes = 1073741824
+notify_zulip = true

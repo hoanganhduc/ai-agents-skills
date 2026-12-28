@@ -587,7 +587,7 @@ class KaggleConfigAndProbeTests(unittest.TestCase):
 
     def test_config_default_routing_order_kaggle_second(self) -> None:
         self.assertEqual(rc_config.BrokerConfig.__dataclass_fields__["routing_order"].default_factory(),
-                         ["local", "kaggle", "modal", "hetzner", "gha"])
+                         ["local", "kaggle", "colab", "modal", "hetzner", "gha"])
 
     def _cfg(self, tmp: Path):
         return _config(tmp)
@@ -1213,7 +1213,7 @@ class KaggleDriverTests(unittest.TestCase):
             # Non-ASCII text catches character counting in place of UTF-8 bytes.
             source = "é" * (size // 2) + "x" * (size % 2)
             with self.subTest(size=size), mock.patch.object(
-                    kaggle_driver, "_thin_runner_embedded", return_value=source):
+                    kaggle_backend, "_thin_runner_embedded", return_value=source):
                 if size >= 1_000_000:
                     with self.assertRaises(kaggle_driver.KaggleDriverError):
                         kaggle_driver.push(job_dir=bundle, config=self.config, dry_run=True)

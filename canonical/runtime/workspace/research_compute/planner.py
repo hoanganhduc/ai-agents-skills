@@ -6,7 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 from typing import Any
 
-from . import github_actions_backend, hetzner_backend, kaggle_backend, modal_backend
+from . import colab_backend, github_actions_backend, hetzner_backend, kaggle_backend, modal_backend
 from .config import DEFAULT_ROUTING_ORDER, SUPPORTED_BACKENDS, routing_order_error
 from .state import validate_job_id
 
@@ -331,7 +331,7 @@ def modal_trail_reason(liveness_reason: Any, fit_reason: Any, adequate: bool) ->
 
 def select_remote_lane(*, order: list[str], modal_decision: str, gpu_signal: bool,
                        hz: Any, hz_in_order: bool,
-                       kg: Any = None, kg_in_order: bool = False,
+                       kg: Any = None, kg_in_order: bool = False, colab: Any = None,
                        modal_ok: Any, modal_fit: Any = None,
                        gha_ok: Any) -> tuple[str | None, str | None, list[dict[str, Any]]]:
     """Order-driven cascade over routing_order for the first AVAILABLE + ADEQUATE REMOTE
@@ -355,6 +355,11 @@ def select_remote_lane(*, order: list[str], modal_decision: str, gpu_signal: boo
             trail.append({"backend": "kaggle", "available": available, "adequate": adequate, "reason": reason})
             if available and adequate:
                 return "kaggle", "kaggle", trail
+        elif backend == "colab" and colab is not None:
+            result = colab()
+            trail.append({k: result[k] for k in ("backend", "available", "adequate", "reason")})
+            if result["available"] and result["adequate"]:
+                return "colab_cpu", "colab", trail
         elif backend == "modal":
             ok, reason = modal_ok() if callable(modal_ok) else modal_ok
             adequate, fit_reason = modal_capacity_check(modal_fit, modal_decision)
@@ -383,13 +388,13 @@ def select_remote_lane(*, order: list[str], modal_decision: str, gpu_signal: boo
 
 
 def select_gpu_lane(*, order: list[str], local_gpu: bool, config: Any,
-                    kg: Any = None, kg_in_order: bool = False,
+                    kg: Any = None, kg_in_order: bool = False, colab: Any = None,
                     modal_ok: Any, modal_fit: Any = None,
                     gha_ok: Any) -> tuple[str | None, str | None, list[dict[str, Any]]]:
     """Order-driven cascade over routing_order for the first GPU-CAPABLE + AVAILABLE lane
     (plan §5.1). A GPU-requested job (auto-signalled OR explicitly requested) must land on a
     GPU-capable lane; the walk follows `order`, so it stays correct if the priority is
-    reordered, and it is cheapest-GPU-first by construction (local -> Kaggle -> Modal by
+    reordered, and it is cheapest-GPU-first by construction (local -> Kaggle -> Colab -> Modal by
     default).
 
     Per-lane GPU capability (grounded, verified 2026):
@@ -433,6 +438,11 @@ def select_gpu_lane(*, order: list[str], local_gpu: bool, config: Any,
                           "adequate": adequate, "reason": str(kg_result.get("reason", ""))})
             if available and adequate:
                 return "kaggle_gpu", "kaggle", trail
+        elif backend == "colab" and colab is not None:
+            result = colab()
+            trail.append({"gpu_capable": True, **{k: result[k] for k in ("backend", "available", "adequate", "reason")}})
+            if result["available"] and result["adequate"]:
+                return "colab_gpu", "colab", trail
         elif backend == "modal":
             ok, reason = modal_ok() if callable(modal_ok) else modal_ok
             adequate, fit_reason = modal_capacity_check(modal_fit, "modal_gpu")
@@ -469,6 +479,7 @@ def plan_job(
     resources: dict[str, Any] | None = None,
     modal_ready: bool = False,
     state_root: Any = None,
+    bundle: Any = None,
 ) -> dict[str, Any]:
     task_family = str(job.get("task_family", "") or "").lower()
     task_type = str(job.get("task_type", "") or "").lower()
@@ -938,7 +949,7 @@ def plan_job(
         decision = "local_cpu"
         reasoning.append("The job does not exceed the current remote-offload thresholds.")
 
-    # --- unified router: routing_order local > kaggle > modal > hetzner > gha, with the
+    # --- unified router: routing_order local > kaggle > colab > modal > hetzner > gha, with the
     # local self-preservation veto (plan §5). The CPU remote-offload branches below walk
     # routing_order through the order-driven `select_remote_lane` cascade, and GPU-requested
     # jobs walk it through `select_gpu_lane` (plan §5.1), so the priority stays correct if
@@ -1149,13 +1160,31 @@ def plan_job(
             hz_loaded = True
         return hz
 
+    def get_colab() -> dict[str, Any]:
+        if not colab_info:
+            colab_info.update(colab_backend.probe(config, estimate, bundle))
+        return colab_info
+
+    colab_info: dict[str, Any] = {}
+
     def get_kaggle() -> dict[str, Any]:
         nonlocal kg, kg_loaded
+        # The legacy JSON planner can estimate GPU and multi-run work. A bundle
+        # chooses a real driver, so a planning-only GPU must not win this walk.
+        if bundle is not None:
+            reason = bundle.kaggle_barrier(config, gpu_requested)
+            if reason:
+                kg = {"available": False, "adequate": False, "reason": reason}
+                return kg
         if not kg_loaded:
             if backend_override == "kaggle" or (automatic_routing and kaggle_in_order):
                 kg = kaggle_backend.probe(
-                    estimate, config=config, resources=resources, state_root=state_root
+                    estimate, config=config, resources=resources, state_root=state_root,
+                    **({"portable": True} if bundle is not None else {}),
                 )
+                if bundle is not None and (kg.get("est_kernels", 1) > 1
+                                           or estimate["parallelism"] > kaggle_backend.kernel_cores(config)):
+                    kg.update(adequate=False, reason="kaggle_single_kernel_capacity_exceeded")
             kg_loaded = True
         return kg
 
@@ -1202,6 +1231,15 @@ def plan_job(
             "within_weekly_gpu_cap": kg.get("within_gpu_cap"),
         })
 
+    def _attach_colab() -> None:
+        routing_extra.update({"backend": "colab", "gpu": gpu_requested, "budget_unit": "compute_units",
+                              "estimated_compute_units": colab_info["forecast"]["estimated_compute_units"],
+                              "forecast": colab_info["forecast"], "within_auto_approve": False,
+                              "runtime_spec": colab_info["runtime_spec"], "tier": colab_info["tier"],
+                              "owner": colab_info["owner"], "project": colab_info["project"],
+                              "timeout_sec": colab_info["timeout_sec"]})
+        reasoning.append("Colab requires per-bundle approval for network access and possible compute-unit usage.")
+
     def _apply_lane(chosen: str | None, backend_name: str | None, *, context: str) -> bool:
         """Commit the cascade's chosen lane to `decision` + reasoning. Returns whether a
         lane was chosen."""
@@ -1209,7 +1247,9 @@ def plan_job(
         if chosen is None:
             return False
         decision = chosen
-        if backend_name == "kaggle":
+        if backend_name == "colab":
+            _attach_colab()
+        elif backend_name == "kaggle":
             _attach_kaggle()
             reasoning.append(f"{context}: offloading free CPU work to Kaggle.")
         elif backend_name == "hetzner":
@@ -1221,7 +1261,17 @@ def plan_job(
             reasoning.append(f"{context}: routing to GitHub Actions.")
         return True
 
-    if backend_override == "kaggle":
+    if backend_override == "colab":
+        candidate = get_colab()
+        routing_trail.append({k: candidate[k] for k in ("backend", "available", "adequate", "reason")})
+        if candidate["available"] and candidate["adequate"]:
+            decision = "colab_gpu" if gpu_requested else "colab_cpu"
+            _attach_colab()
+        else:
+            decision = "rejected"
+            risk_flags.append("colab_unavailable")
+            reasoning.append(f"Explicit Colab unavailable: {candidate['reason']}.")
+    elif backend_override == "kaggle":
         kg = get_kaggle()
         routing_trail.append({"backend": "kaggle", "available": kg["available"],
                               "adequate": kg["adequate"], "reason": kg["reason"]})
@@ -1290,7 +1340,7 @@ def plan_job(
         # cascade.
         chosen, backend_name, gpu_trail = select_gpu_lane(
             order=order, local_gpu=bool(local_gpu_count), config=config,
-            kg=get_kaggle, kg_in_order=kaggle_in_order,
+            kg=get_kaggle, kg_in_order=kaggle_in_order, colab=get_colab,
             modal_ok=get_modal, modal_fit=modal_fit, gha_ok=gha_ok)
         routing_trail.extend(gpu_trail)
         if chosen is None:
@@ -1305,12 +1355,15 @@ def plan_job(
                 risk_flags.append("no_gpu_lane_available")
                 reasoning.append("GPU was requested but no GPU-capable lane is available: the "
                                  "local box has no GPU, Kaggle is unavailable or its weekly GPU-hour "
-                                 "cap is exhausted, Modal is unavailable, Hetzner has no on-demand "
+                                 "cap is exhausted, Colab and Modal are unavailable, Hetzner has no on-demand "
                                  "GPU, and GitHub Actions GPU is disabled.")
         elif backend_name == "local":
             decision = chosen
             routing_extra.update({"backend": "local", "gpu": True})
             reasoning.append("GPU routing: the local box has a GPU; running local-GPU.")
+        elif backend_name == "colab":
+            decision = chosen
+            _attach_colab()
         elif backend_name == "kaggle":
             decision = chosen
             _attach_kaggle()
@@ -1335,7 +1388,7 @@ def plan_job(
             chosen, backend_name, cascade_trail = select_remote_lane(
                 order=order, modal_decision=modal_decision, gpu_signal=gpu_requested,
                 hz=get_hetzner, hz_in_order=hetzner_in_order,
-                kg=get_kaggle, kg_in_order=kaggle_in_order,
+                kg=get_kaggle, kg_in_order=kaggle_in_order, colab=get_colab,
                 modal_ok=get_modal, modal_fit=modal_fit, gha_ok=gha_ok)
             routing_trail.extend(cascade_trail)
             fell = _apply_lane(chosen, backend_name, context="User compute allowlist")
@@ -1369,7 +1422,7 @@ def plan_job(
                 chosen, backend_name, cascade_trail = select_remote_lane(
                     order=order, modal_decision=modal_decision, gpu_signal=gpu_requested,
                     hz=get_hetzner, hz_in_order=hetzner_in_order,
-                    kg=get_kaggle, kg_in_order=kaggle_in_order,
+                    kg=get_kaggle, kg_in_order=kaggle_in_order, colab=get_colab,
                     modal_ok=get_modal, modal_fit=modal_fit, gha_ok=gha_ok)
                 routing_trail.extend(cascade_trail)
                 fell = _apply_lane(chosen, backend_name,
@@ -1406,10 +1459,13 @@ def plan_job(
         chosen, backend_name, cascade_trail = select_remote_lane(
             order=order, modal_decision=decision, gpu_signal=gpu_requested,
             hz=get_hetzner, hz_in_order=hetzner_in_order,
-            kg=get_kaggle, kg_in_order=kaggle_in_order,
+            kg=get_kaggle, kg_in_order=kaggle_in_order, colab=get_colab,
             modal_ok=get_modal, modal_fit=modal_fit, gha_ok=gha_ok)
         routing_trail.extend(cascade_trail)
-        if backend_name == "kaggle":
+        if backend_name == "colab":
+            decision = chosen
+            _attach_colab()
+        elif backend_name == "kaggle":
             decision = "kaggle"
             _attach_kaggle()
             reasoning.append(
@@ -1494,7 +1550,8 @@ def plan_job(
         estimated_cost_usd=estimated_cost_usd,
         estimated_runtime_sec=estimated_runtime_sec,
         risk_flags=risk_flags,
-        required_policy_exceptions=[],
+        required_policy_exceptions=(["network_capable_runtime", "compute_units_unknown"]
+                                    if decision.startswith("colab_") else []),
         reasoning_summary=" ".join(reasoning),
         extra=routing_extra,
     )
@@ -1516,7 +1573,7 @@ def finalize_plan(
         "accepted": accepted,
         "decision": decision,
         "execution_primitive": execution_primitive,
-        "estimated_cost_usd": round(estimated_cost_usd, 4),
+        "estimated_cost_usd": None if decision.startswith("colab_") else round(estimated_cost_usd, 4),
         "estimated_runtime_sec": estimated_runtime_sec,
         "risk_flags": risk_flags,
         "required_policy_exceptions": required_policy_exceptions,

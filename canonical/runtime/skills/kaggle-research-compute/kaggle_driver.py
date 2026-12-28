@@ -37,7 +37,6 @@ commands with nothing submitted. ToS: the build and its tests make NO live Kaggl
 from __future__ import annotations
 
 import argparse
-import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -50,34 +49,27 @@ import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from research_compute import kaggle_backend
+from research_compute.portable_bundle import (
+    BundleError as KaggleDriverError, _read_manifest, _total_units, _zip_job_bytes,
+    output_allowlist, verify_fetched_output,
+)
 from research_compute.config import default_config_path, load_config, workspace_root
 
-MANAGED_BY = "ai-agents-skills"
-KERNEL_WORKDIR = "/kaggle/working"
+from research_compute.kaggle_backend import (
+    MANAGED_BY, MAX_KERNEL_SOURCE_BYTES, _kernel_source,
+)
 # A kernel's cumulative resume surface fetched back here; each completed work unit lands as a
 # checkpoint file so a re-pushed kernel can skip it (resume).
 DEFAULT_CHECKPOINT_GLOB = "unit-*.json"
 MAX_FETCH_FILES = 10_000
 MAX_FETCH_BYTES = 1024 * 1024 * 1024
-MAX_BUNDLE_FILES = 256
-MAX_BUNDLE_BYTES = 16 * 1024 * 1024
-# Provider requires source strictly below 1 MB; use the conservative decimal bound.
-MAX_KERNEL_SOURCE_BYTES = 1_000_000
 SAFE_OUTPUT_PATTERN = r"^out/(?:unit-[0-9]{4,8}\.json|result\.json)\Z"
 SAFE_OUTPUT_BASENAME_PATTERN = r"^(?:unit-[0-9]{4,8}\.json|result\.json)\Z"
-DENIED_UPLOAD_NAMES = frozenset({".env", "kaggle.json"})
-DENIED_UPLOAD_SUFFIXES = frozenset({".key", ".pem", ".p12", ".pfx"})
-
-
-class KaggleDriverError(RuntimeError):
-    def __init__(self, message: str, *, evidence: dict[str, Any] | None = None):
-        super().__init__(message)
-        self.evidence = evidence or {}
 
 
 def internet_policy(manifest: dict[str, Any], config: Any) -> bool:
@@ -505,13 +497,6 @@ def dataset_ref(job_id: str, *, username: str | None = None) -> str:
     return f"{user}/{dataset_slug(job_id)}"
 
 
-def _read_manifest(job_dir: str | Path) -> dict[str, Any]:
-    path = Path(job_dir).expanduser() / "manifest.json"
-    if not path.is_file():
-        raise KaggleDriverError(f"job bundle manifest not found: {path}")
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def estimate_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     """Backend-agnostic estimate read from the portable job bundle manifest."""
     core_hours = manifest.get("core_hours") or manifest.get("est_core_hours") or 0.0
@@ -531,109 +516,8 @@ def estimate_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _total_units(manifest: dict[str, Any]) -> int:
-    """Total resumable work units the job splits into. A checkpoint file per completed unit is
-    fetched back, so the loop finishes when every unit has a checkpoint. Defaults to 1."""
-    return max(1, int(manifest.get("total_units") or manifest.get("chunks") or 1))
-
-
 def _checkpoint_glob(manifest: dict[str, Any]) -> str:
     return str(manifest.get("checkpoint_glob") or DEFAULT_CHECKPOINT_GLOB)
-
-
-def _upload_relpaths(manifest: dict[str, Any]) -> list[PurePosixPath]:
-    raw = manifest.get("upload_files")
-    if not isinstance(raw, list) or not raw:
-        raise KaggleDriverError("manifest.upload_files must be a non-empty explicit allowlist")
-    paths: list[PurePosixPath] = []
-    seen: set[str] = set()
-    for value in raw:
-        if not isinstance(value, str) or not value:
-            raise KaggleDriverError("manifest.upload_files entries must be non-empty strings")
-        rel = PurePosixPath(value)
-        lower_name = rel.name.lower()
-        if (
-            rel.is_absolute()
-            or len(rel.parts) == 0
-            or any(part in {"", ".", ".."} for part in rel.parts)
-            or "\\" in value
-            or ":" in value
-            or rel.parts[0] == "out"
-            or "__pycache__" in rel.parts
-            or lower_name in DENIED_UPLOAD_NAMES
-            or PurePosixPath(lower_name).suffix in DENIED_UPLOAD_SUFFIXES
-            or any(marker in lower_name for marker in ("secret", "token", "credential"))
-        ):
-            raise KaggleDriverError(f"unsafe upload_files entry: {value!r}")
-        normalized = rel.as_posix()
-        if normalized in seen:
-            raise KaggleDriverError(f"duplicate upload_files entry: {value!r}")
-        seen.add(normalized)
-        paths.append(rel)
-    required = {"manifest.json", "run.sh"}
-    if not required.issubset(seen):
-        raise KaggleDriverError("manifest.upload_files must include manifest.json and run.sh")
-    if len(paths) > MAX_BUNDLE_FILES:
-        raise KaggleDriverError("job bundle exceeds the upload file-count limit")
-    return paths
-
-
-def _read_upload_file(job_dir: Path, rel: PurePosixPath) -> bytes:
-    cursor = job_dir
-    for part in rel.parts[:-1]:
-        cursor /= part
-        try:
-            directory_info = cursor.lstat()
-        except OSError as exc:
-            raise KaggleDriverError(f"upload directory is unavailable: {cursor.name}") from exc
-        directory_attributes = int(getattr(directory_info, "st_file_attributes", 0))
-        directory_reparse = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-        if (
-            not stat.S_ISDIR(directory_info.st_mode)
-            or stat.S_ISLNK(directory_info.st_mode)
-            or bool(directory_attributes & directory_reparse)
-        ):
-            raise KaggleDriverError(f"upload path contains a reparse directory: {part}")
-    path = job_dir.joinpath(*rel.parts)
-    try:
-        before = path.lstat()
-    except OSError as exc:
-        raise KaggleDriverError(f"upload file is unavailable: {rel.as_posix()}") from exc
-    attributes = int(getattr(before, "st_file_attributes", 0))
-    reparse = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-    if stat.S_ISLNK(before.st_mode) or bool(attributes & reparse):
-        raise KaggleDriverError(f"upload file is a reparse point: {rel.as_posix()}")
-    if not stat.S_ISREG(before.st_mode):
-        raise KaggleDriverError(f"upload entry is not a regular file: {rel.as_posix()}")
-    if int(getattr(before, "st_nlink", 1)) != 1:
-        raise KaggleDriverError(f"upload file has multiple hard links: {rel.as_posix()}")
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    descriptor = os.open(path, flags)
-    try:
-        after = os.fstat(descriptor)
-        after_attributes = int(getattr(after, "st_file_attributes", 0))
-        if (
-            not stat.S_ISREG(after.st_mode)
-            or bool(after_attributes & reparse)
-            or int(getattr(after, "st_nlink", 1)) != 1
-            or (int(before.st_dev), int(before.st_ino))
-            != (int(after.st_dev), int(after.st_ino))
-            or int(before.st_size) != int(after.st_size)
-        ):
-            raise KaggleDriverError(f"upload file changed during snapshot: {rel.as_posix()}")
-        chunks: list[bytes] = []
-        remaining = int(after.st_size)
-        while remaining:
-            chunk = os.read(descriptor, min(remaining, 1024 * 1024))
-            if not chunk:
-                raise KaggleDriverError(f"upload file ended early: {rel.as_posix()}")
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        return b"".join(chunks)
-    finally:
-        os.close(descriptor)
 
 
 def units_done(out_dir: Path, glob: str = DEFAULT_CHECKPOINT_GLOB) -> int:
@@ -655,87 +539,6 @@ def units_done(out_dir: Path, glob: str = DEFAULT_CHECKPOINT_GLOB) -> int:
 
 # --- kernel packaging ---------------------------------------------------------
 
-def _thin_runner_embedded(
-    job_id: str,
-    round_idx: int,
-    chunk_idx: int,
-    num_chunks: int,
-    zip_b64: str,
-    bundle_digest: str,
-) -> str:
-    """Self-contained Python runner: Kaggle script kernels only ship the code_file.
-
-    Nested bundle/ directories are NOT uploaded by the Kaggle API. Embed the
-    portable job as base64 zip, extract to bundle/, then invoke run.sh.
-    """
-    return (
-        "#!/usr/bin/env python3\n"
-        f"# {MANAGED_BY} kernel runner (embed-zip): job={job_id} round={round_idx} "
-        f"chunk={chunk_idx}/{num_chunks}\n"
-        "import base64, hashlib, io, os, subprocess, sys, zipfile\n"
-        f"os.chdir({KERNEL_WORKDIR!r})\n"
-        f"BUNDLE_ZIP_B64 = {zip_b64!r}\n"
-        "raw = base64.b64decode(BUNDLE_ZIP_B64)\n"
-        f"EXPECTED_BUNDLE_SHA256 = {bundle_digest!r}\n"
-        "if hashlib.sha256(raw).hexdigest() != EXPECTED_BUNDLE_SHA256:\n"
-        "    raise SystemExit('embedded bundle digest mismatch')\n"
-        "if os.path.isdir('bundle'):\n"
-        "    import shutil as _sh; _sh.rmtree('bundle')\n"
-        "os.makedirs('bundle', exist_ok=True)\n"
-        "with zipfile.ZipFile(io.BytesIO(raw)) as zf:\n"
-        "    zf.extractall('bundle')\n"
-        "os.chmod('bundle/run.sh', 0o755)\n"
-        "cores = str(os.cpu_count() or 1)\n"
-        "env = os.environ.copy()\n"
-        f"env['CHUNK_IDX'] = str({chunk_idx})\n"
-        f"env['NUM_CHUNKS'] = str({num_chunks})\n"
-        "env['CORES'] = cores\n"
-        "env['OUT'] = os.path.join(os.getcwd(), 'out')\n"
-        "os.makedirs(env['OUT'], exist_ok=True)\n"
-        "rc = subprocess.call(['bash', 'run.sh'], env=env, cwd='bundle')\n"
-        # Copy unit checkpoints and engine JSON to /kaggle/working/out for fetch
-        "import shutil, pathlib\n"
-        "src = pathlib.Path('bundle/out')\n"
-        "dst = pathlib.Path('out')\n"
-        "dst.mkdir(exist_ok=True)\n"
-        "if src.is_dir():\n"
-        "    for p in src.iterdir():\n"
-        "        if p.is_file():\n"
-        "            shutil.copy2(p, dst / p.name)\n"
-        "sys.exit(rc)\n"
-    )
-
-
-def _zip_job_bytes(job_dir: Path) -> bytes:
-    import io
-    import zipfile
-
-    buf = io.BytesIO()
-    job_dir = Path(os.path.abspath(Path(job_dir).expanduser()))
-    root_info = job_dir.lstat()
-    root_attributes = int(getattr(root_info, "st_file_attributes", 0))
-    reparse = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-    if (
-        not stat.S_ISDIR(root_info.st_mode)
-        or stat.S_ISLNK(root_info.st_mode)
-        or bool(root_attributes & reparse)
-    ):
-        raise KaggleDriverError("job bundle root must be a regular directory, not a reparse point")
-    manifest = _read_manifest(job_dir)
-    total_bytes = 0
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for rel in _upload_relpaths(manifest):
-            payload = _read_upload_file(job_dir, rel)
-            total_bytes += len(payload)
-            if total_bytes > MAX_BUNDLE_BYTES:
-                raise KaggleDriverError("job bundle exceeds the upload byte limit")
-            info = zipfile.ZipInfo(rel.as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o600 << 16
-            zf.writestr(info, payload)
-    return buf.getvalue()
-
-
 def bundle_sha256(job_dir: str | Path) -> str:
     return hashlib.sha256(_zip_job_bytes(Path(job_dir))).hexdigest()
 
@@ -748,20 +551,6 @@ def _bundle_manifest(bundle: bytes) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise KaggleDriverError("bundle manifest must be an object")
     return value
-
-
-def _kernel_source(bundle: bytes, job_id: str, round_idx: int = 0,
-                   chunk_idx: int = 0, num_chunks: int = 1) -> tuple[bytes, dict[str, int]]:
-    source = _thin_runner_embedded(job_id, round_idx, chunk_idx, num_chunks,
-        base64.b64encode(bundle).decode("ascii"), hashlib.sha256(bundle).hexdigest()).encode("utf-8")
-    size = {"kernel_source_bytes": len(source), "kernel_source_limit_bytes": MAX_KERNEL_SOURCE_BYTES}
-    if len(source) >= MAX_KERNEL_SOURCE_BYTES:
-        raise KaggleDriverError(
-            f"generated Python source is {len(source)} bytes; must be less than "
-            f"{MAX_KERNEL_SOURCE_BYTES} bytes. Shrink the job's upload_files: remove unnecessary "
-            "data/build artifacts or supply a smaller explicit input bundle, then review a new dry-run. "
-            "No inputs were dropped and Internet was not enabled.", evidence=size)
-    return source, size
 
 
 def build_kernel_dir(*, job_id: str, job_dir: str | Path, round_idx: int, chunk_idx: int,
@@ -1049,17 +838,6 @@ def _prepare_fetch_destination(dest: Path, *, allow_existing: bool) -> Path:
     return dest
 
 
-def output_allowlist(manifest: dict[str, Any]) -> set[str]:
-    required = {f"out/unit-{index:04d}.json" for index in range(_total_units(manifest))} | {"out/result.json"}
-    extra = manifest.get("output_files", [])
-    if not isinstance(extra, list) or len(extra) > 256 or len(set(map(str, extra))) != len(extra):
-        raise KaggleDriverError("output_files must be a bounded unique exact allowlist")
-    for name in extra:
-        if not isinstance(name, str) or re.fullmatch(r"out/[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.(?:json|log|txt)", name) is None:
-            raise KaggleDriverError("unsafe output_files path")
-    return required | set(extra)
-
-
 def _fetch_kernel(kernel: str, *, dest: Path, identity: dict[str, Any],
                   allowed: set[str], max_pages: int = 50) -> dict[str, Any]:
     dest = _prepare_fetch_destination(Path(dest), allow_existing=False)
@@ -1133,64 +911,6 @@ def _fetch_kernel(kernel: str, *, dest: Path, identity: dict[str, Any],
         result.update(error_type=type(exc).__name__, bytes_received=total)
         raise KaggleDriverError("exact-version output retrieval incomplete; retain partial files and receipt",
                                 evidence=result) from exc
-
-
-def verify_fetched_output(job_dir: str | Path, dest: str | Path) -> dict[str, Any]:
-    job = Path(job_dir).expanduser().resolve()
-    output = Path(dest).expanduser().resolve() / "out"
-    if not output.is_dir():
-        raise KaggleDriverError("fetched output is missing the required out/ directory")
-    manifest = _read_manifest(job)
-    total = _total_units(manifest)
-    manifest_digest = hashlib.sha256(_read_upload_file(job, PurePosixPath("manifest.json"))).hexdigest()
-    expected_names = {name.removeprefix("out/") for name in output_allowlist(manifest)}
-    actual_names = {path.name for path in output.iterdir() if path.is_file()}
-    if actual_names != expected_names:
-        raise KaggleDriverError(
-            "fetched output does not contain the exact checkpoint/result set"
-        )
-    rows: list[dict[str, Any]] = []
-    for index in range(total):
-        path = output / f"unit-{index:04d}.json"
-        try:
-            row = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError) as exc:
-            raise KaggleDriverError(f"checkpoint {path.name} is not valid JSON") from exc
-        if (
-            not isinstance(row, dict)
-            or row.get("status") != "PASS"
-            or row.get("unit") != index
-            or row.get("manifest_sha256") != manifest_digest
-        ):
-            raise KaggleDriverError(f"checkpoint {path.name} failed host verification")
-        rows.append(row)
-    try:
-        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        raise KaggleDriverError("result.json is not valid JSON") from exc
-    if (
-        not isinstance(result, dict)
-        or result.get("status") != "PASS"
-        or result.get("verified") is not True
-        or result.get("units") != total
-        or result.get("manifest_sha256") != manifest_digest
-    ):
-        raise KaggleDriverError("result.json failed host verification")
-    verify = manifest.get("verify")
-    if isinstance(verify, dict) and "expected_prime_count" in verify:
-        expected = int(verify["expected_prime_count"])
-        if result.get("prime_count") != expected or any(
-            row.get("prime_count") != expected for row in rows
-        ):
-            raise KaggleDriverError("prime-count result does not match manifest.verify")
-    return {
-        "verified": True,
-        "semantic_status": "not_checked",
-        "verification_scope": "manifest-bound checkpoint structure and explicit expected values only",
-        "manifest_sha256": manifest_digest,
-        "units": total,
-        "result": result,
-    }
 
 
 # --- lifecycle verbs (submit real kernels) ------------------------------------

@@ -266,6 +266,7 @@
           "kimi"
         ],
         "depends_on_skills": [
+          "colab-research-compute",
           "kaggle-research-compute",
           "hetzner-research-compute",
           "modal-research-compute"
@@ -1003,6 +1004,7 @@
           "kimi"
         ],
         "depends_on_skills": [
+          "colab-research-compute",
           "kaggle-research-compute",
           "hetzner-research-compute",
           "modal-research-compute"
@@ -1286,6 +1288,7 @@
         "description": "Route heavy-compute planning and execution handoff across the unified five-lane broker.",
         "source": "research-compute.md",
         "depends_on_skills": [
+          "colab-research-compute",
           "kaggle-research-compute",
           "modal-research-compute",
           "hetzner-research-compute"

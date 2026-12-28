@@ -1,6 +1,6 @@
 # Compute Offload Sizing Gate
 
-Fill this in **before** submitting any job to a remote lane (Kaggle, Modal,
+Fill this in **before** submitting any job to a remote lane (Kaggle, Colab, Modal,
 Hetzner, GitHub Actions). Its purpose is to make the dispatch decision on
 measured numbers rather than on guesses, so a job is not accepted, booted, and
 paid for before it fails.
@@ -49,6 +49,7 @@ from the source of truth below, and treat container self-reports as unverified.
 
 | Lane | Ground truth for its size | Per-unit | Parallel units | Aggregate |
 |---|---|---|---|---|
+| Colab | Account tier and eligible runtime specs | Check cores, RAM, disk and requested GPU on the allocated VM | 1 | One reviewed runtime |
 | Kaggle | `[kaggle]` configuration estimates, echoed by `preflight`; qualify the actual account/image separately | `kernel_cores`, `kernel_ram_gb` | 1 for live CPU; configured `concurrency` is planning-only | One kernel live; `aggregate_cores` is planning-only |
 | Modal | `modal_backend.FUNCTION_CAPACITY` | declared `cpu`/`memory` | per-call | n/a |
 | Hetzner | server type in `[hetzner]` | vCPU / RAM of the type | 1 server | n/a |
@@ -86,6 +87,7 @@ loudly at plan time instead of planning as if it requested nothing.
 | Manifest | Resource block goes under | Read by |
 |---|---|---|
 | Broker job (`plan` / `submit`) | top-level **`constraints`** | `planner.py` |
+| Colab bundle `manifest.json` | Flat Kaggle fields, one unit, declared `output_files` | `colab_driver.py` |
 | Kaggle bundle `manifest.json` | flat top level (`cores`, `memory_mb`, `total_units`) | `kaggle_driver.py` |
 
 ```json
