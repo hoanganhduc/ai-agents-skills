@@ -279,6 +279,26 @@ finds private remarks, unpublished projects or the names of other people: read t
 comments of the paper and of the Lean files. Show the user every hit that stays, and the
 message and author of the commit.
 
+## Prepare a Hexagon submission
+
+When asked to submit or revise on Hexagon, use the `hexagon-submit` skill.
+Start with a local preview using the following companion command.
+
+```bash
+"$AAS_RUNTIME_ROOT/run_skill.sh" \
+  skills/paper-companion/run_paper_companion.sh hexagon --repo "$REPO"
+```
+
+It delegates only to `hexagon-submit from-companion`. The reader uses
+`CITATION.cff`, `formalization.yaml` and `paper/`. Show all the personal
+choices, including every license and both answers for each confirmation,
+on every version. Collect the answers with `--ask` or `--answers FILE`.
+Add `--out NEW_DIRECTORY` to create a package outside this repository.
+Use `--revise-of SOURCE_DRAFT_ID` for an existing Hexagon work. Only attach
+Lean sources or verification evidence when requested. The exporter never
+submits or edits the companion. Review the resulting package with
+`hexagon-submit plan` and follow the separate upload and commit approvals.
+
 ## Versions of the paper
 
 While awaiting the first arXiv identifier, use the same overview and citation

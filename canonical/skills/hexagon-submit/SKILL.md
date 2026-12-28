@@ -1,15 +1,42 @@
 ---
 name: hexagon-submit
-description: Prepare, validate and submit mathematical works to Hexagon Math through its official API, with resumable TeX or ZIP uploads, preview and explicit approval before submission.
+description: Prepare new submissions, revisions and corrections on Hexagon Math from paper-companion, TeX or ZIP sources. Show all declaration choices and obtain explicit approval before upload and final submission.
 ---
 
 # Submit a work to Hexagon Math
 
-Use the managed `hexagon-submit` client for a **new** Hexagon deposit. It
-can stage a private draft, request a private preview, submit it for
-screening, and check its status. The account owner must make all authorship,
+Use the managed `hexagon-submit` client to prepare a new deposit, a revision
+of a published work or a correction requested by Hexagon. It can read a
+paper-companion folder, stage a private draft, request a preview, submit it
+for screening and check status. The account owner must make all authorship,
 license, rights, correctness and citation declarations. Never treat a paper,
 a ZIP, a draft ID, or approval of a preview as permission to submit.
+
+## Show the choices every time
+
+For **each** submission and revision, show all alternatives in the user's
+language before asking for approval. Use the host's choice controls where
+available. Present each confirmation as a separate yes/no decision. Show
+current selections and suggestions, including the paper's stated license,
+without carrying consent forward from another version. Do not equate the
+automation used for Lean with how the manuscript was written.
+
+| Decision | Options to show |
+|---|---|
+| Text origin, `authorshipMode` | `human` primarily human-written, `mixed` human and AI, `no-human-author-claimed` primarily AI-generated. All contributors are people. |
+| Human checking and understanding, `humanUnderstanding` | `all`, `some` (describe the checked parts and gaps in `provenance`), `none` |
+| Distribution license | `HEX 1.0`, `HEX NOAI 1.0`, `CC BY 4.0`, `CC BY-SA 4.0`, `CC BY-NC-ND 4.0`, `CC0 1.0` |
+| Submitter | All paper contributors in order, including available ORCIDs. The index starts at zero. |
+| Reasonable belief in correctness | Yes / No |
+| Reasonable belief in community interest | Yes / No |
+| Good-faith citation check | Yes / No |
+| Distribution rights and authority for all contributors | Yes / No |
+
+`choices` shows all options offline. `choices PACKAGE` also reads the
+current answers, including incomplete ones. `--ask` offers a numbered
+terminal menu. It never writes the answers back to an existing package.
+`plan` also returns the choices. Every enabled write still needs its own
+explicit authorization for the exact operation, package and version.
 
 ## What to collect
 
@@ -103,6 +130,46 @@ reserves a permanent identifier, uses the account's allowance and can
 lead to public distribution under the chosen license. Review the
 [deposit terms](https://hexagonmath.org/about).
 
+## Prepare directly from paper-companion
+
+Use `from-companion` or the equivalent `paper-companion hexagon` command
+on a local checkout. Reading YAML and CFF requires PyYAML in the runtime's
+Python. The first call previews the package in memory. `--out` creates
+`hexagon.json` and `paper.zip` in a new directory outside the checkout.
+The parent directory must already exist. These commands do not call the
+Hexagon API, run repository scripts, compile TeX or change the source tree.
+
+```bash
+hexagon_deposit from-companion --repo "$REPO"
+hexagon_deposit from-companion --repo "$REPO" --ask --out "$PACKAGE"
+hexagon_deposit choices "$PACKAGE"
+hexagon_deposit plan "$PACKAGE"
+```
+
+For an agent-assisted run, use `--answers FILE` or `--answers -` instead
+of `--ask`. Supply a JSON object of the human's chosen metadata fields and
+any corrections, without an outer `metadata` key. Keep it outside the
+repository. An empty answer leaves the question open. A private package
+with unset declarations cannot be uploaded. After filling in missing
+fields, run `plan` again. Changing an input invalidates the previous hash.
+
+The reader prefers `preferred-citation` in `CITATION.cff`, uses the
+formalized paper and `classification` in `formalization.yaml`, and extracts
+the abstract and keywords from TeX. It treats the software authors, license
+and automation separately. It omits placeholder arXiv IDs. Review the
+abstract for TeX macros. Page and figure counts, license and automation
+notes are local suggestions only. Review the exact ZIP member list and all
+source comments. The reader follows ordinary literal TeX dependencies.
+Prepare an explicit package for nonstandard macros or a different layout.
+It excludes the compiled paper PDF, site and repository history.
+
+Only on request, add `--include-lean` for the project libraries, toolchain,
+Lake files and code license in `anc/lean/` (Python 3.11+). The Challenge
+and Meta libraries are omitted. `--evidence FILE` adds selected fields from
+a companion verification report as `anc/verification.json`. Inspect the
+source hash, commit and results separately. These files are made public
+with the work and the export does not authenticate a proof.
+
 ## Choose the authorized action
 
 For a private upload only, use `stage`. The returned `draftId` identifies
@@ -134,6 +201,43 @@ hexagon_deposit submit "$PACKAGE" --plan-sha256 "$HASH" \
   --confirm-upload --confirm-submit
 ```
 
+## Revise an existing work
+
+Obtain the private **source draft ID** from the original receipt. Use the
+same Hexagon credential that owns that draft. A public Hexagon identifier,
+DOI or arXiv ID cannot substitute for it. Inspect `status` first. The API
+allows the latest published version and eligible `changes_requested` or
+`compilation_hold` submissions. Do not pause a submission or remove files
+automatically. Keep the existing public version available throughout.
+
+```bash
+hexagon_deposit status "$PARENT"
+hexagon_deposit from-companion --repo "$REPO" --revise-of "$PARENT" \
+  --answers "$ANSWERS" --out "$PACKAGE"
+hexagon_deposit plan "$PACKAGE"
+hexagon_deposit revise "$PACKAGE" --plan-sha256 "$HASH" \
+  --confirm-revise --confirm-upload
+```
+
+The export stores `reviseOf` and, if known, `expectedArxivId` locally.
+For an existing package without `reviseOf`, pass `--revise-of "$PARENT"`
+consistently to `plan`, `revise`, `receipt` and `commit`. The parent is
+part of the approved hash. A revision cannot change the work's arXiv ID.
+Supply new public `comments` for this version if appropriate.
+
+After approval, `revise` opens or resumes the private revision, checks for
+conflicting edits, applies approved metadata and stages the sources. It
+does not commit or fall back to a new deposit. Verify the returned child
+`draftId` with `check` and `status`. Preview only with permission. For a
+separately approved final submission use `commit` with the **child** ID and
+the reviewed hash. A new public version number is assigned upon publication.
+
+If the owner needs to remove a conflicting upload, only their browser
+session can remove it from an editable private draft. Inspect the draft
+before resuming. For an ambiguous response while opening a revision, check
+the Hexagon account before any further action. Never open another work as
+a workaround.
+
 ## Reconciliation
 
 - The private local receipt is under
@@ -153,5 +257,5 @@ hexagon_deposit submit "$PACKAGE" --plan-sha256 "$HASH" \
   Keep the draft unchanged between approval and commit. The client supplies
   a strong ETag when returned, but the API does not guarantee atomic checks.
 - HTTP 202 acknowledges the queue. Report the identifier and current status
-  without claiming publication. Revisions, withdrawal, cancellation, draft
-  deletion and credential management are outside this client.
+  without claiming publication. Withdrawal, cancellation, pausing a submission,
+  file deletion and credential management are outside this client.

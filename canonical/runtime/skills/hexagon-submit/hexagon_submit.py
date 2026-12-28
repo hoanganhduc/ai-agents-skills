@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
+import sys
 import tempfile
 import time
 import unicodedata
@@ -76,6 +77,92 @@ def reject_credential_keys(value):
             reject_credential_keys(child)
 
 
+TEXT_ORIGIN = {
+    "human": "Văn bản chủ yếu do con người viết",
+    "mixed": "Văn bản do người và AI cùng viết",
+    "no-human-author-claimed": "Văn bản chủ yếu do AI tạo",
+}
+UNDERSTANDING = {
+    "all": "Con người đã kiểm tra và hiểu toàn bộ đóng góp",
+    "some": "Đã kiểm tra và hiểu một phần, cần mô tả trong provenance",
+    "none": "Chưa có phần nào được con người kiểm tra và hiểu",
+}
+CONFIRMATIONS = {
+    "correctnessConfirmed": "Tin có cơ sở rằng công trình đúng",
+    "communityInterestConfirmed": "Tin có cơ sở rằng công trình đáng quan tâm với cộng đồng",
+    "citationsConfirmed": "Đã cố gắng kiểm tra và trích dẫn chính xác các công trình liên quan",
+    "rightsConfirmed": "Có thẩm quyền thay mặt mọi tác giả và có quyền phân phối toàn bộ gói",
+}
+DECISIONS = ("authorshipMode", "humanUnderstanding", "license", *CONFIRMATIONS)
+
+
+def display_name(name):
+    return "".join(char if char.isprintable() else "?" for char in str(name))
+
+
+def contributor_label(author, index):
+    name = display_name(author.get("name") or f"#{index}")
+    orcid = display_name(author.get("orcid") or "")
+    return f"{name} ({orcid})" if orcid else name
+
+
+def choices(meta):
+    """Always include all alternatives, independently of any selected values."""
+    require(isinstance(meta, dict), "metadata must be an object")
+    authors = meta.get("authors") or []
+    require(isinstance(authors, list) and all(isinstance(a, dict) for a in authors), "invalid authors")
+    options = {
+        "authorshipMode": list(TEXT_ORIGIN.items()),
+        "humanUnderstanding": list(UNDERSTANDING.items()),
+        "license": [(value, value) for value in LICENSES],
+        "submittingContributorIndex": [(i, contributor_label(a, i)) for i, a in enumerate(authors)],
+    }
+    options.update({key: [(True, "Có"), (False, "Không")] for key in CONFIRMATIONS})
+    return {key: {"label": CONFIRMATIONS.get(key, key), "selected": meta.get(key),
+                  "options": [{"value": value, "label": label} for value, label in items]}
+            for key, items in options.items()}
+
+
+def choice_label(option):
+    value, label = option["value"], option["label"]
+    code = str(value).lower() if isinstance(value, bool) else str(value)
+    return label if code == label else f"{code} — {label}"
+
+
+def ask(meta):
+    """Interactive preparation only. A response here cannot authorize transmission."""
+    for key, field in choices(meta).items():
+        options = field["options"]
+        if not options or key == "submittingContributorIndex" and len(options) == 1:
+            continue
+        print(field["label"], file=sys.stderr)
+        for i, option in enumerate(options, 1):
+            print(f"  {i}. {choice_label(option)}", file=sys.stderr)
+        print("Chọn số, Enter để bỏ trống", file=sys.stderr, flush=True)
+        line = input().strip()
+        require(not line or line in {str(i + 1) for i in range(len(options))}, "invalid choice number")
+        meta[key] = options[int(line) - 1]["value"] if line else None
+        if key == "humanUnderstanding" and meta[key] == "some":
+            print("Phần đã được kiểm tra và những điểm còn thiếu (provenance)", file=sys.stderr, flush=True)
+            meta["provenance"] = input().strip()
+
+
+def answers_needed(meta):
+    missing = sorted(key for key in REQUIRED if meta.get(key) in (None, "", []))
+    if meta.get("humanUnderstanding") == "some" and not meta.get("provenance"):
+        missing.append("provenance")
+    blocked = [key for key in CONFIRMATIONS if meta.get(key) is False]
+    return {"missing": missing, "blocks_upload": [k for k in blocked if k != "rightsConfirmed"],
+            "blocks_final": blocked}
+
+
+def show_choices(meta):
+    for field in choices(meta).values():
+        labels = [choice_label(option) for option in field["options"]]
+        print(field["label"] + " — " + " / ".join(labels) + "  [" +
+              json.dumps(field["selected"], ensure_ascii=False) + "]", file=sys.stderr)
+
+
 def validate(meta):
     require(isinstance(meta, dict), "metadata must be an object")
     require(REQUIRED <= meta.keys(), "missing metadata fields " + ", ".join(sorted(REQUIRED - meta.keys())))
@@ -87,8 +174,8 @@ def validate(meta):
             require(isinstance(meta[key], str) and len(meta[key]) <= limit
                     and (key not in REQUIRED or meta[key].strip()), "invalid " + key)
     require(meta["license"] in LICENSES, "invalid license")
-    require(meta["authorshipMode"] in ("human", "mixed", "no-human-author-claimed"), "invalid authorshipMode")
-    require(meta["humanUnderstanding"] in ("all", "some", "none"), "invalid humanUnderstanding")
+    require(meta["authorshipMode"] in TEXT_ORIGIN, "invalid authorshipMode")
+    require(meta["humanUnderstanding"] in UNDERSTANDING, "invalid humanUnderstanding")
     if meta["humanUnderstanding"] == "some":
         require(meta.get("provenance", "").strip(), "partial understanding requires provenance")
     if "depositorAttribution" in meta:
@@ -185,13 +272,26 @@ def check_zip(raw, entry, token):
     return members
 
 
+def arxiv_work(value):
+    require(isinstance(value, str), "expected an arXiv identifier")
+    value = re.sub(r"^(?:arxiv:\s*|https?://arxiv\.org/(?:abs|pdf)/)", "", value.strip(), flags=re.I)
+    return re.sub(r"v[0-9]+$", "", value.removesuffix(".pdf"))
+
+
 class Package:
     """Snapshot only explicitly named inputs. Upload the bytes whose hashes were reviewed."""
 
-    def __init__(self, base, token):
+    def __init__(self, base, token, *, revise_of=None):
         base = Path(os.path.abspath(Path(base).expanduser()))
         spec = decode(read_file(base / "hexagon.json", MAX_TEXT))
-        require(spec.keys() <= {"metadata", "source", "assets", "main", "attempt"}, "unknown package field")
+        require(spec.keys() <= {"metadata", "source", "assets", "main", "attempt", "reviseOf", "expectedArxivId"}, "unknown package field")
+        if "reviseOf" in spec:
+            require(revise_of is None or revise_of == spec["reviseOf"], "different revision parent in package")
+            revise_of = identifier(spec["reviseOf"])
+        self.revise_of = identifier(revise_of) if revise_of is not None else None
+        self.expected_arxiv = spec.get("expectedArxivId")
+        if "expectedArxivId" in spec:
+            require(self.revise_of and arxiv_work(self.expected_arxiv), "expectedArxivId requires a revision")
         meta = spec.get("metadata")
         reject_credential_keys(meta)
         validate(meta)
@@ -233,6 +333,10 @@ class Package:
         self.plan = {"attempt": attempt, "origin": "https://" + HOST, "api_version": CONTRACT, "metadata": meta, "main": self.main,
                      "uploads": [dict(req, sha256=digest(data)) for req, data in self.files],
                      "members": self.members, "credential_id": digest(token.encode())[:24] if token else None}
+        if self.revise_of:
+            self.plan["reviseOf"] = self.revise_of
+            if self.expected_arxiv:
+                self.plan["expectedArxivId"] = self.expected_arxiv
         self.sha = digest(encode(self.plan))
 
 
@@ -285,7 +389,7 @@ class Client:
         require(path == BASE or path.startswith(BASE + "/"), "outside the submission API")
         headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json",
                    "User-Agent": "ai-agents-skills/hexagon-submit (API client)"}
-        if method == "POST" and path.endswith("/commit") and self.etag is not None:
+        if (method == "PATCH" or method == "POST" and path.endswith("/commit")) and self.etag is not None:
             headers["If-Match"] = self.etag
         if key:
             headers["Idempotency-Key"] = key
@@ -378,13 +482,126 @@ class Submission:
         if self.state["phase"] in ("staged", "committed", "commit_pending"):
             return
         require(time.time() - self.state["created"] < 86400, "draft may have expired; check status before proceeding")
-        if not self.state.get("draftId"):
+        if self.pkg.revise_of:
+            self.open_revision()
+        elif not self.state.get("draftId"):
             self.write(phase="creating")
             result = self.api.request("POST", BASE, self.pkg.meta, key=self.pkg.sha, expected=(200, 201))
             self.write(draftId=extract_id(result, "draft"), phase="uploading")
         for request, data in self.pkg.files:
             self.upload(request, data)
         self.write(phase="staged")
+
+    @staticmethod
+    def _revision_identity(data, expected_id):
+        draft = data.get("draft", data)
+        require(isinstance(draft, dict), "unknown draft response")
+        for obj in (data, draft):
+            for key in ("draftId", "id"):
+                require(obj.get(key, expected_id) == expected_id, "draft id changed")
+        return draft
+
+    @staticmethod
+    def _work(data):
+        # Public Hexagon identifiers can end in a version suffix.
+        value = data.get("workIdentifier") or data.get("identifier")
+        return re.sub(r"v[0-9]+$", "", identifier(value)) if value else None
+
+    @staticmethod
+    def _metadata(draft):
+        meta = draft.get("metadataJson", draft.get("metadata"))
+        if isinstance(meta, str):
+            meta = decode(meta.encode())
+        require(isinstance(meta, dict), "cannot verify remote metadata")
+        return dict(meta)
+
+    def _check_revision(self, data):
+        child = self.state["draftId"]
+        draft = self._revision_identity(data, child)
+        require(self.state.get("reviseOf") == self.pkg.revise_of, "revision parent mismatch")
+        for obj in (data, draft):
+            for key in ("reviseOf", "parentDraftId", "sourceDraftId", "revisionOfDraftId"):
+                if obj.get(key) is not None:
+                    require(obj[key] == self.pkg.revise_of, "revision parent changed")
+            work = self._work(obj)
+            if work and self.state.get("parentWork"):
+                require(work == self.state["parentWork"], "revision belongs to another work")
+            if obj.get("arxivId") is not None:
+                require(obj["arxivId"] == self.state["parentArxivId"], "record arXiv identifier changed")
+        state = draft.get("status", draft.get("state"))
+        require(state in ("uploading", "draft", "editable"), "revision is not editable; inspect status")
+        return draft
+
+    def open_revision(self):
+        """Open only a server-authorized revision. Never fall back to a new deposit."""
+        parent = self.pkg.revise_of
+        if not self.state.get("draftId"):
+            require(self.state["phase"] != "revising", "earlier revise outcome uncertain; inspect Hexagon")
+            base = BASE + "/" + parent
+            prior = self.api.request("GET", base)
+            previous = self._revision_identity(prior, parent)
+            status = previous.get("status", previous.get("state"))
+            require(status in ("published", "changes_requested", "compilation_hold"),
+                    "parent is not published or correctable; inspect status")
+            inherited = self._metadata(previous)
+            inherited.pop("comments", None)
+            arxiv = previous.get("arxivId", prior.get("arxivId", inherited.pop("arxivId", None)))
+            for expected in (self.pkg.expected_arxiv, self.pkg.meta.get("arxivId")):
+                if expected:
+                    require(arxiv and arxiv_work(expected) == arxiv_work(arxiv),
+                            "revision cannot change the record-level arXiv identifier")
+            self.write(phase="revising", reviseOf=parent, parentArxivId=arxiv,
+                       parentWork=self._work(previous) or self._work(prior), inheritedSha256=digest(encode(inherited)))
+            try:
+                result = self.api.request("POST", base + "/revise")
+            except ApiError as exc:
+                if exc.status in (400, 401, 403, 404, 409, 422, 429):
+                    self.write(phase="new")
+                raise
+            child = extract_id(result, "draft")
+            require(child != parent, "expected a distinct editable revision draft")
+            self.write(draftId=child, phase="revision_metadata")
+        data = self.api.request("GET", self.draft)
+        draft = self._check_revision(data)
+        # arxivId is on the work. Omit it from the revision PATCH.
+        metadata = {k: v for k, v in self.pkg.meta.items() if k != "arxivId"}
+        current = self._metadata(draft)
+        require(current.pop("arxivId", self.state["parentArxivId"]) == self.state["parentArxivId"],
+                "record arXiv identifier changed")
+        same = encode(current) == encode(metadata)
+        if not same:
+            if current.get("comments") == "":
+                current.pop("comments")
+            require(self.state["phase"] == "revision_metadata"
+                    and (not current or digest(encode(current)) == self.state["inheritedSha256"]),
+                    "revision already edited; review it before proceeding")
+        uploads = data.get("uploads", draft.get("uploads"))
+        require(isinstance(uploads, list), "cannot verify existing revision uploads")
+        planned = {r["relativePath"]: r for r in self.pkg.plan["uploads"]}
+        existing = dict(self.state["files"])
+        conflict = "revision files differ; only the owner can remove obsolete private uploads in the browser"
+        for row in uploads:
+            name = row.get("relativePath") if isinstance(row, dict) else None
+            require(isinstance(name, str) and name in planned, conflict)
+            wanted = planned.pop(name)
+            upload_id = extract_id(row, "upload")
+            require(all(row.get(k) == wanted[k] for k in ("kind", "sizeBytes")), conflict)
+            if name in existing:
+                require(upload_id == existing[name]["id"], conflict)
+                if not existing[name].get("complete"):
+                    continue
+            if self.state.get("pendingUpload") == name and not row.get("sha256"):
+                # The create succeeded but its reply was lost. Recover the part
+                # size via the documented create-or-resume call for the same path.
+                self.write(pendingId=upload_id)
+                continue
+            require(row.get("sha256") == wanted["sha256"], conflict)
+            existing[name] = {"id": upload_id, "sha256": wanted["sha256"], "complete": True}
+        require(not planned.keys() & existing.keys(), "staged upload vanished; inspect the revision")
+        if not same:
+            self.write(phase="patch_pending")
+            self.api.request("PATCH", self.draft, metadata)
+        self.write(phase="uploading", files=existing)
 
     def upload(self, request, data):
         filename = request["relativePath"]
@@ -393,8 +610,15 @@ class Submission:
         if filename not in files:
             # Hexagon documents POST /uploads as create-or-resume for an
             # identical file. A lost response can thus use this exact body again.
+            if self.pkg.revise_of:
+                if self.state.get("pendingUpload") != filename:
+                    self.write(pendingUpload=filename, pendingId=None)
             reply = self.api.request("POST", base, request, expected=(200, 201))
             upload_id = extract_id(reply, "upload")
+            if self.pkg.revise_of:
+                require(self.state.get("pendingId") in (None, upload_id), "resumed upload id changed")
+                self.state.pop("pendingUpload", None)
+                self.state.pop("pendingId", None)
             upload = reply.get("upload") if isinstance(reply.get("upload"), dict) else reply
             size = upload.get("partSizeBytes") or upload.get("partSize") or reply.get("partSizeBytes") or 8 * MIB
             require(type(size) is int and 0 < size <= MAX_FILE and (len(data) + size - 1) // size <= 10000,
@@ -403,8 +627,8 @@ class Submission:
             self.write()
         entry = files[filename]
         route = base + "/" + identifier(entry["id"])
-        size = entry["part_size"]
         if not entry.get("complete"):
+            size = entry["part_size"]
             for number, start in enumerate(range(0, len(data), size), 1):
                 if number < entry["next_part"]:
                     continue
@@ -428,18 +652,15 @@ class Submission:
         # The API describes the private draft but does not publish a full
         # response schema. Refuse ambiguous shapes instead of guessing at approval.
         data = self.api.request("GET", self.draft)
-        draft = data.get("draft", data)
-        require(isinstance(draft, dict), "unknown draft response")
-        for key in ("draftId", "id"):
-            require(draft.get(key, self.state["draftId"]) == self.state["draftId"], "draft id changed")
-        meta = draft.get("metadataJson", draft.get("metadata"))
-        if isinstance(meta, str):
-            meta = decode(meta.encode())
-        require(isinstance(meta, dict), "cannot verify remote metadata")
+        draft = self._check_revision(data) if self.pkg.revise_of else self._revision_identity(data, self.state["draftId"])
         expected = dict(self.pkg.meta)
-        remote = dict(meta)
-        arxiv = draft.get("arxivId", remote.pop("arxivId", None))
-        require(arxiv == expected.pop("arxivId", None) and encode(expected) == encode(remote),
+        remote = self._metadata(draft)
+        arxiv = draft.get("arxivId", data.get("arxivId", remote.pop("arxivId", None)))
+        approved_id = expected.pop("arxivId", None)
+        if self.pkg.revise_of:
+            require(self.state.get("reviseOf") == self.pkg.revise_of, "revision parent mismatch")
+            approved_id = self.state["parentArxivId"]
+        require(arxiv == approved_id and encode(expected) == encode(remote),
                 "remote metadata differs from approved plan")
         uploads = data.get("uploads", draft.get("uploads"))
         require(isinstance(uploads, list) and len(uploads) == len(self.pkg.files), "unexpected remote files")
@@ -478,24 +699,46 @@ class Submission:
         self.write(phase="committed", receipt=summary(response))
 
     def result(self):
-        return {key: self.state[key] for key in ("draftId", "phase", "plan_sha256", "receipt") if key in self.state}
+        return {key: self.state[key] for key in ("draftId", "reviseOf", "phase", "plan_sha256", "receipt") if key in self.state}
+
+
+def companion_arguments(command):
+    command.add_argument("--repo", required=True, help="existing local paper-companion directory")
+    command.add_argument("--out", help="create a new package directory outside the repository")
+    command.add_argument("--revise-of", help="private source draft ID for a new revision")
+    command.add_argument("--include-lean", action="store_true", help="attach project sources under anc/lean/")
+    command.add_argument("--evidence", help="explicit verification.v1 JSON to include under anc/")
+    mode = command.add_mutually_exclusive_group()
+    mode.add_argument("--answers", help="approved metadata fields in a separate JSON file, or - for stdin")
+    mode.add_argument("--ask", action="store_true", help="ask the author to select each declaration locally")
 
 
 def parser():
     root = argparse.ArgumentParser(prog="hexagon-submit", allow_abbrev=False)
     sub = root.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor", help="offline credential presence and client version")
-    plan = sub.add_parser("plan", help="validate hexagon.json and hash only listed inputs")
+    companion_arguments(sub.add_parser("from-companion", allow_abbrev=False, help="prepare locally from a companion repository"))
+    menu = sub.add_parser("choices", allow_abbrev=False, help="show all personal decisions")
+    menu.add_argument("package", nargs="?")
+    menu.add_argument("--ask", action="store_true", help="return selections without modifying the package")
+    plan = sub.add_parser("plan", allow_abbrev=False, help="validate hexagon.json and hash only listed inputs")
     plan.add_argument("package")
-    sub.add_parser("receipt", help="read the local receipt for this exact package").add_argument("package")
-    for command in ("stage", "submit", "commit", "preview", "status", "check", "preview-status"):
+    plan.add_argument("--revise-of", help="bind a revision plan to the source draft ID")
+    receipt = sub.add_parser("receipt", allow_abbrev=False, help="read the local receipt for this exact package")
+    receipt.add_argument("package")
+    receipt.add_argument("--revise-of")
+    for command in ("stage", "submit", "revise", "commit", "preview", "status", "check", "preview-status"):
         p = sub.add_parser(command, allow_abbrev=False)
         if command in ("status", "check", "preview-status", "preview"):
             p.add_argument("draft_id")
         else:
             p.add_argument("package")
             p.add_argument("--plan-sha256", required=True)
-        if command in ("stage", "submit"):
+        if command in ("commit", "revise"):
+            p.add_argument("--revise-of", help="parent draft ID, as in plan or hexagon.json")
+        if command == "revise":
+            p.add_argument("--confirm-revise", action="store_true", required=True)
+        if command in ("stage", "submit", "revise"):
             p.add_argument("--confirm-upload", action="store_true", required=True)
         if command in ("commit", "submit"):
             p.add_argument("--confirm-submit", action="store_true", required=True)
@@ -520,20 +763,55 @@ def run(args, token):
         else:
             response = Client(token).request("GET", path)
         return {"draftId": args.draft_id, "response": summary(response)}
-    pkg = Package(args.package, token)
+    if command == "from-companion":
+        from types import ModuleType, SimpleNamespace
+        helper = Path(__file__).with_name("companion_export.py")
+        source = read_file(helper, MIB)
+        if os.name == "posix" and token:
+            info = helper.stat()
+            require(info.st_uid in (0, os.geteuid()) and not info.st_mode & 0o022, "untrusted companion helper")
+        module = ModuleType("companion_export")
+        exec(compile(source, str(helper), "exec"), module.__dict__)
+        helpers = SimpleNamespace(MIB=MIB, MAX_TEXT=MAX_TEXT, MAX_FILE=MAX_FILE, ALLOWED=ALLOWED,
+                                  DECISIONS=DECISIONS, LICENSES=LICENSES, Refused=Refused, require=require,
+                                  read_file=read_file, file_limit=file_limit, screen=screen, check_zip=check_zip,
+                                  relative=relative, identifier=identifier, encode=encode, decode=decode, ask=ask,
+                                  reject_credential_keys=reject_credential_keys, choices=choices, validate=validate,
+                                  answers_needed=answers_needed)
+        return module.prepare(args, helpers, token)
+    if command == "choices":
+        meta = {}
+        if args.package:
+            base = Path(os.path.abspath(Path(args.package).expanduser()))
+            meta = decode(read_file(base / "hexagon.json", MAX_TEXT)).get("metadata")
+            reject_credential_keys(meta)
+            screen(encode(meta), token)
+        require(isinstance(meta, dict), "metadata must be an object")
+        if args.ask:
+            ask(meta)
+            screen(encode(meta), token)
+        return {"choices": choices(meta), **answers_needed(meta), "network_required": False}
+    pkg = Package(args.package, token, revise_of=getattr(args, "revise_of", None))
     if command == "plan":
-        return {"plan_sha256": pkg.sha, "plan": pkg.plan, "network_required": False}
+        return {"plan_sha256": pkg.sha, "plan": pkg.plan, "choices": choices(pkg.meta),
+                **answers_needed(pkg.meta), "network_required": False}
     if command == "receipt":
         require(token, "use the same submission credential to identify the receipt")
         path = private_root() / (pkg.sha + ".json")
         require(path.is_file(), "no receipt for this exact plan and credential")
         return Submission(pkg, None, path).result()
     require(args.plan_sha256 == pkg.sha, "plan changed; review content, credential and metadata again")
+    if command == "revise":
+        require(pkg.revise_of, "revise requires the source draft ID via --revise-of or reviseOf")
+    elif command != "commit":
+        require(not pkg.revise_of, "use revise for a revision package")
+    show_choices(pkg.meta)
     if command in ("commit", "submit"):
         require(pkg.meta["rightsConfirmed"] is True, "final submission requires confirmed rights")
     api = Client(token)
     directory = private_root()
-    with locked(directory / (pkg.sha + ".lock")):
+    lock_id = digest(encode(["revise", pkg.revise_of])) if pkg.revise_of else pkg.sha
+    with locked(directory / (lock_id + ".lock")):
         submission = Submission(pkg, api, directory / (pkg.sha + ".json"))
         if command == "commit":
             require(submission.state.get("draftId") == args.draft_id, "wrong or unknown draft")
@@ -552,7 +830,7 @@ def main(argv=None):
     except Refused as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
-    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, RuntimeError,
+    except (OSError, ValueError, TypeError, KeyError, EOFError, OverflowError, RecursionError, RuntimeError,
             zipfile.BadZipFile, http.client.HTTPException) as exc:
         print(json.dumps({"ok": False, "error": type(exc).__name__, "hint": "inspect saved draft status before retrying"}))
         return 1

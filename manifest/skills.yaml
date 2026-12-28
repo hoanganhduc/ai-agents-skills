@@ -1965,7 +1965,7 @@
       ]
     },
     "hexagon-submit": {
-      "description": "Prepare, validate and submit mathematical works to Hexagon Math through its official API, with resumable TeX or ZIP uploads, preview and explicit approval before submission.",
+      "description": "Prepare new submissions, revisions and corrections on Hexagon Math from paper-companion, TeX or ZIP sources. Show all declaration choices and obtain explicit approval before upload and final submission.",
       "profiles": [
         "formal-research",
         "formal-research-remote",
@@ -1986,7 +1986,9 @@
       "required_dependencies": [
         "python-runtime"
       ],
-      "optional_dependencies": [],
+      "optional_dependencies": [
+        "pyyaml-python-package"
+      ],
       "optional_capabilities": [],
       "verification": [
         "file-exists",
@@ -2043,6 +2045,7 @@
         "python-runtime"
       ],
       "optional_dependencies": [
+        "pyyaml-python-package",
         "tex-runtime",
         "node-runtime",
         "pdftotext-system-tool",

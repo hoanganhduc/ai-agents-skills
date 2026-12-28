@@ -131,6 +131,7 @@ Status vocabulary used by `precheck`:
 | `pypdfium2-python-package` | `python` | pypdfium2; candidate set `docling` |
 | `pytest-python-package` | `python` | pytest |
 | `python-pptx-python-package` | `python` | pptx |
+| `pyyaml-python-package` | `python` | yaml |
 | `pyzotero-python-package` | `python` | pyzotero |
 | `rapidocr-python-package` | `python` | rapidocr; candidate set `docling` |
 | `requests-python-package` | `python` | requests |
@@ -210,6 +211,7 @@ Evidence inspected:
 | `Pillow` | `PIL` | Pillow>=10.2 | `linux`, `windows` | `slides-to-video`, `url-to-screenshot-runtime`, `venue-ranking-evidence` |
 | `PyMuPDF` | `fitz` | pymupdf; tikz semantic verifier pins PyMuPDF==1.27.2.2; slides-to-video pins PyMuPDF>=1.24 | `linux`, `windows` | `annotated-review`, `tikz-draw`, `slides-to-video` |
 | `PyPDF2` | `PyPDF2` | PyPDF2>=3.0.0 | `linux`, `windows` | `zotero`, `calibre` |
+| `PyYAML` | `yaml` | PyYAML | `linux`, `macos`, `windows`, `wsl` | `paper-companion`, `hexagon-submit` |
 | `docling` | `docling` | docling>=2.88.0,<3 | `linux`, `windows` | `docling` |
 | `docling-mcp` | `docling_mcp` | docling-mcp | `windows` | `docling MCP integration` |
 | `ebooklib` | `ebooklib` | ebooklib>=0.18 | `linux`, `windows` | `calibre EPUB metadata` |

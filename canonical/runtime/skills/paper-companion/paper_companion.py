@@ -638,11 +638,19 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--apply", action="store_true", help="write the planned files; existing files are kept")
     sub.add_parser("check", help="the checks of a paper repository that need no Lean").add_argument("--repo", required=True)
     sub.add_parser("ready", help="the checklist before publication").add_argument("--repo", required=True)
+    sub.add_parser("hexagon", help="prepare a local TeX submission package with the hexagon-submit runtime")
     build_site.site_commands(sub)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["hexagon"]:
+        # Delegate preparation only. A repository must never select a remote command.
+        helper = load_module(HERE.parent / "hexagon-submit" / "hexagon_submit.py", "_companion_hexagon")
+        if helper is None:
+            return usage_error("hexagon", "install the hexagon-submit runtime")
+        return helper.main(["from-companion", *argv[1:]])
     args = parser().parse_args(argv)
     handlers = {"init": cmd_init, "check": cmd_check, "ready": cmd_ready, "preview": cmd_preview,
                 "interactions": cmd_interactions}

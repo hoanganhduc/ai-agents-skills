@@ -663,6 +663,10 @@
     "shapely-python-package": {"type": "python", "module": "shapely"},
     "svgelements-python-package": {"type": "python", "module": "svgelements"},
     "numpy-python-package": {"type": "python", "module": "numpy"},
+    "pyyaml-python-package": {
+      "type": "python",
+      "module": "yaml"
+    },
     "requests-python-package": {"type": "python", "module": "requests"},
     "feedparser-python-package": {"type": "python", "module": "feedparser"},
     "vnu-eoffice-python-package": {"type": "python", "module": "vnu_eoffice", "modules": ["vnu_eoffice", "requests", "bs4"], "candidate_set": "vnu-eoffice", "authoritative_first_existing": true},
