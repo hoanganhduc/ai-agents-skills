@@ -285,7 +285,7 @@ When asked to submit or revise on Hexagon, use the `hexagon-submit` skill.
 Start with a local preview using the following companion command.
 
 ```bash
-"$AAS_RUNTIME_ROOT/run_skill.sh" \
+"${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
   skills/paper-companion/run_paper_companion.sh hexagon --repo "$REPO"
 ```
 

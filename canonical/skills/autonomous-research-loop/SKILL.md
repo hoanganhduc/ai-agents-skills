@@ -156,9 +156,11 @@ happens inside it.
 
 Route heavy computation (exhaustive enumeration, certificate suites, censuses)
 through the unified broker exposed by `modal-research-compute`. The recommended
-order is `local > Kaggle > Modal > Hetzner > GitHub Actions`; a valid custom order
+order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`; a valid custom order
 keeps local first and may reorder or omit unique remote lanes, while explicit
 backend overrides are hard pins that still pass lane safety gates.
+Colab requires a portable bundle and separate approval for network access and
+possible CU use. A loop cannot grant this approval.
 
 **User-named compute resources are strict.** If the user asks for specific lanes
 (e.g. "use Hetzner and Kaggle", "no local dual residual"), encode that on the job as
@@ -173,7 +175,7 @@ while an allowlist is active (see `canonical/instructions/compute-offload-routin
 Let the broker's adequacy and self-preservation policy decide among **permitted**
 lanes. Use `run plan` as the **routing** decision boundary. Execute a selected
 Kaggle or Hetzner lane through its corresponding lane skill (`preflight`, then
-Hetzner `oneshot --confirm` or Kaggle `run --confirm`); `run submit` dispatches
+Hetzner `oneshot --confirm` or Kaggle `run --confirm`); `run submit job.json` dispatches
 only Modal/GitHub Actions. Ensure lane credentials are in the process
 environment before lifecycle verbs (Hetzner: `HCLOUD_TOKEN` in env only — never
 print or argv). If a strict allowlist reports all lanes exhausted, re-run

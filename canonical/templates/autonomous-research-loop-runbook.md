@@ -68,8 +68,8 @@ budget and credit state stay in this runbook.
 | `max_wall_minutes` |  |  |
 | `max_usd` |  | `0.0` or null is the **uncapped sentinel**: condition (c) cannot fire on it even when `spent_usd` is positive. Set a positive value for a cap that can fire. The cap is accounting over self-reported usage between iterations, not a spending limit: `spent_usd` adds the `--usd` amounts iterations report, and an iteration that reports none is recorded as `unreported` and adds nothing. |
 | `max_tokens` |  | Same sentinel rule: `0` or null means uncapped. Same accounting rule over the `--tokens` amounts iterations report. |
-| `compute_backend` |  | Recommended order: `local > Kaggle > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored, with local first and remote lanes unique. |
-| `compute_guard_status` |  | Record each attempted lane and its applicable guard: Kaggle owner/bundle/intent checks, `Modal USD`, `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`. Kaggle live execution is one-unit CPU only; GPU and multi-run are planning-only. A failed lane falls through to the next permitted lane. |
+| `compute_backend` |  | Recommended order: `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored, with local first and remote lanes unique. |
+| `compute_guard_status` |  | Record each attempted lane and its applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`, `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`. Kaggle live execution is one-unit CPU only; GPU and multi-run are planning-only. A failed lane falls through to the next permitted lane. |
 | `spent_iterations` |  |  |
 | `spent_usd` |  |  |
 | `spent_tokens` |  |  |
@@ -197,11 +197,13 @@ let one substitute for the other.
 
 When a step needs heavy computation, route it through `modal-research-compute`.
 
-- The recommended automatic order is `local > Kaggle > Modal > Hetzner > GitHub Actions`;
+- The recommended automatic order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`;
   a valid custom configured order is honored, with local first and remote lanes unique.
+- Colab accepts one portable bundle after per-job approval of network access
+  and possible CU use. A failed submission cannot authorize a paid fallback.
 - Kaggle live work is limited to reviewed one-unit CPU bundles; GPU and
   multi-run are planning-only. Before dispatch, record the selected lane and
-  its applicable guard: Kaggle owner/bundle/intent checks, `Modal USD`,
+  its applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`,
   `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`.
   `Kaggle GPU-hours` estimates do not authorize live GPU submission.
 - The hardware rule applies to every remote script: it must **always implement
@@ -218,7 +220,7 @@ When a step needs heavy computation, route it through `modal-research-compute`.
 Append one row per loop. Each row maps to `iterations.jsonl` via the
 `autonomous-research-loop-runtime` append step.
 
-| `iteration_id` | Started at | Ended at | `selected_path` (single chosen approach) | Mode | `solver_provider` | `verifier_provider(s)` | Evidence / verification IDs | Contradiction? (backtrack target) | Fresh-agent recheck? | `compute_backend` (local/Kaggle/Modal/Hetzner/GitHub Actions) | Compute guard checked (Kaggle owner/bundle/intent / `Modal USD` / `Hetzner EUR` / `Hetzner teardown` / `GitHub Actions minutes`) | Budget spent | Decision | `termination_reason` |
+| `iteration_id` | Started at | Ended at | `selected_path` (single chosen approach) | Mode | `solver_provider` | `verifier_provider(s)` | Evidence / verification IDs | Contradiction? (backtrack target) | Fresh-agent recheck? | `compute_backend` (local/Kaggle/Colab/Modal/Hetzner/GitHub Actions) | Compute guard checked (Kaggle owner/bundle/intent / `Colab compute units` / `Modal USD` / `Hetzner EUR` / `Hetzner teardown` / `GitHub Actions minutes`) | Budget spent | Decision | `termination_reason` |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | I1 |  |  |  |  |  |  |  |  |  |  |  |  | `continue` |  |
 

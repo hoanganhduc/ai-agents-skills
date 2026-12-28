@@ -199,7 +199,9 @@ class ResearchWorkflowIntegrationDocTests(unittest.TestCase):
         routing = self.read(
             REPO_ROOT / "canonical" / "instructions" / "compute-offload-routing.md"
         )
-        self.assertIn("local > Kaggle > Modal > Hetzner > GitHub Actions", routing)
+        backends = ("local", "Kaggle", "Colab", "Modal", "Hetzner", "GitHub Actions")
+        order = " > ".join(backends)
+        self.assertIn(order, routing)
 
         workflow_templates = (
             "autonomous-research-loop-runbook.md",
@@ -210,6 +212,7 @@ class ResearchWorkflowIntegrationDocTests(unittest.TestCase):
         )
         required_guard_terms = (
             "Kaggle GPU-hours",
+            "Colab compute units",
             "Modal USD",
             "Hetzner EUR",
             "Hetzner teardown",
@@ -218,7 +221,10 @@ class ResearchWorkflowIntegrationDocTests(unittest.TestCase):
         for name in workflow_templates:
             text = self.read(TEMPLATES / name)
             with self.subTest(template=name):
-                self.assertIn("local > Kaggle > Modal > Hetzner > GitHub Actions", text)
+                self.assertIn(order, text)
+                for line in text.splitlines():
+                    if "`compute_backend` (" in line:
+                        self.assertIn("/".join(backends), line.replace(" / ", "/"))
                 self.assertIn("custom configured order is honored", text)
                 self.assertIn("all permitted lanes", text)
                 self.assertIn("explicit backend override", text)

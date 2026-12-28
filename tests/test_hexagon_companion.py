@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 import zipfile
 
+from tests import runner_child_env
 from tests.test_hexagon_submit import Backend, META, TOKEN, hx, SOURCE
 
 PAPER = SOURCE.parent.parent / "paper-companion" / "paper_companion.py"
@@ -228,9 +229,11 @@ class ExportTests(unittest.TestCase):
 
     def test_paper_companion_invokes_only_export(self):
         cmd = [sys.executable, "-IB", str(PAPER), "hexagon", "--repo", str(self.repo)]
-        proc = subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8", timeout=15)
+        env = runner_child_env()
+        proc = subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8", timeout=15, env=env)
         self.assertEqual(json.loads(proc.stdout)["zip_sha256"], self.export()["zip_sha256"])
-        self.assertNotEqual(subprocess.run(cmd + ["--confirm-submit"], capture_output=True, timeout=15).returncode, 0)
+        refused = subprocess.run(cmd + ["--confirm-submit"], capture_output=True, timeout=15, env=env)
+        self.assertNotEqual(refused.returncode, 0)
 
 
 class RevisionBackend(Backend):

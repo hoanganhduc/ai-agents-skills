@@ -26,7 +26,8 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
     already exists (so it cannot fight a config another tool manages)."""
 
     def _make_workspace(self, tmp: Path) -> Path:
-        ws = tmp / "ws"
+        # Keep the example's ../../memories state root inside this fixture.
+        ws = tmp / "runtime" / "workspace"
         (ws / "config").mkdir(parents=True)
         shutil.copy(EXAMPLE, ws / "config" / "research-compute.example.toml")
         return ws
@@ -87,15 +88,22 @@ class ResearchComputeBootstrapTests(unittest.TestCase):
 
             self.assertTrue(result["ok"])
             self.assertTrue(result["config"]["generated"])
-            self.assertEqual(result["doctor"]["routing_order"],
-                             ["local", "kaggle", "colab", "modal", "hetzner", "gha"])
             self.assertTrue(config_path.exists())
 
             text = config_path.read_text(encoding="utf-8")
+            self.assertIn('routing_order = ["local", "kaggle", "colab", "modal", "hetzner", "gha"]', text)
             self.assertIn("[gha]", text)
             self.assertNotIn("example-install", text)
             self.assertEqual(result["config"]["install_id"], socket.gethostname() or "research-compute")
             self.assertIn(result["config"]["platform"], {"linux", "macos", "windows"})
+
+    @_STATE_DACL_SKIP
+    def test_bootstrap_doctor_reads_generated_order(self) -> None:
+        # The nested doctor additionally requires an admissible private state directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            doctor = self._run_bootstrap(self._make_workspace(Path(tmp)))["doctor"]
+            self.assertEqual(doctor.get("routing_order"),
+                             ["local", "kaggle", "colab", "modal", "hetzner", "gha"], doctor)
 
     def test_does_not_clobber_existing_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

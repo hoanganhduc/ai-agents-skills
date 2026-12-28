@@ -285,13 +285,15 @@ build contradicts it.
 Most Lean elaboration is local. If a build, large `decide`/`native_decide`
 enumeration, or a Mathlib-scale rebuild is too heavy for local execution, route
 it through `modal-research-compute`. The recommended automatic order is
-`local > Kaggle > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored,
+`local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored,
 with local first and remote lanes unique.
 
+- Colab accepts one portable bundle after per-job approval of network access
+  and possible CU use. A failed submission cannot authorize a paid fallback.
 - Kaggle live work is limited to reviewed one-unit CPU bundles; GPU and
   multi-run are planning-only. CPU has no broker cost gate, but provider limits
   still require qualification. Before dispatch, record the lane and its
-  applicable guard: Kaggle owner/bundle/intent checks, `Modal USD`,
+  applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`,
   `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`.
 - `Kaggle GPU-hours` estimates are planning-only and do not authorize live GPU submission.
 - Any offloaded build script must **utilize the available hardware** (cores,

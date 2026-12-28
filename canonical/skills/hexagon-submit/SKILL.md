@@ -102,13 +102,12 @@ project, `~/.config/ai-agents-skills/hexagon.env` on Linux (mode `0600`).
 The optional `AAS_HEXAGON_SECRETS_FILE` points to another private file.
 Use this pointer on Windows. The installer does not create credentials.
 
-Set `AAS_RUNTIME_ROOT` to the installed runtime for the current agent.
-For example, the shared Linux installation normally uses
-`$HOME/.local/share/ai-agents-skills/runtime`. Use the guarded launcher.
+Use the guarded launcher. It defaults to the shared Linux installation.
+Set `AAS_RUNTIME_ROOT` if this agent uses a different managed runtime.
 
 ```bash
 hexagon_deposit() {
-  "$AAS_RUNTIME_ROOT/run_skill.sh" \
+  "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
     skills/hexagon-submit/run_hexagon_submit.sh "$@"
 }
 hexagon_deposit doctor

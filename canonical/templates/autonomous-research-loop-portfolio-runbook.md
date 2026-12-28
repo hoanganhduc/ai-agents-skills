@@ -7,7 +7,7 @@ highest-probability path from the start, this one presumes a **diverse
 multi-approach portfolio**, adds a rigorous definition-of-done, an approach
 registry with blocked-route discipline, and an adversarial audit gate. It keeps
 the same operational spine: the four stop conditions, cross-agent verification,
-fresh-agent backtracking, and five-lane broker-routed heavy-compute offload with
+fresh-agent backtracking, and broker-routed heavy-compute offload with
 per-lane safety gates.
 
 Prefer this runbook when the problem is genuinely open, no single approach is
@@ -138,8 +138,8 @@ budget and credit state stay in this runbook.
 | `max_wall_minutes` |  |  |
 | `max_usd` |  | User-set spend cap; hitting it is terminal condition (c). `0.0` or null is the uncapped sentinel: (c) cannot fire on it even when `spent_usd` is positive. The cap is accounting over self-reported usage between iterations, not a spending limit: `spent_usd` adds the `--usd` amounts iterations report, and an iteration that reports none is recorded as `unreported` and adds nothing. |
 | `max_tokens` |  | User-set token cap; hitting it is terminal condition (c). Same sentinel rule: `0` or null means uncapped. Same accounting rule over the `--tokens` amounts iterations report. |
-| `compute_backend` |  | Recommended order: `local > Kaggle > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored, with local first and remote lanes unique. |
-| `compute_guard_status` |  | Record each attempted lane and its applicable guard: Kaggle owner/bundle/intent checks, `Modal USD`, `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`. Kaggle live execution is one-unit CPU only; GPU and multi-run are planning-only. A failed lane falls through to the next permitted lane. |
+| `compute_backend` |  | Recommended order: `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`; a valid custom configured order is honored, with local first and remote lanes unique. |
+| `compute_guard_status` |  | Record each attempted lane and its applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`, `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`. Kaggle live execution is one-unit CPU only; GPU and multi-run are planning-only. A failed lane falls through to the next permitted lane. |
 | `credit_checked_at` |  | Timestamp of the last applicable budget, quota, or teardown-guard check. |
 | `spent_iterations` |  |  |
 | `spent_portfolio_iterations` |  |  |
@@ -359,11 +359,13 @@ let one substitute for the other.
 
 When a step needs heavy computation, route it through `modal-research-compute`.
 
-- The recommended automatic order is `local > Kaggle > Modal > Hetzner > GitHub Actions`;
+- The recommended automatic order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`;
   a valid custom configured order is honored, with local first and remote lanes unique.
+- Colab accepts one portable bundle after per-job approval of network access
+  and possible CU use. A failed submission cannot authorize a paid fallback.
 - Kaggle live work is limited to reviewed one-unit CPU bundles; GPU and
   multi-run are planning-only. Before dispatch, record the selected lane and
-  its applicable guard: Kaggle owner/bundle/intent checks, `Modal USD`,
+  its applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`,
   `Hetzner EUR`, `Hetzner teardown`, or `GitHub Actions minutes`.
   `Kaggle GPU-hours` estimates do not authorize live GPU submission.
 - The hardware rule applies to every remote script: it must **always implement
@@ -415,8 +417,8 @@ Detail fields recorded per iteration:
 - evidence / verification ids
 - backtrack trigger (contradiction / refutation / stall) and backtrack target, if any
 - fresh-agent recheck result (`pass` / `not-applicable`)
-- `compute_backend` (local / Kaggle / Modal / Hetzner / GitHub Actions)
-- attempted-lane compute guards: Kaggle owner/bundle/intent checks, `Modal USD`, `Hetzner EUR`,
+- `compute_backend` (local / Kaggle / Colab / Modal / Hetzner / GitHub Actions)
+- attempted-lane compute guards: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`, `Hetzner EUR`,
   `Hetzner teardown`, `GitHub Actions minutes`, plus `credit_checked_at` and the
   selected lane after fall-through
 - budget spent this loop, including `spent_portfolio_iterations`

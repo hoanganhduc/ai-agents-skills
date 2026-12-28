@@ -14,13 +14,12 @@ runtime can disappear at any time.
 
 ## Controller setup
 
-Use the managed runtime for this agent. The shell examples assume
-`AAS_RUNTIME_ROOT` points to that installation. A shared Linux install
-normally uses `$HOME/.local/share/ai-agents-skills/runtime`.
+The shell examples use the shared Linux installation by default.
+Set `AAS_RUNTIME_ROOT` if this agent uses a different managed runtime.
 
 ```bash
 colab_compute() {
-  "$AAS_RUNTIME_ROOT/run_skill.sh" \
+  "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
     skills/colab-research-compute/run_colab_research_compute.sh "$@"
 }
 colab_compute colab-doctor

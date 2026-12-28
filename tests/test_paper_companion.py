@@ -780,6 +780,9 @@ class CheckTests(unittest.TestCase):
     def test_links_lead_to_files_headings_and_the_lines_of_lean_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = make_repo(tmp)
+            if sys.version_info < pc.build_site.SCRIPTS_PYTHON:
+                # The generator needs tomllib. Supply its heading for the link test on 3.10.
+                write(repo, "CORRESPONDENCE.md", "# Paper correspondence\n\n## Theorem 1.1\n")
             self.assertEqual(pc.check_links(repo).status, "pass", pc.check_links(repo).detail)
             readme = (repo / "README.md").read_text(encoding="utf-8")
             write(repo, "README.md", readme + "\n[x](https://example.org/a#b) [x](mailto:x) [x](paper/) [x](#11-licence) "

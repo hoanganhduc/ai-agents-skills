@@ -690,12 +690,16 @@
             },
             {
               "path": "credential_present",
-              "equals": false
+              "equals": true
             }
           ]
         },
-        "env_canaries": {
-          "HEXAGON_SUBMISSION_TOKEN": "HEXAGON-SMOKE-AMBIENT-CANARY"
+        "secret_file_canaries": {
+          "pointer_env": "AAS_HEXAGON_SECRETS_FILE",
+          "format": "env",
+          "values": {
+            "HEXAGON_SUBMISSION_TOKEN": "HEXAGON-SUBMISSION-SMOKE-CANARY"
+          }
         }
       }
     },
@@ -6450,6 +6454,13 @@
         "expect": {
           "exit_code": 0,
           "stdout_regex": "\"google_contacted\": false"
+        },
+        "secret_file_canaries": {
+          "pointer_env": "AAS_COMPUTE_SECRETS_FILE",
+          "format": "env",
+          "values": {
+            "KAGGLE_API_TOKEN": "COLAB-COMPUTE-SMOKE-CANARY"
+          }
         },
         "fixtures": [
           {
