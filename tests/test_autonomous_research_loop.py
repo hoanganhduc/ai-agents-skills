@@ -607,6 +607,38 @@ class AutonomousResearchLoopTests(unittest.TestCase):
         self.assertEqual(payload["validation_status"], "ok")
         self.assertEqual(payload["iterations"], 1)
 
+    def test_new_loop_defaults_to_enforce_for_cli_and_direct_callers(self) -> None:
+        mod = _load_arl_runtime()
+        parser = mod.build_parser()
+        for case in ("cli", "missing", None, ""):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                loop = Path(tmp).resolve() / "loop"
+                args = parser.parse_args([
+                    "init", "--dir", str(loop), "--goal", "test creation",
+                    "--success-criteria", "check the saved mode",
+                ])
+                if case == "missing":
+                    del args.goal_focus_mode
+                elif case != "cli":
+                    args.goal_focus_mode = case
+                mod.init_loop(args)
+                self.assertEqual(mod.goal_focus_runtime_mode(loop), "enforce")
+
+    def test_new_loop_respects_explicit_goal_focus_opt_outs(self) -> None:
+        mod = _load_arl_runtime()
+        parser = mod.build_parser()
+        for mode in ("monitor", "off"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                loop = Path(tmp).resolve() / "loop"
+                args = parser.parse_args([
+                    "init", "--dir", str(loop), "--goal", "test creation",
+                    "--success-criteria", "check the saved mode",
+                    "--goal-focus-mode", mode,
+                ])
+                mod.init_loop(args)
+                self.assertEqual(mod.goal_focus_runtime_mode(loop), mode)
+                self.assertEqual(mod.goal_focus_state_present(loop), mode == "monitor")
+
     def test_runtime_helper_init_append_validate_status_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "loop"

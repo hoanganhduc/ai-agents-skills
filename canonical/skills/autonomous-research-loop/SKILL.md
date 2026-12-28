@@ -11,6 +11,12 @@ contract, not an instruction to run indefinitely.
 
 ## Core Rule
 
+Every new autonomous research loop (ARL) defaults to Goal Focus v2 in
+`enforce` mode, including interactive, scripted and custom workflows.
+Use `monitor` or `off` only when explicitly requested. Preserve the recorded
+mode on resume. The loop's task mode, including `monitor`, is independent of
+its Goal Focus mode.
+
 Every autonomous loop must have:
 
 1. A concrete goal.
@@ -63,7 +69,8 @@ budget or append-only iteration ledger.
 
 If a runtime helper is available, prefer the companion
 `autonomous-research-loop-runtime` skill to initialize and validate these files.
-If it is not available, create the files manually in the same structure.
+If it is unavailable, include the Goal Focus files in the manual setup.
+Keep the reviewed-plan and result-review gates in place before proceeding.
 
 ## Loop Modes
 
@@ -290,10 +297,8 @@ for CodeWhale. Re-pin after provider updates. The runtime companion documents
 the optional dependency-root pin, validated `AAS_AUTOLOOP_RESOURCE_*`
 overrides, default limits, and the pre-exec cgroup/RLIMIT attestation gate.
 
-For an open problem or long-horizon claim, use Goal Focus v2 when the runtime
-companion is available. It turns the main goal, obligation structure, approach
-portfolio, and selected next action into revisioned control state instead of
-letting stale campaign prose decide what runs next.
+Goal Focus v2 records the main goal, obligations, approach portfolio and
+selected next action in revisioned control files.
 
 ### Authoritative files and projections
 
@@ -322,8 +327,10 @@ Modes are:
 - `enforce`: require coherent, reviewed, unexpired state before dispatch. A
   pending candidate or unresolved replan trigger prevents new primary work.
 
-New goal-focused v2 loops use `enforce`. Existing v1 loops do not change mode
-merely because the runtime is upgraded; migrate them explicitly.
+The runtime's `init` defaults to `--goal-focus-mode enforce`. A runtime
+upgrade leaves existing v1 loops unchanged until explicit migration.
+If a requested driver such as `drive --cmd` cannot enforce Goal Focus,
+report the incompatibility and keep the mode unchanged.
 
 ### Pre-dispatch selection and replanning
 
@@ -643,7 +650,8 @@ Goal Focus enforce, goal_priority hard, notify auto/on; Linux/macOS/Windows/WSL)
 
 ```bash
 # --policy-file (or AAS_FORCE_LOOP_POLICY_FILE) names the owner-private host policy
-... force-loop/run_force_loop.sh bootstrap --loop <loop_dir> --root <project> --profile formal --goal "…" --policy-file <abs_path>
+... force-loop/run_force_loop.sh bootstrap --loop <loop_dir> --root <project> --profile formal \
+  --goal "…" --success-criteria "…" --policy-file <abs_path>
 ... force-loop/run_force_loop.sh start --loop <loop_dir> --root <project> --provider <claude|codex|…> --policy-file <abs_path>
 ```
 

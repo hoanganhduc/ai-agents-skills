@@ -850,6 +850,7 @@ class CliSmokeTests(unittest.TestCase):
                 0,
             )
             plan = json.loads((good / "current_plan.json").read_text(encoding="utf-8"))
+            self.assertEqual(plan["enforcement_mode"], "enforce")
             allowed = set(plan.get("compute_policy", {}).get("allowed_services") or ())
             pinned = set(
                 json.loads((good / "compute_policy.json").read_text(encoding="utf-8"))

@@ -21,6 +21,7 @@ checks.
 | Workspace (holds `loop_state.json`, `budget.json`, `iterations.jsonl`, `recovery.md`) |  |
 | Research question |  |
 | Loop mode |  |
+| Goal Focus v2 mode | `enforce` by default on every new loop |
 | Status | `planned` |
 
 Status values: `planned`, `running`, `paused`, `blocked`, `completed`,
@@ -28,6 +29,11 @@ Status values: `planned`, `running`, `paused`, `blocked`, `completed`,
 
 Loop mode values (from `autonomous-research-loop`): `monitor`,
 `bounded-research`, `implementation-support`, `panel-loop`, `recovery`.
+
+The loop mode is independent of Goal Focus. Use `--goal-focus-mode monitor`
+or `--goal-focus-mode off` only on explicit request. Preserve the recorded
+mode on resume. In `enforce` mode follow the reviewed `current_plan.json`
+and submit iteration candidates for host review before ledger append.
 
 ## Stop Conditions
 

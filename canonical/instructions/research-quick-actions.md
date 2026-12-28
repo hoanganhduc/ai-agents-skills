@@ -30,7 +30,7 @@ Templates are guidance runbooks; pair them with the backing skills they list.
 
 | Task | Template |
 |---|---|
-| Continuous / autonomous research until a stop condition | `autonomous-research-loop-runbook` |
+| Continuous / autonomous research until a stop condition | `autonomous-research-loop-runbook` + `goal-focus` (new loops default to `enforce`) |
 | Multi-phase research run (scope -> search -> analyze -> verify -> deliver) | `research-workflow-runbook` |
 | Pre-research scoping | `research-scope-brief` |
 | Final research report | `deep-research-report` |

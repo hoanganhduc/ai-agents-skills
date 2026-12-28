@@ -17,8 +17,9 @@ config object exists and `AAS_AUTOLOOP_GOAL_PRIORITY=on` forces enable. Set
 `"enabled": false` or `AAS_AUTOLOOP_GOAL_PRIORITY=off` to opt out.
 
 This is the legacy v1 compatibility contract. Its executable defaults are
-`"enabled": false` and `"discipline_mode": "soft"`. New loops should use Goal
-Focus v2 in `enforce` mode; see the `goal-focus` template.
+`"enabled": false` and `"discipline_mode": "soft"`. New loops default to Goal
+Focus v2 in `enforce` mode independently of these v1 settings. See the
+`goal-focus` template.
 
 v1 is not only a pre-migration state: the scripted force-loop kit installs
 `goal_priority` **enabled/hard alongside** Goal Focus v2 `enforce` as its

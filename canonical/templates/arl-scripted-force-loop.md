@@ -13,14 +13,15 @@ targets; Linux / macOS / Windows / WSL).
 ```bash
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
   skills/autonomous-research-loop-runtime/force-loop/run_force_loop.sh \
-  bootstrap --loop "$LOOP" --root "$ROOT" --profile formal --goal "…"
+  bootstrap --loop "$LOOP" --root "$ROOT" --profile formal \
+  --goal "…" --success-criteria "…" --policy-file "$AAS_FORCE_LOOP_POLICY_FILE"
 ```
 
 Windows: `run_force_loop.ps1` via `run_skill.ps1`.
 
 ## Defaults
 
-- Goal Focus **enforce**
+- Goal Focus **enforce**, the default for all new autonomous research loops
 - goal_priority **hard**
 - **notify** auto/on
 - Foreground start on all OS

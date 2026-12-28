@@ -6,6 +6,14 @@ autonomous loop is active, including every loop started through the
 `autonomous-research-loop` skill and its runtime helper, in any domain
 (research, formalization, migration, audit, refactor, and similar).
 
+## Creating a loop
+
+Initialize every new autonomous research loop with Goal Focus v2 in
+`enforce` mode by default. Use `monitor` or `off` only on explicit request.
+Preserve the existing mode on resume. A custom driver or an unavailable
+provider does not authorize a downgrade. Goal Focus governs direction and
+result review separately from the stop policy below.
+
 ## Stop policy (strict priority order)
 
 **Priority 0 — user requirements override everything.** Whatever the user

@@ -39,6 +39,7 @@ and credit checks.
 | Workspace (holds `loop_state.json`, `budget.json`, `iterations.jsonl`, `recovery.md`, `approach_registry.md`) |  |
 | Research question |  |
 | `loop_mode` (skill mode) |  |
+| Goal Focus v2 mode | `enforce` by default on every new loop |
 | Status | `planned` |
 
 Status values: `planned`, `running`, `paused`, `blocked`, `completed`,
@@ -54,6 +55,13 @@ status field alone.
 `path_mode` (`single-path` / `portfolio`), which is chosen per loop in Approach
 Triage. This runbook usually runs `loop_mode: panel-loop` while in portfolio
 `path_mode`, and `bounded-research` after it collapses to single-path.
+
+Goal Focus is independent of `loop_mode` and `path_mode`. Use
+`--goal-focus-mode monitor` or `--goal-focus-mode off` only on explicit
+request. Preserve the recorded mode on resume. In `enforce` mode the
+portfolio informs strategy review. The runtime's `approach_registry.json`
+and reviewed `current_plan.json` govern the single primary dispatch. Submit
+each iteration candidate for host review before ledger append.
 
 ## Definition of Done
 

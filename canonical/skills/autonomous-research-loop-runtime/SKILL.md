@@ -25,14 +25,20 @@ From a configured ai-agents-skills runtime, prefer:
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh selftest
 ```
 
-Common commands:
+Every new autonomous research loop (ARL) defaults to Goal Focus v2
+`enforce`, whether created by CLI `init` or Python `init_loop`. Use
+`--goal-focus-mode monitor` for observation or `--goal-focus-mode off` for
+legacy operation only on explicit request. Resuming a loop preserves its
+recorded mode.
+
+Use these commands to initialize and inspect a new loop.
 
 ```bash
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh init --dir research/run --goal "..." --success-criteria "..."
 ```
 
 ```bash
-bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh append-iteration --dir research/run --mode bounded-research --objective "Check evidence gaps" --decision continue
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh goal-focus status --dir research/run
 ```
 
 ```bash
@@ -43,6 +49,14 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh status --dir research/run
 ```
 
+In `enforce` mode, `append-iteration` requires a live host dispatch and
+stages a candidate for independent review. The following direct append
+example is for an existing legacy or monitor loop.
+
+```bash
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh append-iteration --dir research/legacy-run --mode bounded-research --objective "Check evidence gaps" --decision continue
+```
+
 Record a dead end in a legacy or monitor loop, and list the open ones (see
 [Negative space](#negative-space-dead-ends)). Give the row its approach id, and
 its campaign id where the loop has campaigns: in a Goal Focus loop a row
@@ -51,15 +65,14 @@ iteration prompt and the briefs, while mechanism warnings and
 `host_handoff.md` still list it.
 
 ```bash
-bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh negative-space add --dir research/run --approach-id approach-a --campaign-id campaign-a --kind dead_end --mechanism "..." --failure "..." --reopen-condition "..." --evidence-id E1
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh negative-space add --dir research/legacy-run --approach-id approach-a --campaign-id campaign-a --kind dead_end --mechanism "..." --failure "..." --reopen-condition "..." --evidence-id E1
 ```
 
 ```bash
-bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh negative-space list --dir research/run
+bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh negative-space list --dir research/legacy-run
 ```
 
-Initialize a new goal-focused loop in enforce mode (the default for new v2
-state), or select an explicit compatibility mode:
+A creation script can also pin the default explicitly.
 
 ```bash
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh init \
@@ -110,9 +123,11 @@ driver that runs one iteration per loop until `done` (the POSIX
 A chat session cannot run hundreds of loop iterations: context windows and turn
 boundaries end it. Unattended execution therefore uses `drive`, which respawns a
 FRESH headless agent session per iteration against the on-disk loop files and
-owns the stop conditions itself. Choose one of `--cmd`, `--provider`, or the
-Linux/WSL `--reviewed` profile below. With `--provider` the runtime builds the standard
-one-iteration invocation for that install target:
+owns the stop conditions itself. In `enforce` mode use an attested `--provider`.
+If a requested `--cmd` or Linux/WSL `--reviewed` workflow is incompatible,
+report the conflict and keep enforcement enabled. The table shows how
+`--provider` builds an invocation for each install target. Enforced runs
+also require the transport and identity checks described under Goal Focus v2.
 
 | Provider (target) | Iteration command built by `agent-cmd` / `drive --provider` |
 |---|---|
@@ -126,8 +141,9 @@ one-iteration invocation for that install target:
 `<prompt>` is the standard one-iteration contract: read `recovery.md` and the
 ledger, execute the single recorded next action under the loop policy,
 self-check the result (independent review is recorded only by the host or by a
-reviewer the host dispatches), append exactly one iteration record, refresh the
-recovery files, exit. On the last iteration the budget allows it also carries
+reviewer the host dispatches), and submit one iteration record. In `enforce`
+mode the host finalizes the record and refreshes recovery after review.
+On the last iteration the budget allows it also carries
 the collection contract (see [Loop endings](#loop-endings)). Inspect it with
 `agent-cmd --provider <p> --dir <loop> --print-prompt`.
 OpenClaw is not a driver target (no local agent CLI); drive its loops from a
@@ -178,10 +194,10 @@ arl=skills/autonomous-research-loop-runtime/run_autonomous_research_loop.sh
 "$runner" "$arl" auth-check --provider antigravity --binary "$AGY_BIN" --agy-headless
 ```
 
-Use absolute paths to trusted executables and directories. Use an existing
-approved legacy loop, or create a fresh one with `init --goal-focus-mode off`
-and an explicit goal, success criteria and budget. A private loop directory
-outside the checkout keeps unpublished notes separate. Choose a wall-time
+Use absolute paths to trusted executables and directories. This example
+assumes an explicitly approved legacy loop with a goal, success criteria
+and budget. A private loop directory outside the checkout keeps unpublished
+notes separate. Choose a wall-time
 budget that covers the intended number of cycles. The following example
 starts real provider calls.
 
@@ -252,7 +268,8 @@ Every command that writes or reads pins needs the host policy file, either as
 ```bash
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
   skills/autonomous-research-loop-runtime/force-loop/run_force_loop.sh \
-  bootstrap --loop research/run --root "$PWD" --profile formal --goal "..." \
+  bootstrap --loop research/run --root "$PWD" --profile formal \
+  --goal "..." --success-criteria "..." \
   --policy-file /abs/path/host-policy.env
 bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
   skills/autonomous-research-loop-runtime/force-loop/run_force_loop.sh \
@@ -264,7 +281,7 @@ Windows (PowerShell only; the same policy file is read by `Load-LoopEnv.ps1`):
 
 ```powershell
 $runtime = if ($env:AAS_RUNTIME_ROOT) { $env:AAS_RUNTIME_ROOT } else { "$env:LOCALAPPDATA\ai-agents-skills\runtime" }
-& "$runtime\run_skill.ps1" skills/autonomous-research-loop-runtime/force-loop/run_force_loop.ps1 bootstrap --loop research\run --root $PWD --profile formal --goal "..." --policy-file C:\abs\path\host-policy.env
+& "$runtime\run_skill.ps1" skills/autonomous-research-loop-runtime/force-loop/run_force_loop.ps1 bootstrap --loop research\run --root $PWD --profile formal --goal "..." --success-criteria "..." --policy-file C:\abs\path\host-policy.env
 ```
 
 Pack docs: `force-loop/README.md`, `OPERATOR_RUNBOOK.md`. Discovery template:
@@ -712,9 +729,9 @@ banking. `RLIMIT_FSIZE` is per file; this profile does not claim an aggregate
 disk quota, credential blindness, a host-filesystem allowlist, or constrained
 network egress.
 
-`current_plan.enforcement_mode` is `off`, `monitor`, or `enforce`. New v2 loops
-default to `enforce`; existing loops stay legacy until explicit migration. In
-enforce mode the driver runs a pre-dispatch gate that:
+`current_plan.enforcement_mode` is `off`, `monitor`, or `enforce`. New loops
+default to `enforce`. Existing legacy loops retain their mode until explicit
+migration. In enforce mode the driver runs a pre-dispatch gate that:
 
 1. recovers `.goal_focus_transactions/` journals;
 2. reconciles managed views;

@@ -220,6 +220,7 @@ VALID_MODES = {
     "recovery",
 }
 GOAL_FOCUS_MODES = {"off", "monitor", "enforce"}
+DEFAULT_NEW_LOOP_GOAL_FOCUS_MODE = "enforce"
 COMPUTE_SERVICE_ALIASES = {
     "gha": "github-actions",
     "github_actions": "github-actions",
@@ -1422,7 +1423,7 @@ def init_loop(args: argparse.Namespace) -> dict[str, Any]:
     # Validate all destructive/pre-existing-state conditions before writing a
     # single control file. ``--force`` is a legacy-loop reset switch; it must
     # never partially overwrite an existing Goal-Focus authority.
-    goal_focus_mode = str(getattr(args, "goal_focus_mode", "off") or "off")
+    goal_focus_mode = str(getattr(args, "goal_focus_mode", None) or DEFAULT_NEW_LOOP_GOAL_FOCUS_MODE)
     if goal_focus_mode not in GOAL_FOCUS_MODES:
         raise ValueError(f"goal_focus_mode must be one of {sorted(GOAL_FOCUS_MODES)}")
     if goal_focus_state_present(run_dir):
@@ -1585,9 +1586,6 @@ def init_loop(args: argparse.Namespace) -> dict[str, Any]:
         _atomic_write_runtime_text(gp_path, example_goal_priority_json())
         files_out["goal_priority"] = str(gp_path)
 
-    # Direct Python callers from the v1 runtime do not carry this new field;
-    # preserve their legacy behavior. The CLI parser below deliberately defaults
-    # new command-line loops to enforce.
     if goal_focus_mode != "off":
         gf = goal_focus_v2.initialize_goal_focus(
             run_dir,
@@ -15533,8 +15531,8 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--goal-focus-mode",
         choices=sorted(GOAL_FOCUS_MODES),
-        default="enforce",
-        help="Goal Focus v2 mode for new loops (default: enforce; off preserves legacy-only behavior)",
+        default=DEFAULT_NEW_LOOP_GOAL_FOCUS_MODE,
+        help="Goal Focus v2 mode for new loops (default: %(default)s; off preserves legacy-only behavior)",
     )
     add_formal_policy_args(init)
     init.set_defaults(func=init_loop)

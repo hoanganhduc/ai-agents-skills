@@ -41,8 +41,12 @@ banked.
 - `monitor` — validate and report inconsistencies without blocking dispatch.
 - `enforce` — require a coherent, reviewed, unexpired plan before dispatch.
 
-New v2 loops use `enforce`. Unmigrated `goal_priority.v1` loops retain their
-legacy behavior until `goal-focus migrate --apply` succeeds.
+Every new autonomous research loop defaults to `enforce`. Omit the mode on
+`init` or pin it with `--goal-focus-mode enforce`. Use `--goal-focus-mode monitor`
+or `--goal-focus-mode off` only when explicitly requested. If an execution
+method such as `drive --cmd` cannot enforce Goal Focus, report the conflict
+and preserve enforcement. Existing loops retain their recorded mode on
+resume. Legacy loops require explicit migration.
 
 Goal governance and provider-process trust are separate. The provider transport
 defaults to `strict-isolated`, which denies real enforce-mode providers while

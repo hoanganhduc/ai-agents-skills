@@ -32,8 +32,10 @@
 #     drive --provider claude --iteration-timeout 3600 --max-failures 3 \
 #           --panel off --notify off --formal-policy on --formal-project .
 #
-#     Init the loop with: --goal-focus-mode off --formal-policy on
-#     --formal-project .  (closed-book rules also injected into
+#     This benchmark used an explicit legacy opt-out. Reproduce it only on
+#     request. New loops default to Goal Focus enforce.
+#     --goal-focus-mode off --formal-policy on --formal-project .
+#     (closed-book rules also injected into
 #     loop_state.standing_orders.compute; keep goals text authoritative).
 #
 # (c) NOTE — F2' library-first suspension is a PROMPT-LEVEL convention, not a

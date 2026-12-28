@@ -37,6 +37,7 @@ def _init_loop(tmp: Path, **kwargs: object) -> Path:
             "goal": "Prove X",
             "success_criteria": "artifact exists",
             "mode": "bounded-research",
+            "goal_focus_mode": "off",  # These v1 tests exercise direct ledger appends.
             "max_iterations": 10,
             "max_wall_time_seconds": 3600,
             "max_tokens": 0,
