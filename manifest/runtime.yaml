@@ -22,6 +22,7 @@
         "lean-formalization-intake",
         "lax-formalization",
         "paper-companion",
+        "zenodo-submit",
         "hexagon-submit",
         "zenodo-artifact",
         "lean-explore-mcp",
@@ -591,6 +592,137 @@
           "AAS_LAX_FORMALIZATION_TOKEN": "LAX-FORMALIZATION-SMOKE-CANARY"
         }
       }
+    },
+    "zenodo-submit": {
+      "runtime_dir": "zenodo-submit",
+      "smoke_coverage": {
+        "status": "offline-smoke",
+        "reason": "Offline readiness only; no credentials, network, provisioning or publication."
+      },
+      "files": [
+        {
+          "source": "skills/zenodo-submit/run_zenodo_submit.ps1",
+          "target": "workspace/skills/zenodo-submit/run_zenodo_submit.ps1",
+          "platforms": [
+            "windows"
+          ],
+          "type": "text",
+          "newline": "crlf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/zenodo-submit/run_zenodo_submit.sh",
+          "target": "workspace/skills/zenodo-submit/run_zenodo_submit.sh",
+          "platforms": [
+            "linux",
+            "macos",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0755"
+        },
+        {
+          "source": "skills/zenodo-submit/zenodo_package.py",
+          "target": "workspace/skills/zenodo-submit/zenodo_package.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/zenodo-submit/zenodo_submit.py",
+          "target": "workspace/skills/zenodo-submit/zenodo_submit.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
+          "source": "skills/zenodo-submit/zenodo_api.py",
+          "target": "workspace/skills/zenodo-submit/zenodo_api.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        }
+      ],
+      "smoke": {
+        "schema": "runtime-smoke.v1",
+        "mode": "offline",
+        "command": {
+          "linux": "workspace/skills/zenodo-submit/run_zenodo_submit.sh",
+          "macos": "workspace/skills/zenodo-submit/run_zenodo_submit.sh",
+          "wsl": "workspace/skills/zenodo-submit/run_zenodo_submit.sh",
+          "windows": "workspace/skills/zenodo-submit/run_zenodo_submit.ps1",
+          "windows_ps1": "workspace/skills/zenodo-submit/run_zenodo_submit.ps1"
+        },
+        "args": [
+          "doctor"
+        ],
+        "timeout_seconds": 20,
+        "writes": [
+          "home"
+        ],
+        "safety": {
+          "network": "forbidden",
+          "live_api": "forbidden",
+          "package_install": "forbidden",
+          "server_start": "forbidden",
+          "config_write": "forbidden",
+          "real_secrets": "forbidden"
+        },
+        "expect": {
+          "exit_code": 0,
+          "stdout_json": [
+            {
+              "path": "status",
+              "equals": "ok"
+            },
+            {
+              "path": "network_required",
+              "equals": false
+            },
+            {
+              "path": "authenticated_read",
+              "equals": false
+            },
+            {
+              "path": "credential_present",
+              "equals": true
+            },
+            {
+              "path": "environment",
+              "equals": "sandbox"
+            }
+          ]
+        },
+        "secret_file_canaries": {
+          "pointer_env": "AAS_ZENODO_SANDBOX_SECRETS_FILE",
+          "format": "env",
+          "values": {
+            "ZENODO_SANDBOX_TOKEN": "ZENODO-SANDBOX-SMOKE-CANARY"
+          }
+        }
+      },
+      "runtime_requires": [
+        "zenodo-artifact"
+      ]
     },
     "hexagon-submit": {
       "runtime_dir": "hexagon-submit",
@@ -9305,7 +9437,8 @@
       "runtime_dir": "paper-companion",
       "runtime_requires": [
         "lax-formalization",
-        "hexagon-submit"
+        "hexagon-submit",
+        "zenodo-submit"
       ],
       "smoke": {
         "schema": "runtime-smoke.v1",

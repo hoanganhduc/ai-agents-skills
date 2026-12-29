@@ -432,6 +432,7 @@ RUNTIME_SMOKE_RESERVED_ENV = frozenset({
     "AAS_RUNTIME_PYTHON", "DOCLING_PYTHON", "PYTHONPATH", "VIRTUAL_ENV",
 })
 RUNTIME_POINTER_AUTHORITIES = frozenset({
+    "AAS_ZENODO_SECRETS_FILE", "AAS_ZENODO_SANDBOX_SECRETS_FILE",
     "AAS_SKILL_SECRETS_FILE", "AAS_COMPUTE_SECRETS_FILE", "AAS_PROVIDER_SECRETS_FILE",
     "AAS_ZOTERO_SECRETS_FILE", "AAS_CALIBRE_SECRETS_FILE", "AAS_FILE_DELIVERY_SECRETS_FILE",
     "SEND_EMAIL_SECRETS_FILE", "REMOTE_BRIDGE_SECRETS_FILE", "AAS_OPENMATH_SECRETS_FILE", "AAS_HEXAGON_SECRETS_FILE",
@@ -443,6 +444,7 @@ LIVE_CHECK_AGENT_HOMES = (".openclaw", ".codex", ".claude", ".deepseek", ".codew
                           ".copilot", ".gemini", ".grok", ".kimi-code", ".aider",
                           ".chatgpt-local-coder", ".config/opencode")
 RUNTIME_LIVE_MUTATING_VERBS = {
+    "zenodo-submit": frozenset({"stage", "publish", "new-version", "edit-metadata"}),
     "zotero": frozenset({"add", "update", "trash", "delete", "send", "purge"}),
     "calibre": frozenset({"add", "update", "add-tag", "remove-tag", "remove", "sync", "clean", "convert"}),
     "docling": frozenset({"ocrspace-smoke"}),

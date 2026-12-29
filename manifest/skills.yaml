@@ -1964,6 +1964,40 @@
         "offline-smoke"
       ]
     },
+    "zenodo-submit": {
+      "description": "Prepare and deposit public software, datasets or papers on Zenodo from explicit files, paper-companion or zenodo-artifact. Separate approval of draft uploads and publication, DOI reservation, versioning and metadata edits.",
+      "profiles": [
+        "formal-research",
+        "formal-research-remote",
+        "full-research"
+      ],
+      "supported_agents": [
+        "codex",
+        "claude",
+        "deepseek",
+        "codewhale",
+        "copilot",
+        "opencode",
+        "antigravity",
+        "grok",
+        "kimi",
+        "chatgpt-local-coder"
+      ],
+      "required_dependencies": [
+        "python-runtime"
+      ],
+      "optional_dependencies": [
+        "pyyaml-python-package",
+        "git-cli"
+      ],
+      "optional_capabilities": [],
+      "verification": [
+        "file-exists",
+        "metadata-valid",
+        "agent-visible",
+        "offline-smoke"
+      ]
+    },
     "hexagon-submit": {
       "description": "Prepare new submissions, revisions and corrections on Hexagon Math from paper-companion, TeX or ZIP sources. Show all declaration choices and obtain explicit approval before upload and final submission.",
       "profiles": [

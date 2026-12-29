@@ -3694,6 +3694,23 @@ present but inadmissible, both stop the launch with exit `127` and its refusal
 reason. Override `AAS_SKILL_VENV` per invocation when a different admitted venv
 is required.
 
+## Zenodo submissions
+
+`zenodo-artifact` prepares and validates offline software bundles.
+`zenodo-submit` can import these bundles or prepare a deposit from
+paper-companion or explicit files. It requests separate approvals to
+stage a private draft and publish a reviewed record. Use Sandbox for
+synthetic tests. See `canonical/skills/zenodo-submit/SKILL.md`
+for the commands, DOI choices and versioning rules.
+
+For Zenodo submissions the managed launcher uses a dedicated token file.
+On POSIX, use `~/.config/ai-agents-skills/zenodo-sandbox.env` with
+`ZENODO_SANDBOX_TOKEN` or `zenodo.env` with `ZENODO_TOKEN` for production,
+each mode `0600`. Alternative paths use `AAS_ZENODO_SANDBOX_SECRETS_FILE`
+or `AAS_ZENODO_SECRETS_FILE`. Windows requires explicit pointers.
+Only a leading `--production` selects the production environment.
+The general skill secrets pointer below cannot authorize a deposit.
+
 ## Restored runtime secret projection
 
 Managed runtime skills can receive restored API credentials from a strict

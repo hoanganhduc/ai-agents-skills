@@ -24,8 +24,10 @@ bash "${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill
 Runtime verbs: `prepare --project P --evidence E --metadata M --out O`,
 `validate --dir O`, `restore --bundle O --out NEW`,
 `publication-plan --metadata M`, and offline `doctor`.
-They do not require or read service credentials. Upload, draft creation, login
-and publication are not implemented operations in this milestone.
+These offline operations never read service credentials. When the user
+requests an API deposit, use the separate `zenodo-submit from-artifact`
+command to prepare a copy of the validated bundle. Obtain explicit approval
+for uploading the draft and separate approval for publication.
 
 The bundle defaults to source plus evidence, not an offline toolchain/dependency
 distribution. Review `REPRODUCE.md`; an exported source ZIP lacks Git history.

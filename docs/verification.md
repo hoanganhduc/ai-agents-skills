@@ -175,7 +175,7 @@ eligible native PowerShell contracts, subject to their prerequisites. Native
 PowerShell wrapper checks are separate evidence from temporary installation.
 CMD runtime entrypoints are not published because CMD cannot preserve arbitrary
 argument vectors safely. On Linux and macOS temporary smoke exercises `run_skill.sh`. The default runtime smoke currently covers
-`autonomous-research-loop-runtime`, `axiom-axle-mcp`, `calibre`, `colab-research-compute`, `deep-research-workflow`, `docling`, `formal-skeleton-helper`, `get-available-resources`, `graph-verifier`, `hetzner-research-compute`, `hexagon-submit`, `kaggle-research-compute`, `lax-formalization`, `lean-explore-mcp`, `lean-formalization-intake`, `lean-strict-verification-gate`, `manim-math-animation`, `modal-research-compute`, `open-math-os`, `opengauss`, `paper-companion`, `remote-bridge`, `research-digest-wrapper`, `scope-consent-runtime`, `self-improving-agent`, `send-email`, `slides-to-video`, `submission-venue-selector`, `url-to-screenshot-runtime`, `venue-ranking-evidence`, `vnthuquan`, `zenodo-artifact`, forcing copy-mode runtime installation in a temporary
+`autonomous-research-loop-runtime`, `axiom-axle-mcp`, `calibre`, `colab-research-compute`, `deep-research-workflow`, `docling`, `formal-skeleton-helper`, `get-available-resources`, `graph-verifier`, `hetzner-research-compute`, `hexagon-submit`, `kaggle-research-compute`, `lax-formalization`, `lean-explore-mcp`, `lean-formalization-intake`, `lean-strict-verification-gate`, `manim-math-animation`, `modal-research-compute`, `open-math-os`, `opengauss`, `paper-companion`, `remote-bridge`, `research-digest-wrapper`, `scope-consent-runtime`, `self-improving-agent`, `send-email`, `slides-to-video`, `submission-venue-selector`, `url-to-screenshot-runtime`, `venue-ranking-evidence`, `vnthuquan`, `zenodo-artifact`, `zenodo-submit`, forcing copy-mode runtime installation in a temporary
 root. It requires Python plus any dependencies needed by the selected smoke
 contracts, including `psutil` and `networkx` for the default CI path. Passing
 `--skills` may only select skills that are supported by this runtime-smoke
@@ -223,6 +223,7 @@ Runtime smoke coverage classes are explicit for every runtime-backed skill:
 | `venue-ranking-evidence` | `offline-smoke` | yes | Smoke validates local source descriptors and deterministic evidence contracts without network access, browser launch, credentials, or package installation. |
 | `vnthuquan` | `offline-smoke` | yes | Declared offline contract runs with synthetic HOME; functional and live checks are separate. |
 | `zenodo-artifact` | `offline-smoke` | yes | Offline readiness only; no credentials, network, provisioning or publication. |
+| `zenodo-submit` | `offline-smoke` | yes | Offline readiness only; no credentials, network, provisioning or publication. |
 | `zotero` | `venv-smoke` | yes | Declared functional contracts require the admitted skill Python venv. |
 
 ```bash

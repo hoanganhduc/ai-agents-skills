@@ -751,6 +751,49 @@ class PosixSecretEntrypointTests(unittest.TestCase):
             for key in (COMPUTE_KEYS | MODAL_KEYS | PROVIDER_KEYS | (SKILL_KEYS - {"LEANEXPLORE_API_KEY"})):
                 self.assertIsNone(child[key], key)
 
+    def test_zenodo_separate_environments_and_trusted_helpers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            wrapper = self._stage_entrypoint(root, skill="zenodo-submit", wrapper="run_zenodo_submit.sh",
+                                             python_entrypoint="zenodo_submit.py")
+            runner = wrapper.parents[3] / "run_skill.sh"
+            self._copy_test_runner(runner)
+            runner.chmod(0o755)
+            for name in ("zenodo_api.py", "zenodo_package.py"):
+                wrapper.with_name(name).write_text("# fixture\n", encoding="utf-8")
+                wrapper.with_name(name).chmod(0o644)
+            wrapper.with_name("zenodo_submit.py").write_text(
+                'import os, sys\n'
+                'def main():\n'
+                '    prod = sys.argv[1:2] == ["--production"]\n'
+                '    assert os.getenv("ZENODO_TOKEN") == ("prod-fixture" if prod else None)\n'
+                '    assert os.getenv("ZENODO_SANDBOX_TOKEN") == (None if prod else "sandbox-fixture")\n'
+                '    assert not any(k in os.environ for k in ("AAS_ZENODO_SECRETS_FILE",'
+                ' "AAS_ZENODO_SANDBOX_SECRETS_FILE", "HEXAGON_SUBMISSION_TOKEN", "OPENAI_API_KEY"))\n'
+                '    print("isolated")\n', encoding="utf-8")
+            env = self._env(root)
+            private = self._private_file(root, "zenodo.env", "ZENODO_TOKEN=prod-fixture\n")
+            sandbox = self._private_file(root, "sandbox.env", "ZENODO_SANDBOX_TOKEN=sandbox-fixture\n")
+            env.update(AAS_ZENODO_SECRETS_FILE=str(private), AAS_ZENODO_SANDBOX_SECRETS_FILE=str(sandbox),
+                       ZENODO_TOKEN="ambient", ZENODO_SANDBOX_TOKEN="ambient", HEXAGON_SUBMISSION_TOKEN="private",
+                       OPENAI_API_KEY="private")
+
+            def launch(*args):
+                return subprocess.run(["/bin/bash", str(runner), "skills/zenodo-submit/run_zenodo_submit.sh", *args],
+                                      env=env, capture_output=True, encoding="utf-8", timeout=30)
+
+            for opts in (["doctor"], ["--production", "doctor"]):
+                ok = launch(*opts)
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertEqual(ok.stdout.strip(), "isolated")
+            helper = wrapper.with_name("zenodo_api.py")
+            helper.chmod(0o664)
+            self.assertEqual(launch().returncode, 127)
+            helper.chmod(0o644)
+            other = helper.rename(helper.with_suffix(".copy"))
+            helper.symlink_to(other)
+            self.assertEqual(launch("--production", "doctor").returncode, 127)
+
     def test_hexagon_token_is_isolated_and_helper_must_be_trusted(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

@@ -85,6 +85,7 @@ Some older local skill names are accepted as migration aliases. For example, `de
 | `vnu-eoffice` | Route VNU eOffice requests to an existing vnu_eoffice package or CLI: monitor updates, list latest incoming/outgoing documents, search by keyword, download attachments, and hand explicit file delivery to the authenticated host queue. |  |
 | `workspace-rearranger` | Plan safe workspace organization with dry-run first, explicit apply, and no silent deletion. | `workflow-tools`, `serious-research`, `full-research` |
 | `zenodo-artifact` | Prepare and validate an offline source-and-evidence bundle for optional Zenodo archival; no uploads, DOI reservation or publication. | `formal-research`, `formal-research-remote`, `full-research` |
+| `zenodo-submit` | Prepare and deposit public software, datasets or papers on Zenodo from explicit files, paper-companion or zenodo-artifact. Separate approval of draft uploads and publication, DOI reservation, versioning and metadata edits. | `formal-research`, `formal-research-remote`, `full-research` |
 | `zotero` | Zotero paper search, retrieval, ingest, and collection workflow. | `library`, `serious-research`, `full-research` |
 
 Related pages: [Installation](installation.md), [Verification](verification.md), [Agent Locations](agent-locations.md).

@@ -12,6 +12,8 @@ zotero_pointer="${AAS_ZOTERO_SECRETS_FILE:-}"
 delivery_pointer="${AAS_FILE_DELIVERY_SECRETS_FILE:-}"
 remote_pointer="${REMOTE_BRIDGE_SECRETS_FILE:-}"
 email_pointer="${SEND_EMAIL_SECRETS_FILE:-}"
+zenodo_pointer="${AAS_ZENODO_SECRETS_FILE:-}"
+zenodo_sandbox_pointer="${AAS_ZENODO_SANDBOX_SECRETS_FILE:-}"
 hexagon_pointer="${AAS_HEXAGON_SECRETS_FILE:-}"
 openmath_pointer="${AAS_OPENMATH_SECRETS_FILE:-}"
 unset AAS_SECRETS_FILE OPENCLAW_SECRETS_FILE AAS_SKILL_SECRETS_FILE
@@ -19,6 +21,7 @@ unset AAS_COMPUTE_SECRETS_FILE AAS_PROVIDER_SECRETS_FILE
 unset AAS_CALIBRE_SECRETS_FILE AAS_ZOTERO_SECRETS_FILE
 unset AAS_FILE_DELIVERY_SECRETS_FILE REMOTE_BRIDGE_SECRETS_FILE SEND_EMAIL_SECRETS_FILE
 unset AAS_OPENMATH_SECRETS_FILE AAS_HEXAGON_SECRETS_FILE
+unset AAS_ZENODO_SECRETS_FILE AAS_ZENODO_SANDBOX_SECRETS_FILE
 
 # The loader keeps no email-bearing variable, so capture their values here,
 # with builtins and after the pointers are gone. Only the open-math-os branch
@@ -41,7 +44,7 @@ unset screen_name screen_value AAS_OPENMATH_SCREEN_VALUES AAS_OPENMATH_ARL_LAUNC
 
 ambient_secret_keys=(
   AXLE_API_KEY LEANEXPLORE_API_KEY OCR_SPACE_API_KEY OCR_SPACE_KEY OCRSPACE_API_KEY OCRSPACE_KEY
-  OPENCLAW_S2_API_KEY S2_API_KEY PATENTSVIEW_API_KEY SEMANTIC_SCHOLAR_API_KEY UNPAYWALL_EMAIL ZENODO_TOKEN
+  OPENCLAW_S2_API_KEY S2_API_KEY PATENTSVIEW_API_KEY SEMANTIC_SCHOLAR_API_KEY UNPAYWALL_EMAIL ZENODO_TOKEN ZENODO_SANDBOX_TOKEN
   ZOTERO_API_KEY WEBDAV_PASSWORD GDRIVE_CREDENTIALS CALIBRE_GDRIVE_FOLDER_ID
   SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD SMTP_FROM SMTP_SECURITY SMTP_TIMEOUT SMTP_ACCOUNT
   SMTP_FROM_NAME SMTP_REPLY_TO SMTP_CC SMTP_BCC SMTP_SIGNATURE SMTP_SIGNATURE_HTML
@@ -220,6 +223,18 @@ case "$command_rel" in
     credential_contract=1
     [ -n "$skill_pointer" ] && export AAS_SKILL_SECRETS_FILE="$skill_pointer"
     select_flat_projection AAS_SKILL_SECRETS_FILE env SEMANTIC_SCHOLAR_API_KEY UNPAYWALL_EMAIL
+    ;;
+  skills/zenodo-submit/run_zenodo_submit.sh)
+    credential_contract=1
+    if [ "${1:-}" = "--production" ]; then
+      zenodo_pointer="$(default_private_projection "$zenodo_pointer" zenodo.env)"
+      [ -n "$zenodo_pointer" ] && export AAS_ZENODO_SECRETS_FILE="$zenodo_pointer"
+      select_flat_projection AAS_ZENODO_SECRETS_FILE env ZENODO_TOKEN
+    else
+      zenodo_sandbox_pointer="$(default_private_projection "$zenodo_sandbox_pointer" zenodo-sandbox.env)"
+      [ -n "$zenodo_sandbox_pointer" ] && export AAS_ZENODO_SANDBOX_SECRETS_FILE="$zenodo_sandbox_pointer"
+      select_flat_projection AAS_ZENODO_SANDBOX_SECRETS_FILE env ZENODO_SANDBOX_TOKEN
+    fi
     ;;
   skills/hexagon-submit/run_hexagon_submit.sh)
     credential_contract=1

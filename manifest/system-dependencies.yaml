@@ -30,7 +30,7 @@
       "requirement": "required for runtime-backed skills and the installer",
       "linux": "Native Python 3.10+ detected from environment override, repo venv, python3, or python.",
       "windows": "Native Python 3.10+ detected from environment override, repo venv, C:\\Python3*, per-user Python installs, Program Files installs, py -3, python.exe, or python.",
-      "used_by": ["installer", "zotero", "calibre", "docling", "get-available-resources", "research-digest-wrapper", "rss-news-digest", "digest-bridge", "tikz-draw", "graph-verifier", "submission-venue-selector", "venue-ranking-evidence", "annotated-review", "modal-research-compute", "hetzner-research-compute", "kaggle-research-compute", "colab-research-compute", "hexagon-submit", "session-logs", "lean-formalization-intake", "lean-explore-mcp", "lean-strict-verification-gate"]
+      "used_by": ["installer", "zotero", "calibre", "docling", "get-available-resources", "research-digest-wrapper", "rss-news-digest", "digest-bridge", "tikz-draw", "graph-verifier", "submission-venue-selector", "venue-ranking-evidence", "annotated-review", "modal-research-compute", "hetzner-research-compute", "kaggle-research-compute", "colab-research-compute", "hexagon-submit", "zenodo-submit", "session-logs", "lean-formalization-intake", "lean-explore-mcp", "lean-strict-verification-gate"]
     },
     "bash-or-posix-shell": {
       "display_name": "Bash or POSIX-compatible shell",
@@ -107,7 +107,7 @@
       "requirement": "required for repository workflows and publishing",
       "linux": "git on PATH.",
       "windows": "git.exe or git on PATH.",
-      "used_by": ["GitHub workflows", "repo install/update examples", "lax-formalization", "zenodo-artifact prepare"]
+      "used_by": ["GitHub workflows", "repo install/update examples", "lax-formalization", "zenodo-artifact prepare", "zenodo-submit from-companion"]
     },
     "github-cli": {
       "display_name": "GitHub CLI",
@@ -339,8 +339,8 @@
       "requirement": "PyYAML",
       "import_name": "yaml",
       "platforms": ["linux", "macos", "windows", "wsl"],
-      "used_by": ["paper-companion", "hexagon-submit"],
-      "source": "Offline Hexagon export of companion CITATION.cff and formalization.yaml metadata."
+      "used_by": ["paper-companion", "hexagon-submit", "zenodo-submit"],
+      "source": "Offline Zenodo and Hexagon export of companion CITATION.cff and formalization.yaml metadata."
     },
     "requests": {
       "requirement": "requests>=2.28.0",
@@ -558,6 +558,10 @@
     "hetzner": {
       "description": "Hetzner Cloud API token from a dedicated least-privilege project is configured outside this repo and read from the HCLOUD_TOKEN environment variable at runtime; it is never written to argv, logs, an hcloud context file, or a provisioned server.",
       "used_by": ["hetzner-research-compute"]
+    },
+    "zenodo": {
+      "description": "Use separate Zenodo Sandbox and production personal access tokens through guarded environment files. Publication requires a second approval bound to the reviewed draft.",
+      "used_by": ["zenodo-submit"]
     },
     "hexagon": {
       "description": "A Hexagon account with ORCID and a dedicated submissions:write bearer credential is required for private drafts and final deposits. Offline validation works without it.",

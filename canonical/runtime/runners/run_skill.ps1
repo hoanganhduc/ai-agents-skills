@@ -87,7 +87,9 @@ $pointerNames = @(
     "REMOTE_BRIDGE_SECRETS_FILE",
     "SEND_EMAIL_SECRETS_FILE",
     "AAS_OPENMATH_SECRETS_FILE",
-    "AAS_HEXAGON_SECRETS_FILE"
+    "AAS_HEXAGON_SECRETS_FILE",
+    "AAS_ZENODO_SECRETS_FILE",
+    "AAS_ZENODO_SANDBOX_SECRETS_FILE"
 )
 $pointerValues = @{}
 foreach ($name in $pointerNames) {
@@ -126,7 +128,7 @@ $ambientSecretKeys = @(
     "AXLE_API_KEY", "LEANEXPLORE_API_KEY",
     "OCR_SPACE_API_KEY", "OCR_SPACE_KEY", "OCRSPACE_API_KEY", "OCRSPACE_KEY",
     "OPENCLAW_S2_API_KEY", "S2_API_KEY", "PATENTSVIEW_API_KEY",
-    "SEMANTIC_SCHOLAR_API_KEY", "UNPAYWALL_EMAIL", "ZENODO_TOKEN",
+    "SEMANTIC_SCHOLAR_API_KEY", "UNPAYWALL_EMAIL", "ZENODO_TOKEN", "ZENODO_SANDBOX_TOKEN",
     "ZOTERO_API_KEY", "WEBDAV_PASSWORD", "GDRIVE_CREDENTIALS",
     "CALIBRE_GDRIVE_FOLDER_ID", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
     "SMTP_PASSWORD", "SMTP_FROM", "SMTP_SECURITY", "SMTP_TIMEOUT",
@@ -211,7 +213,14 @@ function Set-AasDefaultComputeWorkspace {
         }
     }
 }
-if ($flatContracts.ContainsKey($normalizedLower)) {
+if ($normalizedLower -eq "skills\zenodo-submit\run_zenodo_submit.ps1") {
+    $credentialContract = $true
+    if ($SkillArgs.Count -gt 0 -and $SkillArgs[0] -ceq "--production") {
+        $flatProjection = @{Pointer = "AAS_ZENODO_SECRETS_FILE"; Format = "env"; Keys = @("ZENODO_TOKEN")}
+    } else {
+        $flatProjection = @{Pointer = "AAS_ZENODO_SANDBOX_SECRETS_FILE"; Format = "env"; Keys = @("ZENODO_SANDBOX_TOKEN")}
+    }
+} elseif ($flatContracts.ContainsKey($normalizedLower)) {
     $credentialContract = $true
     $flatProjection = $flatContracts[$normalizedLower]
 } elseif ($normalizedLower -in @(

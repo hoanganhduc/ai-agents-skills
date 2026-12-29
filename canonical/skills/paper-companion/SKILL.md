@@ -279,6 +279,24 @@ finds private remarks, unpublished projects or the names of other people: read t
 comments of the paper and of the Lean files. Show the user every hit that stays, and the
 message and author of the commit.
 
+## Prepare a Zenodo deposit
+
+Use `zenodo-submit` when asked to archive software, data or the article.
+The companion shortcut delegates to its offline `from-companion` command.
+
+```bash
+"${AAS_RUNTIME_ROOT:-$HOME/.local/share/ai-agents-skills/runtime}/run_skill.sh" \
+  skills/paper-companion/run_paper_companion.sh zenodo --repo "$REPO" --out "$PACKAGE"
+```
+
+Choose a new directory outside the repository. The default software
+export excludes the manuscript. Supply `--evidence FILE` for matching
+Verify evidence. Keep unverified or failed status visible. Use `--type
+dataset` with explicit `--file` paths or `--type publication-preprint`
+for the paper PDF. Review creators, rights, license and related identifiers
+for each object separately. Follow the `zenodo-submit` workflow for
+approval of a draft upload and separate approval of publication.
+
 ## Prepare a Hexagon submission
 
 When asked to submit or revise on Hexagon, use the `hexagon-submit` skill.
