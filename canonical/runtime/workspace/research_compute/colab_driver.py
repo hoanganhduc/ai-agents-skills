@@ -39,6 +39,10 @@ def status(root, job):
 
 def _save(root, record, phase, **fields):
     job = record["job_id"]
+    if phase == "uploading" and "failed_operation" in record:
+        # A resumed setup must not attribute a later failure to an earlier call.
+        record.pop("failed_operation")
+        record.pop("reason", None)
     record.update(fields, status=phase, updated_at=time.time())
     if phase == "completed":
         state.write_json(_attempt(root, record) / "results/status.json", record)
@@ -362,6 +366,16 @@ def _release(api, runtime, session, record):
             raise
 
 
+@contextmanager
+def _setup_step(record, operation):
+    """Keep the controller's operation name without storing provider responses."""
+    try:
+        yield
+    except Exception:
+        record["failed_operation"] = operation
+        raise
+
+
 def _hardware(api, session, spec, bundle):
     result = api.call("execute_code", session=session, executionId=str(uuid.uuid4()),
                       code=REMOTE_CODE + "\nprint(json.dumps(hardware()))\n")
@@ -466,19 +480,22 @@ def _run(api, root, record, config):
     _check_active(attempt, record)
     if record["status"] == "uploading":
         if not record["session_owned"]:
-            opened = api.call("create_session", parent=runtime, sessionId=leaf)
-            if opened.get("name") != session:
-                raise ColabError("session_identity_mismatch")
+            with _setup_step(record, "create_session"):
+                opened = api.call("create_session", parent=runtime, sessionId=leaf)
+                if opened.get("name") != session:
+                    raise ColabError("session_identity_mismatch")
             _save(root, record, "uploading", session_owned=True)
         _check_active(attempt, record)
-        hardware = _hardware(api, session, spec, bundle)
-        if "arl_default" in record and (hardware["gpu"].strip() or hardware["gpu_memory"]):
-            raise ColabError("colab_arl_unexpected_gpu")
+        with _setup_step(record, "hardware_probe"):
+            hardware = _hardware(api, session, spec, bundle)
+            if "arl_default" in record and (hardware["gpu"].strip() or hardware["gpu_memory"]):
+                raise ColabError("colab_arl_unexpected_gpu")
         record.setdefault("usage_samples", {})["during"] = colab_backend.usage_snapshot(api)
         if "arl_default" in record:
             colab_policy.check_running(record["usage_samples"]["during"], record["deadline"] - time.time())
         _check_active(attempt, record)
-        api.files(runtime, f"content/{leaf}.zip", data=bundle.data)
+        with _setup_step(record, "upload_bundle"):
+            api.files(runtime, f"content/{leaf}.zip", data=bundle.data)
         _save(root, record, "running", hardware=hardware)
     receipt = _await_result(api, runtime, session, leaf, attempt, bundle, record, cfg)
     _save(root, record, "collecting")

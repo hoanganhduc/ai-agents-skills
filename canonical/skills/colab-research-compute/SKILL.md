@@ -270,6 +270,26 @@ Once the disputed runtime is gone, use `resume JOB_ID` with the original
 account to verify its absence and unblock the queue. A new attempt after
 terminal failure requires a new job ID and new review.
 
+### Diagnosing a setup failure
+
+The `uploading` phase starts as soon as the controller owns the runtime.
+Check `status JOB_ID` for `reason` and, when available, `failed_operation`.
+
+| Failed operation | What the controller was doing |
+|---|---|
+| `create_session` | Opening the session. The hardware probe and bundle transfer had not started. |
+| `hardware_probe` | Checking the VM before sending the bundle. This probe uses `execute_code`. |
+| `upload_bundle` | Transferring the ZIP. Some bytes may have arrived. |
+
+`PROVIDER_ERROR` alone does not identify a cause or establish that a retry
+is safe. Older controllers may omit the operation. Do not infer a transfer
+or a solver result from the phase name. Check the original attempt for
+pending reconciliation or cleanup. For a terminal session-creation failure,
+confirm release of the dedicated VM before planning a replacement. Review
+its new digest, remaining time and possible CU usage. Obtain fresh per-job
+consent for a manual replacement. A zero balance change may reflect delayed
+accounting.
+
 The broker stores the approved ZIP, plan, events and any checkpoint under
 `jobs/JOB_ID` in the private broker state root. `fetch` materializes
 `results/JOB_ID` under the destination after verification and release.

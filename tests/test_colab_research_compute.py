@@ -620,6 +620,46 @@ printf 'a,b\\n1,2\\n' > "$OUT/counts.csv"
         self.assertEqual(self.api.calls.count("create_runtime"), 1)
         self.assertNotIn("delete_runtime", self.api.calls)
 
+    def test_provider_error_opening_session_releases_vm_without_upload(self):
+        self.submit()
+        self.api.errors["create_session"] = "PROVIDER_ERROR"
+        result = self.run_job()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["reason"], "PROVIDER_ERROR")
+        self.assertEqual(driver.status(self.root, "example").get("failed_operation"), "create_session")
+        self.assertNotIn("execute_code", self.api.calls)
+        self.assertNotIn("upload", self.api.calls)
+        self.assertNotIn("delete_session", self.api.calls)
+        self.assertEqual(self.api.calls.count("delete_runtime"), 1)
+        self.assertIsNone(self.api.vm)
+        self.assertFalse(result["owned"] or result["session_owned"])
+        with self.assertRaisesRegex(backend.ColabError, "new job_id"):
+            driver.resume(self.root, "example")
+
+    def test_hardware_probe_failure_clears_after_reconciliation(self):
+        self.submit()
+        self.api.errors["execute_code"] = "UNAVAILABLE"
+        paused = self.run_job()
+        self.assertEqual(paused["status"], "reconciliation_required")
+        self.assertEqual(paused.get("failed_operation"), "hardware_probe")
+        self.assertNotIn("upload", self.api.calls)
+        driver.resume(self.root, "example")
+        result = self.run_job()
+        self.assertEqual(result["status"], "completed")
+        self.assertNotIn("failed_operation", result)
+        self.assertEqual(self.api.calls.count("create_session"), 1)
+        self.assertEqual(len(self.api.codes), 1)
+
+    def test_upload_failure_distinguished_from_session_failure(self):
+        self.submit()
+        with mock.patch.object(self.api, "files", side_effect=backend.ColabError("PROVIDER_ERROR")):
+            result = self.run_job()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result.get("failed_operation"), "upload_bundle")
+        self.assertIn("delete_session", self.api.calls)
+        self.assertIsNone(self.api.vm)
+        self.assertFalse(self.api.codes)
+
     def test_identity_conflict_deletes_nothing(self):
         self.submit()
         self.api.errors["create_session"] = "ALREADY_EXISTS"
