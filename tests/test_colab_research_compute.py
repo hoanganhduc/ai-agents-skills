@@ -259,6 +259,297 @@ printf 'a,b\\n1,2\\n' > "$OUT/counts.csv"
         self.assertEqual(result["reason"], "snapshot_changed")
         self.assertNotIn("create_runtime", self.api.calls)
 
+    def auto_setup(self):
+        self.api.hardware["gpu"] = ""
+        home = mock.patch.object(Path, "home", return_value=self.home)
+        home.start()
+        self.addCleanup(home.stop)
+        self.run_dir = self.home / "loop"
+        self.run_dir.mkdir(mode=0o700)
+        self.project = self.home / "project"
+        self.project.mkdir()
+        self.active_row = self.home / ".local/share/ai-agents-skills/autoloop/active.d/trial.json"
+        state.write_json(self.active_row, {"run_id": "trial", "loop_dir": str(self.run_dir),
+                         "project_root": str(self.project), "driver": True, "pid": os.getpid(),
+                         "registration_id": "abc"})
+        self.write_policy()
+        self.pin_loop()
+        self.api.usage = lambda: {"available": True, "scope": "account", "time": time.time(),
+                                  "balance_cu": 3.0, "cu_per_hour": 0.08 if self.api.vm else 0,
+                                  "active_assignments": int(self.api.vm is not None)}
+        state.write_json(backend._profile_path(self.api.discover(), CPU),
+                         {"cu_per_hour": 0.08, "time": time.time(), "runtime_spec": CPU,
+                          "elapsed_seconds": 30, "hardware": self.api.hardware, "bundle_sha256": "prior"})
+
+    def pin_loop(self, lanes=None, **options):
+        state.write_json(self.run_dir / "loop_state.json", {"status": "running", "run_id": "trial",
+                                                            "created_at": "2026-03-01T10:00:00Z"})
+        state.write_json(self.run_dir / "budget.json", {"max_wall_time_seconds": 0})
+        state.write_json(self.run_dir / "compute_policy.json", {"allowed_services": ["colab"]})
+        state.write_json(self.run_dir / "current_plan.json", {"state": "active", "plan_revision": 1, "compute_policy": {
+            "allowed_services": ["colab"], "user_allowed_services": ["colab"] if lanes is None else lanes, **options}})
+
+    def write_policy(self, **kw):
+        self.policy_file = backend.auth_root() / "arl-default.json"
+        state.write_json(self.policy_file, {
+            "schema": "colab-arl.v1", "enabled": True, "network": True, "compute_units": True,
+            "owner": self.api.owner, "project": self.api.client["project_id"], "tier": self.api.tier,
+            "state_root": str(self.root), "max_job_seconds": 3600, "max_seconds_24h": 21600, **kw})
+
+    def auto_command(self, command, *args):
+        output = io.StringIO()
+        path = self.project / "job.zip"
+        path.write_bytes(Bundle(self.job).data)
+        with contextlib.redirect_stdout(output), mock.patch.object(cli, "load_config", return_value=self.cfg), \
+                mock.patch.object(cli, "load_local_resources", return_value={}), \
+                mock.patch.object(cli, "modal_ready_summary", return_value={"modal_ready": False}):
+            code = cli.main([command, "--bundle", str(path), "--backend", "colab",
+                             "--arl-run", str(self.run_dir), *args])
+        return code, json.loads(output.getvalue())
+
+    def auto_plan(self, **fields):
+        self.make(timeout_sec=fields.pop("timeout_sec", 600), allow_remote=fields.pop("allow_remote", True),
+                  data_locality=fields.pop("data_locality", "public"), **fields)
+        return self.auto_command("plan")
+
+    def auto_submit(self, plan):
+        return self.auto_command("submit", "--bundle-sha256", plan["bundle_sha256"],
+                                 "--plan-sha256", plan["plan_sha256"])
+
+    def test_colab_standing_policy_runs_one_bound_job_without_manual_flags(self):
+        self.auto_setup()
+        code, plan = self.auto_plan()
+        self.assertEqual(code, 0, plan)
+        self.assertTrue(plan["plan"]["within_auto_approve"])
+        self.assertFalse(plan["plan"]["forecast"]["approval_required"])
+        self.assertFalse(plan["notify_zulip"])
+        self.assertFalse(self.auto_command("submit")[1]["ok"])
+        self.assertFalse(self.auto_command("submit", "--confirm", "--allow-compute-units", "--allow-network",
+                         "--bundle-sha256", plan["bundle_sha256"], "--plan-sha256", plan["plan_sha256"])[1]["ok"])
+        code, record = self.auto_submit(plan)
+        self.assertEqual(code, 0, record)
+        self.assertEqual(record["arl_default"]["run_id"], "trial")
+        self.assertEqual(self.api.calls.count("create_runtime"), 0)
+        self.assertNotEqual(self.auto_plan(job_id="second")[0], 0)
+        result = self.run_job()
+        self.assertEqual(result["status"], "completed", result.get("reason"))
+        self.assertEqual(self.api.calls.count("create_runtime"), 1)
+        options = ast.literal_eval(self.api.codes[0]["code"].splitlines()[-1][8:-1])
+        self.assertEqual(options["deadline"], result["deadline"])
+        self.assertLess(options["timeout_sec"], 600)
+        self.assertIn("delete_runtime", self.api.calls)
+        self.notify.assert_not_called()
+        self.assertEqual(self.auto_plan(job_id="next")[0], 0)
+        with self.assertRaises(backend.ColabError):
+            driver.fetch(self.root, "example", self.home)
+        driver.fetch(self.root, "example", self.project)
+        exported = self.project / "results/example"
+        self.assertEqual((exported / "out/result.bin").read_bytes(), b"\x00\xff\x01")
+        summary = json.loads((exported / "status.json").read_text(encoding="utf-8"))
+        self.assertFalse({"usage", "dispatch_forecast", "owner", "project", "arl_default"} & set(summary))
+
+    def test_colab_standing_policy_requires_host_and_loop_authority(self):
+        self.auto_setup()
+        for overrides in ({"enabled": False}, {"network": False}, {"compute_units": False},
+                          {"max_job_seconds": 3601}, {"max_seconds_24h": 21601},
+                          {"owner": "wrong"}, {"project": "wrong"}, {"tier": "wrong"}, {"state_root": "wrong"}):
+            self.write_policy(**overrides)
+            self.assertNotEqual(self.auto_plan()[0], 0, overrides)
+        self.write_policy()
+        self.policy_file.chmod(0o644)
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.policy_file.chmod(0o600)
+        for lanes in ([], ["local"], ["modal"]):
+            self.pin_loop(lanes)
+            self.assertNotEqual(self.auto_plan()[0], 0)
+        self.pin_loop(forbidden_services=["colab"])
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.pin_loop()
+        state.write_json(self.run_dir / "compute_policy.json", {"allowed_services": []})
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_colab_standing_policy_checks_resources_forecast_and_balance(self):
+        self.auto_setup()
+        for overrides in ({"gpu": True}, {"timeout_sec": 3601}, {"data_locality": "secret"},
+                          {"data_locality": "private"}, {"allow_remote": False},
+                          {"require_network_isolation": True}):
+            self.assertNotEqual(self.auto_plan(**overrides)[0], 0, overrides)
+        original = self.api.usage()
+        for fields in ({"available": False}, {"active_assignments": 1}, {"balance_cu": 0.01}):
+            self.api.usage = lambda: {**original, **fields}
+            self.assertNotEqual(self.auto_plan(timeout_sec=3600, estimated_runtime_sec=10)[0], 0, fields)
+        self.api.usage = lambda: original
+        backend._profile_path(self.api.discover(), CPU).unlink()
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_colab_standing_policy_rechecks_before_provision(self):
+        for stop in ("STOP_REQUESTED", "disable", "balance", "revision"):
+            with self.subTest(stop):
+                if not hasattr(self, "run_dir"):
+                    self.auto_setup()
+                code, plan = self.auto_plan(job_id=stop)
+                self.assertEqual(code, 0, plan)
+                self.assertEqual(self.auto_submit(plan)[0], 0)
+                previous = self.api.usage
+                if stop == "disable":
+                    self.write_policy(enabled=False)
+                elif stop == "balance":
+                    self.api.usage = lambda: {"available": False}
+                elif stop == "revision":
+                    self.pin_loop(["colab", "local"])
+                else:
+                    (self.run_dir / stop).touch()
+                result = driver.process(self.root, stop, self.cfg)
+                self.assertEqual(result["status"], "failed")
+                self.assertNotIn("create_runtime", self.api.calls)
+                self.write_policy()
+                self.pin_loop()
+                self.api.usage = previous
+                (self.run_dir / "STOP_REQUESTED").unlink(missing_ok=True)
+
+    def test_colab_standing_policy_does_not_transfer_to_manual_or_other_runs(self):
+        self.auto_setup()
+        original = self.auto_plan()[1]
+        self.make(timeout_sec=600, data_locality="public", allow_remote=True, job_id="substituted")
+        self.assertNotEqual(self.auto_submit(original)[0], 0)
+        code, plan = self.auto_plan()
+        self.assertEqual(code, 0)
+        self.pin_loop(["colab", "local"])
+        self.assertNotEqual(self.auto_submit(plan)[0], 0)
+        self.pin_loop()
+        self.assertEqual(self.auto_submit(plan)[0], 0)
+        self.policy_file.unlink()
+        self.assertEqual(self.run_job()["status"], "failed")
+        self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_colab_default_stops_before_upload_if_usage_is_lost(self):
+        self.auto_setup()
+        code, plan = self.auto_plan()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.auto_submit(plan)[0], 0)
+        previous = self.api.usage
+        self.api.usage = lambda: {"available": False} if self.api.vm else previous()
+        with mock.patch.object(self.api, "files", wraps=self.api.files) as files:
+            record = self.run_job()
+        self.assertEqual(record["reason"], "colab_arl_runtime_cost_unconfirmed")
+        self.assertIn("delete_runtime", self.api.calls)
+        files.assert_not_called()
+
+    def test_colab_default_needs_independent_pin_and_live_registration(self):
+        self.auto_setup()
+        (self.run_dir / "compute_policy.json").unlink()
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.pin_loop()
+        self.active_row.unlink()
+        self.assertNotEqual(self.auto_plan()[0], 0)
+        self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_colab_default_requires_active_plan_and_unspent_budget(self):
+        self.auto_setup()
+        for update in ({"state": "terminal"}, {"state": "needs_replan"}, {"valid_through_iteration": 0}):
+            self.pin_loop()
+            path = self.run_dir / "current_plan.json"
+            state.write_json(path, {**state.read_json(path), **update})
+            self.assertNotEqual(self.auto_plan()[0], 0)
+        self.pin_loop()
+        for unit in ("tokens", "iterations", "usd"):
+            state.write_json(self.run_dir / "budget.json", {"max_" + unit: 5, "spent_" + unit: 5})
+            self.assertNotEqual(self.auto_plan()[0], 0)
+        state.write_json(self.run_dir / "budget.json", {"max_wall_time_seconds": 300})
+        path = self.run_dir / "loop_state.json"
+        state.write_json(path, {**state.read_json(path), "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        self.assertNotEqual(self.auto_plan(timeout_sec=3600)[0], 0)
+        code, plan = self.auto_plan(timeout_sec=200)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.auto_submit(plan)[0], 0)
+        with mock.patch.object(time, "time", return_value=time.time() + 150):
+            self.assertEqual(self.run_job()["reason"], "colab_arl_insufficient_loop_time")
+        self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_colab_default_recovers_after_conflict_and_rejects_gpu(self):
+        self.auto_setup()
+        self.assertEqual(self.auto_submit(self.auto_plan()[1])[0], 0)
+        self.api.errors["create_session"] = "ALREADY_EXISTS"
+        self.assertEqual(self.run_job()["status"], "reconciliation_required")
+        self.api.vm = None
+        record = driver.resume(self.root, "example")
+        self.assertIn("released_at", record)
+        self.api.hardware["gpu"] = "Tesla T4"
+        code, plan = self.auto_plan(job_id="second")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.auto_submit(plan)[0], 0)
+        record = driver.process(self.root, "second", self.cfg)
+        self.assertEqual(record["reason"], "colab_arl_unexpected_gpu")
+        self.assertNotIn("upload", self.api.calls)
+        self.assertIn("delete_runtime", self.api.calls)
+
+    def test_registered_colab_proxy_end_to_end_offline(self):
+        import importlib.util
+        import subprocess
+        import threading
+        self.auto_setup()
+        self.make(timeout_sec=300, allow_remote=True, data_locality="public")
+        path = self.project / "job.zip"
+        path.write_bytes(Bundle(self.job).data)
+        from research_compute import colab_policy
+        authority = colab_policy.loop_binding(self.run_dir)
+        spec = importlib.util.spec_from_file_location("test_host", RUNTIME_SOURCE_ROOT / "runners/arl_credential_broker.py")
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        controller = host.CredentialState.__new__(host.CredentialState)
+        controller.lock = threading.Lock()
+        controller.runtime_root = controller.private_root = self.home
+        controller.providers = controller.compute = {}
+        controller.capabilities = {"primary": ({"colab"}, self.project)}
+        controller.colab_runs = {"primary": (self.run_dir, authority)}
+        (self.home / "run_skill.sh").write_bytes(b"fixture")
+        (self.home / "run_skill.sh").chmod(0o700)
+
+        def launcher(argv, **kwargs):
+            self.assertEqual(argv[1], "skills/colab-research-compute/run_colab_research_compute.sh")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(cli, "load_config", return_value=self.cfg), \
+                    mock.patch.object(cli, "load_local_resources", return_value={}):
+                code = cli.main(argv[2:])
+            return subprocess.CompletedProcess(argv, code, out.getvalue(), "")
+
+        def proxy(*args):
+            with mock.patch.object(host.subprocess, "run", side_effect=launcher):
+                response = controller.compute_run(
+                    {"lane": "colab", "cwd": str(self.project), "arguments": list(args)}, "primary")
+            self.assertEqual(response["returncode"], 0, response)
+            result = json.loads(response["stdout"])
+            self.assertFalse({"owner", "tier", "project", "arl_default", "usage", "dispatch_forecast"} & set(result))
+            return result
+
+        plan = proxy("plan", "--bundle", str(path))
+        args = ["submit", "--bundle", str(path), "--bundle-sha256", plan["bundle_sha256"],
+                "--plan-sha256", plan["plan_sha256"]]
+        self.assertEqual(proxy(*args)["status"], "approved")
+        self.assertEqual(self.run_job()["status"], "completed")
+        self.assertEqual(proxy("status", "example")["status"], "completed")
+        self.assertEqual(proxy("fetch", "example")["status"], "completed")
+        (self.run_dir / "compute_policy.json").unlink()
+        with self.assertRaises(ValueError):
+            proxy(*args)
+        self.assertEqual(self.api.calls.count("create_runtime"), 1)
+
+    def test_colab_standing_policy_rolling_window(self):
+        self.auto_setup()
+        now = time.time()
+        for i in range(6):
+            name = f"past-{i}"
+            state.write_json(driver.record_path(self.root, name),
+                             {"job_id": name, "status": "failed", "arl_default": {"run_id": "older"},
+                              "started": now - (i+1)*3600, "released_at": now - i*3600})
+        self.assertNotEqual(self.auto_plan(timeout_sec=120)[0], 0)
+        oldest = driver.record_path(self.root, "past-5")
+        previous = state.read_json(oldest)
+        state.write_json(oldest, {**previous, "started": now - 90000, "released_at": now - 86401})
+        self.assertEqual(self.auto_plan(timeout_sec=3600)[0], 0)
+
     def test_approval_is_specific_and_non_reusable(self):
         fingerprint = driver.review(self.bundle, self.plan(self.bundle), self.cfg)["plan_sha256"]
         self.api.owner = "b" * 64

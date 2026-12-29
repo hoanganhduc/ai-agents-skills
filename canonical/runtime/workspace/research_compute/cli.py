@@ -16,7 +16,7 @@ from typing import Any
 
 from .config import DEFAULT_ROUTING_ORDER, caller_cwd, default_config_path, example_config_path, load_config, modal_config_path, routing_order_error, workspace_root
 from .modal_backend import cancel_function_call, deploy_modal_app, modal_ready_summary, run_remote_job, submit_remote_job, wait_for_result
-from . import colab_backend, colab_driver, colab_service, github_actions_backend as gha
+from . import colab_backend, colab_driver, colab_policy, colab_service, github_actions_backend as gha
 from .portable_bundle import Bundle
 from .fanout import plan_fanout
 from .planner import normalize_job, plan_job
@@ -40,7 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("colab-usage", help="Read account compute units, aggregate rate and active assignments")
     service = subparsers.add_parser("colab-service", allow_abbrev=False, help="Print or explicitly install the Ubuntu user service")
     service.add_argument("--install", action="store_true")
-    subparsers.add_parser("status", help="Read a job's local state").add_argument("job_id")
+    status_parser = subparsers.add_parser("status", help="Read a job's local state")
+    status_parser.add_argument("job_id")
 
     plan_parser = subparsers.add_parser("plan", help="Plan a broker manifest")
 
@@ -79,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     resume_parser.add_argument("job_id")
     resume_parser.add_argument("--wait", action="store_true")
     resume_parser.add_argument("--timeout", type=float, default=None)
+
+    for action in (plan_parser, submit_parser, status_parser, wait_parser, fetch_parser, cancel_parser):
+        action.add_argument("--arl-run", help="Colab standing policy for an explicitly pinned ARL run directory")
 
     subparsers.add_parser("deploy", help="Deploy the shared Modal app using the current config")
 
@@ -137,7 +141,14 @@ def main(argv: list[str] | None = None) -> int:
             config = load_config(config_path) if config_path.is_file() else None
             result = colab_backend.doctor(config, live=args.probe)
             active = bool(config and result["enabled"] and colab_service.active(config.state_root(root)))
-            result.update(controller_active=active, ready=result["ready"] and active)
+            result.update(controller_active=active, ready=result["ready"] and active, arl_default=False)
+            if config and config.colab.enabled:
+                try:
+                    policy = colab_policy.policy(config.state_root(root))
+                    result.update(arl_default=True, max_job_seconds=policy["max_job_seconds"],
+                                  max_seconds_24h=policy["max_seconds_24h"])
+                except colab_backend.ColabError:
+                    pass
             ok = not args.probe or "tier" in result
             print(json.dumps({"ok": ok, **result}, indent=2))
             return int(not ok)
@@ -163,6 +174,18 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
+        if getattr(args, "arl_run", None) is not None:
+            if args.config is not None:
+                raise ValueError("the ARL Colab policy cannot override the host config")
+            if args.command in ("plan", "submit"):
+                if not args.bundle or args.backend != "colab":
+                    raise ValueError("--arl-run requires --bundle and --backend colab")
+            else:
+                record = colab_driver.status(state_root, args.job_id)
+                authority = record.get("arl_default")
+                if not authority or authority["run_dir"] != args.arl_run:
+                    raise ValueError("job does not belong to this ARL run")
+                colab_policy.check_live(state_root, authority)
         if args.command == "colab-service":
             result = colab_service.service(config_path, root, state_root, install=args.install)
         elif args.command == "status":
@@ -237,11 +260,27 @@ def main(argv: list[str] | None = None) -> int:
 
 def command_bundle(args, config, state_root):
     base = Path(os.environ.get("CODEX_CALLER_CWD") or Path.cwd())
-    bundle = Bundle(base / Path(args.bundle).expanduser(), backend=args.backend)
+    path = base / Path(args.bundle).expanduser()
+    authority = None
+    if getattr(args, "arl_run", None) is not None:
+        bundle, registered = colab_policy.project_bundle(args.arl_run, path)
+        authority = colab_policy.binding(state_root, args.arl_run, bundle)
+        if any(authority.get(k) != v for k, v in registered.items()):
+            raise colab_backend.ColabError("colab_arl_registration_changed")
+    else:
+        bundle = Bundle(path, backend=args.backend)
     job = normalize_job(bundle.job, config=config)
     plan = plan_job(job, config=config, resources=load_local_resources(),
-                    modal_ready=modal_ready_summary(config, modal_config_path())["modal_ready"],
+                    modal_ready=False if authority else modal_ready_summary(config, modal_config_path())["modal_ready"],
                     state_root=state_root, bundle=bundle)
+    if authority:
+        if not plan["accepted"] or plan.get("backend") != "colab":
+            raise colab_backend.ColabError("colab_arl_plan_rejected")
+        plan["arl_default"] = authority
+        remaining = colab_policy.admit(state_root, bundle, plan)
+        plan.update(within_auto_approve=True, remaining_seconds_24h=remaining, required_policy_exceptions=[],
+                    reasoning_summary="Covered by the host Colab CPU policy and the current ARL plan.")
+        plan["forecast"]["approval_required"] = False
     if args.command == "plan":
         reviewed = colab_driver.review(bundle, plan, config)
         return {"job_id": bundle.job_id, "plan": plan, "bundle_sha256": bundle.sha256,

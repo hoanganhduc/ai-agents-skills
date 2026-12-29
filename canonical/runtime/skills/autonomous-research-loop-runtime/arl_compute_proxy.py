@@ -12,7 +12,7 @@ from arl_credential_client import BrokerError, request
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lane", choices=("hetzner", "kaggle", "modal"))
+    parser.add_argument("lane", choices=("hetzner", "kaggle", "modal", "colab"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     arguments = list(args.arguments)

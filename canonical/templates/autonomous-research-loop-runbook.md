@@ -205,8 +205,9 @@ When a step needs heavy computation, route it through `modal-research-compute`.
 
 - The recommended automatic order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`;
   a valid custom configured order is honored, with local first and remote lanes unique.
-- Colab accepts one portable bundle after per-job approval of network access
-  and possible CU use. A failed submission cannot authorize a paid fallback.
+- Colab accepts one portable bundle per job. Use the standing host policy for
+  eligible user-pinned ARL CPU jobs without asking again. Manual and GPU jobs
+  need per-job approval. A failed submission cannot authorize a paid fallback.
 - Kaggle live work is limited to reviewed one-unit CPU bundles; GPU and
   multi-run are planning-only. Before dispatch, record the selected lane and
   its applicable guard: Kaggle owner/bundle/intent checks, `Colab compute units`, `Modal USD`,

@@ -86,7 +86,7 @@ below are the shape of the comparison, not a substitute for reading them.
 
 | Lane | Per unit | Parallel units | Aggregate | Cost |
 |---|---|---|---|---|
-| Colab CPU or GPU | Eligible runtime spec and pre-upload hardware check | 1 | Dedicated runtime | Compute-unit use requires explicit approval |
+| Colab CPU or GPU | Eligible runtime spec and pre-upload hardware check | 1 | Dedicated runtime | Standing ARL approval for eligible CPU jobs or explicit per-job approval |
 | Kaggle CPU | Configured `kernel_cores`, `kernel_ram_gb`, `session_hours` estimates | 1 live CPU unit; configured `concurrency` is planning-only | One kernel live; aggregate fan-out is planning-only | free CPU model; provider limits require qualification |
 | Modal `run_cpu_job` | `cpu=4.0`, `memory=8192` | per-call | 4 vCPU / 8 GB | paid |
 | Modal `run_highmem_job` | `cpu=16.0`, `memory=65536` | per-call | 16 vCPU / 64 GB | paid |
@@ -117,7 +117,7 @@ only control is the worker count.
 
 1. **local** -- chosen only when the self-preservation projection proves it stays safe for the whole run.
 2. **Kaggle** -- the first offload tier for free CPU batch work that fits one configured kernel's RAM/session estimates. Live submission requires a reviewed one-unit CPU bundle, matching owner and bundle SHA-256, and a qualified POSIX controller. The guarded `KAGGLE_API_TOKEN` projection and account checks establish host readiness, not a guaranteed provider allocation. GPU and multi-run remain disabled even when a plan reports them as feasible.
-3. **Colab** handles a portable `--bundle` on a personal account when enabled on a Linux controller. Follow `colab-research-compute/SKILL.md` for per-job review of account, network access, potential compute-unit charges and dedicated VM cleanup. A hard network isolation policy excludes this lane.
+3. **Colab** handles a portable `--bundle` on a personal account when enabled on a Linux controller. Follow `colab-research-compute/SKILL.md` for the host-approved ARL CPU policy or per-job review of account, network access, potential compute-unit charges and dedicated VM cleanup. A hard network isolation policy excludes this lane.
 4. **Modal** -- the next offload tier: remote CPU, high-memory CPU, or GPU, when the host has authenticated Modal API liveness and the job estimate is within the configured per-job USD cap. Modal is the paid on-demand GPU workhorse (see GPU policy below).
 5. **Hetzner** -- the next offload tier after Modal, for CPU / high-memory work, when `HCLOUD_TOKEN` is present and the budget allows. A disposable server runs the portable bundle at full cores, then is destroyed. Hetzner Cloud has no on-demand GPU, so GPU-requested jobs skip it (see GPU policy below).
 6. **GitHub Actions** -- the last automatic lane: a private research repo's own committed experiment code, budget-gated on included minutes, proportionate, never a general compute pool.

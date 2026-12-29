@@ -306,6 +306,10 @@ def apply_compute_policy(run_dir: Path, profile: str) -> dict[str, Any]:
         # above are preserved, including an explicitly authorized paid lane.
         policy = data.get("policy", data)
         policy["backends"] = [p for p in policy.get("backends", []) if p in {"local", "kaggle"}]
+        from compute_policy import host_colab_default
+        if not state and "colab" not in policy.get("forbidden_services", []) and host_colab_default():
+            policy["backends"].append("colab")
+            data["notes"] = "Local, Kaggle CPU and host-approved Colab CPU. Check the standing limits before dispatch."
     _atomic_write_json(path, data)
     return data
 

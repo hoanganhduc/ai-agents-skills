@@ -1397,7 +1397,7 @@
       ]
     },
     "colab-research-compute": {
-      "description": "Plan and run a reviewed single-unit CPU or GPU research bundle on personal Google Colab through the Linux broker, with per-job consent, verified downloads and Zulip delivery status.",
+      "description": "Run a portable job on personal Colab through the Linux broker. Use standing approval for eligible ARL CPU jobs and separate approval for manual or GPU jobs.",
       "profiles": [
         "full-research"
       ],

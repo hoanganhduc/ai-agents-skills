@@ -167,6 +167,50 @@ class OwnerControlledBrokerTests(unittest.TestCase):
             {"lane": "kaggle", "arguments": [], "cwd": str(self.root)}, "capability"
         )
 
+    def test_colab_proxy_uses_only_bound_host_commands(self) -> None:
+        controller, _ = self._state(installed=True)
+        project = self.root / "project"
+        project.mkdir()
+        run_dir = self.root / "run"
+        run_dir.mkdir()
+        controller.capabilities["capability"] = (frozenset({"colab"}), project)
+        controller.colab_runs = {"capability": (run_dir, {"run_id": "expected", "project_root": str(project)})}
+        launcher = self.root / "run_skill.sh"
+        launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        launcher.chmod(0o700)
+        (project / "job.zip").write_bytes(b"fixture")
+        (self.root / "outside.zip").write_bytes(b"other")
+        (project / "link.zip").symlink_to(self.root / "outside.zip")
+
+        def call(*args):
+            return controller.compute_run(
+                {"lane": "colab", "arguments": list(args), "cwd": str(project)}, "capability")
+
+        policy = ModuleType("compute_policy")
+        policy.colab_authority = mock.Mock(return_value={"run_id": "expected", "project_root": str(project)})
+        with mock.patch.dict(sys.modules, {"compute_policy": policy}), \
+                mock.patch.object(broker.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, '{"ok": true, "owner": "private", "usage": {"balance": 0}}', "")) as run, mock.patch.dict(os.environ, {"GOOGLE_SECRET_TEST": "private"}):
+            for args in (("colab-login",), ("colab-service", "--install"), ("submit", "--confirm"),
+                         ("plan", "--bundle", "../outside.zip"), ("plan", "--bundle", "link.zip"),
+                         ("status", "../other"), ("wait", "job", "--config", "config"),
+                         ("fetch", "job", "--dest", "/tmp"), ("submit", "--bundle", "job.zip",
+                          "--bundle-sha256", "0"*64, "--plan-sha256", "fake")):
+                with self.assertRaises(ValueError):
+                    call(*args)
+            run.assert_not_called()
+            self.assertEqual(json.loads(call("plan", "--bundle", "job.zip")["stdout"]), {"ok": True})
+            self.assertEqual(call("submit", "--bundle", "job.zip", "--bundle-sha256", "c"*64,
+                                  "--plan-sha256", "f"*64)["returncode"], 0)
+            self.assertEqual(run.call_args.args[0][-2:], ["--arl-run", str(run_dir)])
+            self.assertNotIn("--confirm", run.call_args.args[0])
+            self.assertNotIn("GOOGLE_SECRET_TEST", run.call_args.kwargs["env"])
+            self.assertEqual(call("fetch", "result")["returncode"], 0)
+            self.assertIn(str(project), run.call_args.args[0])
+            policy.colab_authority.return_value = {"run_id": "different"}
+            with self.assertRaisesRegex(ValueError, "changed"):
+                call("status", "result")
+
     def test_owner_controlled_module_is_loaded(self) -> None:
         module = broker._load_module_file(self._module(), "owner_dependency")
         self.assertEqual(module.value, 42)

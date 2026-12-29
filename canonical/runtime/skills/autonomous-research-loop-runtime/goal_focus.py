@@ -113,7 +113,7 @@ GLOBAL_DELTAS = frozenset({"none", "reduced", "satisfied"})
 COMPUTE_RECORDING_STATUSES = frozenset({"explicit", "unreported"})
 COMPUTE_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled", "unknown"})
 KNOWN_COMPUTE_SERVICES = frozenset(
-    {"local", "hetzner", "kaggle", "modal", "github-actions"}
+    {"local", "hetzner", "kaggle", "colab", "modal", "github-actions"}
 )
 _SAFE_CUSTOM_COMPUTE_SERVICE = re.compile(r"^other:[a-z0-9][a-z0-9-]{0,47}$")
 # Kept identical to notify_v2._ISO_TIMESTAMP: a row this validator banks must
@@ -1229,6 +1229,9 @@ def _resolve_reviewed_compute_policy(
     if selected_allowed & forbidden:
         raise ValueError("reviewed compute policy selects a forbidden service")
     result = requested
+    # Candidate fields cannot create operator consent for any service.
+    for key in ("user_allowed_services", "pinned_allowed_services", "allowlist_source"):
+        result.pop(key, None)
     result.pop("backends", None)
     result.pop("backend", None)
     result["allowed_services"] = sorted(selected_allowed)

@@ -1,6 +1,6 @@
 ---
 name: colab-research-compute
-description: Plan and run a reviewed single-unit CPU or GPU research bundle on personal Google Colab through the Linux broker, with per-job consent, verified downloads and Zulip delivery status.
+description: Run a portable job on personal Colab through the Linux broker. Use standing approval for eligible ARL CPU jobs and separate approval for manual or GPU jobs.
 metadata:
   short-description: Run a portable research bundle on personal Google Colab
 ---
@@ -156,7 +156,83 @@ Never route secrets, `allow_remote=false` or `require_network_isolation=true`
 to Colab. A missing or false `enable_internet` requires an explicit network
 exception for Colab. A hard isolation requirement cannot be waived here.
 
-## Review and submit
+## Standing approval for ARL
+
+For each approved loop, record the user's compute choices in the operator
+pin (`compute_policy.json` or structured standing orders) and current plan.
+When both allow `colab`, use the owner's standing approval for eligible CPU
+work **without asking for each job**. A candidate's proposed list alone
+grants nothing. Respect narrower limits and denials. Keep the existing
+approval of the initial loop plan.
+
+On hosts with this opt-in, ARL init and force-loop bootstrap include Colab alongside
+local and Kaggle for a new general or formal loop with no existing policy.
+It preserves existing loop restrictions. On other hosts the original
+default applies. The broker still checks the active driver and the
+selected plan at submission and before provisioning.
+
+On Ubuntu, `colab-doctor` reports `arl_default` and the configured limits.
+The operator can enable standing consent by placing a private file at
+`~/.config/ai-agents-skills/colab/arl-default.json`, mode `0600`. Bind it
+to the account fingerprint, project, subscription tier and absolute state
+root from the approved controller. The configuration has this shape.
+
+```json
+{
+  "schema": "colab-arl.v1",
+  "enabled": true,
+  "owner": "<account fingerprint>",
+  "project": "<quota project>",
+  "tier": "SUBSCRIPTION_TIER_PRO_PLUS",
+  "state_root": "<absolute broker state directory>",
+  "network": true,
+  "compute_units": true,
+  "max_job_seconds": 3600,
+  "max_seconds_24h": 21600
+}
+```
+
+The controller admits one Standard CPU job at a time for an active ARL
+driver registered in the default host registry. Set `allow_remote` to
+true, `data_locality` to `public` and `timeout_sec` to at most 3600 in
+the flat bundle manifest. Inspect every input before submission. Never
+change a data classification or a network restriction to make a job fit.
+The owner's policy accepts a network-capable VM and possible CU usage.
+Hard network isolation is incompatible. The broker checks account usage,
+the observed rate for the exact shape and the projected balance at the
+full timeout. Missing measurements block automatic execution. The rolling
+time budget includes failed attempts and teardown. CU usage is an estimate.
+
+On the controller host, run the plan, inspect the inventory and use
+both returned hashes. Use absolute paths and a ZIP inside the project.
+
+```bash
+colab_compute plan --backend colab --bundle "$ZIP" --arl-run "$LOOP_DIR"
+colab_compute submit --backend colab --bundle "$ZIP" --arl-run "$LOOP_DIR" \
+  --bundle-sha256 "$BUNDLE_SHA256" --plan-sha256 "$PLAN_SHA256"
+```
+
+A brokered primary uses the host proxy. The proxy supplies the authorized
+loop identity and backend.
+
+```bash
+python3 "$AAS_ARL_COMPUTE_PROXY" colab plan --bundle "$ZIP"
+python3 "$AAS_ARL_COMPUTE_PROXY" colab submit --bundle "$ZIP" \
+  --bundle-sha256 "$BUNDLE_SHA256" --plan-sha256 "$PLAN_SHA256"
+python3 "$AAS_ARL_COMPUTE_PROXY" colab wait "$JOB_ID"
+python3 "$AAS_ARL_COMPUTE_PROXY" colab fetch "$JOB_ID"
+```
+
+Use `status` or `cancel` with the job ID as needed. A proxy wait returns
+after 60 seconds. Continue waiting on the same ID. The proxy fetches into
+`results/JOB_ID` in the project working directory. Check results before
+recording them as `colab`. Standing approval sends no separate Zulip
+notification. Missing permission, a paused loop or an exhausted budget
+stops automatic dispatch. Never turn a refusal into a manual confirmation.
+The operator can revoke the default by setting `enabled` to false in the
+private policy. Leave the controller running for outstanding cleanup.
+
+## Manual review and submission
 
 Use absolute paths with the installed launcher. Omit `--backend colab` for
 automatic planning. The default order is local, Kaggle, Colab, Modal,
@@ -170,7 +246,7 @@ colab_compute plan --bundle /path/to/job.zip --backend colab
 
 Show the user the job ID, included files, output names, digest, account
 fingerprint, project, tier, CPU or GPU specification, wall limit, network
-exception, **unknown compute-unit usage**, and Zulip setting. Obtain
+exception, **unknown compute-unit usage**, and Zulip setting. For a manual submission obtain
 explicit per-job consent for upload, execution, possible consumption of
 compute units, dedicated runtime release and configured notification.
 Use both hashes from this exact plan. Never automatically grant the flags.

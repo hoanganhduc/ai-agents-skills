@@ -88,6 +88,7 @@ try:
     )
     from compute_policy import (  # type: ignore
         compute_policy_addon,
+        host_colab_default,
         normalize_compute_job_ref,
     )
     import goal_focus as goal_focus_v2  # type: ignore
@@ -169,6 +170,7 @@ except ImportError:  # pragma: no cover - package-style import during tests
     )
     from .compute_policy import (  # type: ignore
         compute_policy_addon,
+        host_colab_default,
         normalize_compute_job_ref,
     )
     from . import goal_focus as goal_focus_v2  # type: ignore
@@ -227,6 +229,7 @@ COMPUTE_SERVICE_ALIASES = {
     "github-actions": "github-actions",
     "hetzner": "hetzner",
     "kaggle": "kaggle",
+    "colab": "colab",
     "local": "local",
     "modal": "modal",
 }
@@ -1053,7 +1056,7 @@ def parse_compute_runs(values: list[str] | None, *, explicit_none: bool = False)
                 raise ValueError(f"invalid custom compute service {service!r}")
         elif service not in set(COMPUTE_SERVICE_ALIASES.values()):
             raise ValueError(
-                "compute run 'service' must be local, hetzner, kaggle, modal, "
+                "compute run 'service' must be local, hetzner, kaggle, colab, modal, "
                 f"github-actions, or other:<safe-slug> (got {token!r}); "
                 f"recognized --compute-run keys: {', '.join(COMPUTE_RUN_KNOWN_KEYS)}"
             )
@@ -1552,6 +1555,12 @@ def init_loop(args: argparse.Namespace) -> dict[str, Any]:
         formal_mirror = dict(default_formal_config())
         formal_mirror.update(formal_updates)
         state["standing_orders"] = {"formal": copy.deepcopy(formal_mirror)}
+
+    # Apply the owner's opt-in before Goal Focus resolves a new plan.
+    # An operator-supplied policy always takes precedence.
+    if (goal_focus_mode != "off" and not args.force
+            and not os.path.lexists(run_dir / "compute_policy.json") and host_colab_default()):
+        state.setdefault("standing_orders", {})["compute"] = {"backends": ["local", "kaggle", "colab"]}
 
     _atomic_write_runtime_text(
         paths["state"], json.dumps(state, indent=2, sort_keys=True) + "\n"
@@ -7467,6 +7476,7 @@ PRIMARY_RUNTIME_ENV_ALLOWLIST = frozenset({"AAS_RUNTIME_ROOT", "AAS_RUNTIME_PYTH
 PRIMARY_COMPUTE_LANE_ENV_ALLOWLIST: dict[str, frozenset[str]] = {
     "hetzner": frozenset({"HCLOUD_TOKEN", "HCLOUD_SSH_KEYS"}),
     "kaggle": frozenset({"KAGGLE_API_TOKEN", "KAGGLE_CONFIG_DIR"}),
+    "colab": frozenset(),  # The host retains all Google credentials.
     "modal": frozenset({"MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}),
 }
 
@@ -13061,6 +13071,7 @@ def drive_command(args: argparse.Namespace) -> dict[str, Any]:
                                         == TRUSTED_LOCAL_TRANSPORT,
                                         "executable_attestation": driver_execution_attestation,
                                         "stdin_text": primary_stdin_text,
+                                        "compute_run_dir": str(run_dir.resolve()),
                                         "compute_lanes": sorted(
                                             _host_pinned_primary_compute_lanes(run_dir)
                                         ),
@@ -15877,7 +15888,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "actual compute record as a JSON object or @JSON-file (repeatable); "
             f"keys: {', '.join(COMPUTE_RUN_KNOWN_KEYS)}; 'service' accepts "
-            "local|hetzner|kaggle|modal|github-actions|other:<slug> ('backend' is "
+            "local|hetzner|kaggle|colab|modal|github-actions|other:<slug> ('backend' is "
             "accepted as a synonym), 'status' one of "
             f"{'|'.join(sorted(COMPUTE_RUN_STATUSES))} ('completed' maps to 'succeeded')"
         ),

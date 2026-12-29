@@ -55,7 +55,7 @@ LOOP_STATUSES = frozenset(
 )
 COMPUTE_STATUSES = frozenset({"succeeded", "failed", "cancelled", "unknown"})
 KNOWN_COMPUTE_SERVICES = frozenset(
-    {"local", "hetzner", "kaggle", "modal", "github-actions"}
+    {"local", "hetzner", "kaggle", "colab", "modal", "github-actions"}
 )
 
 _SERVICE_ALIASES = {

@@ -196,6 +196,25 @@ class LoadLoopEnvTests(unittest.TestCase):
 
 
 class ApplyDefaultsTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "the Colab host is Linux-only")
+    def test_colab_default_is_host_scoped_and_preserves_existing_choices(self):
+        defaults = _load("force_loop_colab_defaults", FORCE_LOOP / "apply_force_loop_defaults.py")
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(Path, "home", return_value=Path(temp)):
+            root = Path(temp).resolve()
+            policy = root / ".config/ai-agents-skills/colab/arl-default.json"
+            policy.parent.mkdir(parents=True, mode=0o700)
+            previous = defaults.apply_compute_policy(root / "old", "general")
+            self.assertNotIn("colab", previous["policy"]["backends"])
+            policy.write_text(json.dumps({"schema": "colab-arl.v1", "enabled": True,
+                                           "network": True, "compute_units": True}), encoding="utf-8")
+            policy.chmod(0o600)
+            for profile in ("general", "formal"):
+                result = defaults.apply_compute_policy(root / profile, profile)
+                self.assertEqual(result["policy"]["backends"], ["local", "kaggle", "colab"])
+            self.assertEqual(defaults.apply_compute_policy(root / "old", "general"), previous)
+            policy.chmod(0o644)
+            self.assertNotIn("colab", defaults.apply_compute_policy(root / "unsafe", "general")["policy"]["backends"])
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.apply = _load(
@@ -832,7 +851,9 @@ class CliSmokeTests(unittest.TestCase):
         """
 
         cli = _load("force_loop_cli_order", FORCE_LOOP / "force_loop_cli.py")
-        with tempfile.TemporaryDirectory() as tmp:
+        # Both the bootstrap and its init subprocess need a host without
+        # standing Colab consent for the unpinned control case below.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
             root = Path(tmp)
 
             # Correct order, as `bootstrap` performs it.

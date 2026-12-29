@@ -166,8 +166,12 @@ through the unified broker exposed by `modal-research-compute`. The recommended
 order is `local > Kaggle > Colab > Modal > Hetzner > GitHub Actions`; a valid custom order
 keeps local first and may reorder or omit unique remote lanes, while explicit
 backend overrides are hard pins that still pass lane safety gates.
-Colab requires a portable bundle and separate approval for network access and
-possible CU use. A loop cannot grant this approval.
+For Colab, use `colab-research-compute`. When both the host's user pin
+and current plan allow Colab, use the standing CPU policy without asking
+again for each eligible job. Follow the proxy instructions for brokered
+primaries or pass `--arl-run` from the host. Require an exact public ZIP
+and both plan digests. A loop cannot grant itself standing permission.
+Manual and GPU jobs still require separate approval.
 
 **User-named compute resources are strict.** If the user asks for specific lanes
 (e.g. "use Hetzner and Kaggle", "no local dual residual"), encode that on the job as

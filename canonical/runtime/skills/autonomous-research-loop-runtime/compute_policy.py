@@ -36,6 +36,7 @@ import hashlib
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,86 @@ def require_execution_policy(run_dir: Path, service: str, *, expected: dict[str,
         raise ValueError("compute policy changed after host execution registration")
     return current
 
+
+def host_colab_default() -> bool:
+    """Only opt new loops in. The broker rechecks the full grant on every job."""
+    if sys.platform != "linux":
+        return False
+    from state_transaction import _read_bytes_nofollow
+
+    path = Path.home() / ".config/ai-agents-skills/colab/arl-default.json"
+    try:
+        settings = json.loads(_read_bytes_nofollow(
+            path, max_bytes=16384, require_private=True, require_single_link=True,
+            require_current_owner=True))
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return (isinstance(settings, dict) and settings.get("schema") == "colab-arl.v1"
+            and all(settings.get(k) is True for k in ("enabled", "network", "compute_units")))
+
+
+def colab_authority(run_dir: Path) -> dict[str, Any]:
+    """Standing consent only narrows the reviewed host pin and active loop."""
+    from goal_focus import _pinned_compute_policy, _policy_allowed, _read_object
+    from datetime import datetime, timezone
+    import math
+
+    snapshot = require_execution_policy(run_dir, "colab")
+    plan = _read_object(run_dir / "current_plan.json", required=True)
+    state = _read_object(run_dir / "loop_state.json", required=True)
+    budget = _read_object(run_dir / "budget.json", required=True)
+    # Require an independent operator pin, even for plans created by older
+    # versions that preserved candidate-supplied user_allowed_services.
+    pinned, _, _ = _pinned_compute_policy(run_dir, {})
+    selected = plan.get("compute_policy")
+    if (not isinstance(selected, dict) or "colab" not in _policy_allowed(selected) or "colab" not in pinned
+            or state.get("status") not in {"initialized", "running"}
+            or not isinstance(state.get("run_id"), str) or not state["run_id"]):
+        raise ValueError("Colab requires an active loop and an explicit user pin and plan")
+    if plan.get("state") != "active":
+        raise ValueError("the current plan is inactive")
+    horizon = plan.get("valid_through_iteration")
+    completed = state.get("last_iteration", 0)
+    if type(completed) is not int or completed < 0 or (
+            horizon is not None and (type(horizon) is not int or horizon <= completed)):
+        raise ValueError("the current plan has expired")
+    for unit in ("tokens", "usd", "iterations"):
+        cap, used = budget.get("max_" + unit, 0), budget.get("spent_" + unit, 0)
+        if not all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in (cap, used)):
+            raise ValueError("invalid loop budget")
+        if cap and (used >= cap or (unit == "iterations" and completed >= cap)):
+            raise ValueError("loop budget exhausted")
+    limit = budget.get("max_wall_time_seconds", 0)
+    if type(limit) not in (int, float) or not math.isfinite(limit) or limit < 0:
+        raise ValueError("invalid loop time budget")
+    deadline = None
+    if limit:
+        started = datetime.fromisoformat(state["created_at"].replace("Z", "+00:00"))
+        deadline = (started if started.tzinfo else started.replace(tzinfo=timezone.utc)).timestamp() + limit
+        if deadline <= datetime.now(timezone.utc).timestamp():
+            raise ValueError("loop wall limit exhausted")
+    # Only the host's default registry can authorize unattended dispatch.
+    # An arbitrary loop folder or a caller-selected registry cannot do so.
+    from state_transaction import _read_bytes_nofollow
+
+    run_id = state["run_id"]
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", run_id):
+        raise ValueError("invalid loop identity")
+    registry = Path.home() / ".local/share/ai-agents-skills/autoloop/active.d"
+    row = json.loads(_read_bytes_nofollow(registry / (run_id + ".json"), max_bytes=1_000_000,
+                                          require_private=True, require_single_link=True,
+                                          require_current_owner=True))
+    project = Path(row["project_root"])
+    if (row["loop_dir"] != str(run_dir) or row["run_id"] != run_id or row["driver"] is not True
+            or type(row["pid"]) is not int or row["pid"] <= 0 or not row["registration_id"]
+            or not project.is_absolute() or project.resolve() != project or not project.is_dir()):
+        raise ValueError("no matching Colab driver registration")
+    os.kill(row["pid"], 0)
+    require_execution_policy(run_dir, "colab", expected=snapshot)
+    return {"run_id": run_id, "loop_policy_sha256": snapshot["policy_sha256"], "project_root": str(project),
+            "registration_id": row["registration_id"], "loop_deadline": deadline}
+
+
 # Host-accepted job_ref charset (append-iteration / Goal-Focus compute rows).
 _JOB_REF_SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$")
 
@@ -136,6 +217,11 @@ STANDING_RULES = (
     "remain disabled. Prefer disjoint dual-lane shards when "
     "both lanes are allowed and the work partitions. Host-verify fetched "
     "`out/` / runner logs before banking; never bank agent summary alone.\n"
+    "3b. For user-pinned Colab CPU, use the host's standing policy when available. "
+    "Run the Colab plan and submit with both returned hashes through the compute proxy "
+    "(or the managed launcher with --arl-run on the host). No per-job questions for "
+    "eligible public bundles. Never supply consent flags yourself or bypass a refusal. "
+    "Wait, fetch and verify results. Record the service as colab.\n"
     "4. Ensure lane credentials are in the **process environment** before "
     "lifecycle verbs: Hetzner needs `HCLOUD_TOKEN` set (env only; never print, "
     "never argv, never an `hcloud` context file). If it is unset, use an "

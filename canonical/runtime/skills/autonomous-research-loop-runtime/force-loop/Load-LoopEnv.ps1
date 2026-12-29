@@ -22,7 +22,7 @@ $script:AasForceLoopPolicyKeys = @(
     "AAS_AUTOLOOP_NOTIFY",
     "AAS_FORCE_LOOP_COMPUTE_LANES"
 )
-$script:AasForceLoopComputeLanes = @("hetzner", "kaggle", "modal")
+$script:AasForceLoopComputeLanes = @("hetzner", "kaggle", "modal", "colab")
 $script:AasForceLoopMaxPolicyBytes = 16384
 $script:AasForceLoopPolicyPointerEnv = "AAS_FORCE_LOOP_POLICY_FILE"
 $script:AasForceLoopProjectionEnv = "AAS_FORCE_LOOP_POLICY_PROJECTED"

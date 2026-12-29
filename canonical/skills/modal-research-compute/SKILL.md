@@ -242,6 +242,6 @@ the `workflow-templates` artifact profile, or `--with-deps` to pull backing skil
 
 For a portable directory or ZIP, use the `colab-research-compute` launcher
 and `plan --bundle PATH`. The pinned form adds `--backend colab`. Follow
-that skill for separate approval of the account, inputs, runtime, network
-and compute-unit exposure before `submit --bundle`. Colab is disabled by
+that skill for standing ARL approval of eligible CPU work or the manual
+approval procedure for other Colab jobs. Colab is disabled by
 default and handles one CPU or GPU unit per attempt.

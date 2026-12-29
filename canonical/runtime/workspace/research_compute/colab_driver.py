@@ -1,7 +1,7 @@
 """Host-owned Colab attempts. No remote output is interpreted as a command."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -16,7 +16,7 @@ import time
 import uuid
 import zipfile
 
-from . import colab_backend, colab_remote, colab_service, state
+from . import colab_backend, colab_policy, colab_remote, colab_service, state
 from .colab_backend import ColabError, RETRYABLE
 from .portable_bundle import Bundle, verify_fetched_output
 
@@ -90,6 +90,8 @@ def review(bundle, plan, config):
                   runner_sha256=hashlib.sha256(REMOTE_CODE.encode()).hexdigest(),
                   max_file_bytes=cfg.max_file_bytes, max_result_bytes=cfg.max_result_bytes,
                   notify_zulip=cfg.notify_zulip)
+    if "arl_default" in plan:
+        fields.update(arl_default=plan["arl_default"], notify_zulip=False)
     encoded = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
     return {**fields, "plan_sha256": hashlib.sha256(encoded).hexdigest()}
 
@@ -99,19 +101,24 @@ def submit(root, bundle, plan, config, *, confirm, digest, plan_digest, allow_ne
         # A shell bundle is not a Modal function or a registered GHA experiment.
         return {"job_id": bundle.job_id, "status": "external_driver_required" if plan["accepted"] else "rejected",
                 "plan": plan, "submitted": False}
-    if not confirm or digest != bundle.sha256:
+    automatic = "arl_default" in plan
+    if automatic and (confirm or allow_network or allow_compute_units):
+        raise ColabError("do not mix standing and manual approval")
+    if (not automatic and not confirm) or digest != bundle.sha256:
         raise ColabError("confirm the exact --bundle-sha256 reported by plan")
     reviewed = review(bundle, plan, config)
     if plan_digest != reviewed["plan_sha256"]:
         raise ColabError("confirm the exact --plan-sha256 reported by plan")
-    if bundle.isolation or not allow_network:
+    if bundle.isolation or (not automatic and not allow_network):
         raise ColabError("Colab cannot guarantee network isolation; explicit --allow-network required")
-    if not allow_compute_units:
+    if not automatic and not allow_compute_units:
         raise ColabError("tier does not prove zero cost; explicit --allow-compute-units required")
     if not config.colab.enabled or not colab_service.active(root):
         raise ColabError("colab_controller_not_active")
     job = bundle.job_id
-    with job_lock(state.job_dir(root, job)):
+    with (job_lock(root) if automatic else nullcontext()), job_lock(state.job_dir(root, job)):
+        if automatic:
+            colab_policy.admit(root, bundle, plan)
         if record_path(root, job).exists() or state.status_path(root, job).exists():
             raise ColabError("job_id already exists; use status or resume")
         attempt = state.next_attempt_id(root, job)
@@ -176,7 +183,7 @@ def resume(root, job):
                     raise ColabError("identity conflict requires manual provider reconciliation")
                 cancelled = (_attempt(root, record) / "cancel.json").exists()
                 _save(root, record, "cancelled" if cancelled else "interrupted",
-                      owned=False, session_owned=False, identity_conflict=False,
+                      owned=False, session_owned=False, identity_conflict=False, released_at=time.time(),
                       reason="confirmed_absent_after_identity_conflict",
                       elapsed_seconds=int(time.time() - record["started"]))
                 return record
@@ -239,6 +246,11 @@ def _await_result(api, runtime, session, leaf, attempt, bundle, record, cfg):
     """A lost reply is not permission to start another execution."""
     options = dict(id=leaf, bundle_sha256=bundle.sha256, outputs=bundle.outputs,
                    cores=bundle.cores, timeout_sec=record["timeout_sec"], max_file_bytes=record["max_file_bytes"])
+    if "arl_default" in record:
+        options["deadline"] = record["deadline"]
+        options["timeout_sec"] = max(0, int(record["deadline"] - time.time()))
+        if not options["timeout_sec"]:
+            raise ColabError("deadline")
     code = REMOTE_CODE + "\nexecute(" + repr(options) + ")\n"
     replies = queue.Queue()
 
@@ -377,6 +389,9 @@ def _hardware(api, session, spec, bundle):
 
 
 def _check_active(attempt, record):
+    if "arl_default" in record:
+        # attempts live at ROOT/jobs/JOB/attempts/ATTEMPT.
+        colab_policy.check_live(attempt.parents[3], record["arl_default"])
     if (attempt / "cancel.json").exists():
         raise ColabError("cancelled")
     if time.time() >= record.get("deadline", float("inf")):
@@ -418,7 +433,8 @@ def _run(api, root, record, config):
     bundle = Bundle(attempt / "bundle.zip")
     saved_plan = state.read_json(attempt / "plan.json")
     reviewed = review(bundle, saved_plan, config)
-    if not reviewed or any(record.get(k) != v for k, v in reviewed.items()):
+    if (not reviewed or ("arl_default" in record) != ("arl_default" in saved_plan)
+            or any(record.get(k) != v for k, v in reviewed.items())):
         raise ColabError("snapshot_changed")
     if phase == "approved":
         info = api.discover()
@@ -426,9 +442,20 @@ def _run(api, root, record, config):
             raise ColabError("colab_eligibility_changed")
         _check_active(attempt, record)
         record["usage_samples"] = {"before": colab_backend.usage_snapshot(api)}
+        if "arl_default" in record:
+            forecast = colab_backend.forecast(info, spec, bundle, record["timeout_sec"],
+                                              record["usage_samples"]["before"])
+            colab_policy.admit(root, bundle, {**saved_plan, "forecast": forecast}, current_job=record["job_id"])
+            record["dispatch_forecast"] = forecast
         _check_active(attempt, record)
         started = time.time()
-        _save(root, record, "provisioning", started=started, deadline=started + record["timeout_sec"])
+        deadline = started + record["timeout_sec"]
+        loop_deadline = record.get("arl_default", {}).get("loop_deadline")
+        if loop_deadline is not None:
+            deadline = min(deadline, loop_deadline)
+        _save(root, record, "provisioning", started=started, deadline=deadline)
+        if "arl_default" in record:
+            api.deadline = deadline
         created = api.call("create_runtime", requestId=record["request_id"], runtimeId=leaf,
                            runtime={"runtimeSpec": spec})
         if created.get("name") != runtime or created.get("runtimeSpec") != spec:
@@ -445,7 +472,11 @@ def _run(api, root, record, config):
             _save(root, record, "uploading", session_owned=True)
         _check_active(attempt, record)
         hardware = _hardware(api, session, spec, bundle)
+        if "arl_default" in record and (hardware["gpu"].strip() or hardware["gpu_memory"]):
+            raise ColabError("colab_arl_unexpected_gpu")
         record.setdefault("usage_samples", {})["during"] = colab_backend.usage_snapshot(api)
+        if "arl_default" in record:
+            colab_policy.check_running(record["usage_samples"]["during"], record["deadline"] - time.time())
         _check_active(attempt, record)
         api.files(runtime, f"content/{leaf}.zip", data=bundle.data)
         _save(root, record, "running", hardware=hardware)
@@ -485,7 +516,7 @@ def _pause(root, record, config, phase, reason, *, cleanup=False, conflict=False
 
 def process(root, job, config):
     """Run or reconcile exactly the locally recorded attempt, holding its controller lock."""
-    with job_lock(state.job_dir(root, job)):
+    with job_lock(root), job_lock(state.job_dir(root, job)):
         record = status(root, job)
         phase = record["status"]
         if phase in TERMINAL:
@@ -504,6 +535,8 @@ def process(root, job, config):
             if phase == "approved" and cancelled:
                 raise ColabError("cancelled")
             api = colab_backend.Colab()
+            if "arl_default" in record and phase not in ("provisioning", "releasing"):
+                api.deadline = record.get("deadline")
             _run(api, root, record, config)
         except Exception as error:
             reason = str(error) if isinstance(error, ColabError) else type(error).__name__
@@ -532,9 +565,13 @@ def process(root, job, config):
             try:
                 if api is None or not _same_account(api, record):
                     raise ColabError("owner_not_authenticated")
+                # Expiry must never prevent reconciliation or release.
+                api.deadline = None
                 _release(api, runtime, session, record)
             except Exception:
                 return _pause(root, record, config, "releasing", "release_unconfirmed", cleanup=True)
+        if "arl_default" in record:
+            record["released_at"] = time.time()
         elapsed = int(time.time() - record.get("started", record["created_at"]))
         if record.get("usage_samples") and api is not None and _same_account(api, record):
             samples = record.pop("usage_samples")
@@ -572,7 +609,9 @@ def fetch(root, job, dest):
     if (checked != state.read_json(results / "verification.json")
             or state.read_json(results / "status.json").get("execution_sha256") != record["execution_sha256"]):
         raise ColabError("result_changed_after_verification")
-    if target != results:
+    if target != results and "arl_default" in record:
+        colab_policy.export_results(Path(dest).absolute(), record, results, names)
+    elif target != results:
         if target.resolve() != target or target.exists():
             raise ColabError("unsafe or existing fetch destination")
         target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)

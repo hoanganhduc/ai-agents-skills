@@ -26,6 +26,7 @@ _VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:+/@-]*$")
 COMPUTE_LANE_KEYS: dict[str, frozenset[str]] = {
     "hetzner": frozenset({"HCLOUD_TOKEN", "HCLOUD_SSH_KEYS"}),
     "kaggle": frozenset({"KAGGLE_API_TOKEN", "KAGGLE_CONFIG_DIR"}),
+    "colab": frozenset(),
     "modal": frozenset({"MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}),
 }
 # Comma-separated policy values whose members come from a closed vocabulary.

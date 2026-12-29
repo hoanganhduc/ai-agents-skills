@@ -73,6 +73,7 @@ COMPUTE_KEYS = frozenset(
 COMPUTE_KEY_MAP: dict[str, frozenset[str]] = {
     "hetzner": frozenset({"HCLOUD_TOKEN", "HCLOUD_SSH_KEYS"}),
     "kaggle": frozenset({"KAGGLE_API_TOKEN", "KAGGLE_CONFIG_DIR"}),
+    "colab": frozenset(),  # OAuth stays with the dedicated controller.
     "modal": frozenset({"MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"}),
 }
 COMPUTE_PROJECTION_KEYS = frozenset().union(*COMPUTE_KEY_MAP.values())
@@ -374,6 +375,7 @@ class CredentialState:
         if not self.formal_authority_root.is_absolute() or self.formal_authority_root.resolve().is_relative_to(runtime_root.resolve()):
             raise ValueError("formal authority must be a stable host data directory outside runtime code")
         self.capabilities: dict[str, tuple[frozenset[str], Path]] = {}
+        self.colab_runs: dict[str, tuple[Path, dict[str, Any]]] = {}
         self.formal_registrations: dict[str, dict[str, Any]] = {}
         self.formal_locks: dict[str, threading.Lock] = {}
         self.formal_checkpoint_locks: dict[str, threading.Lock] = {}
@@ -966,8 +968,20 @@ class CredentialState:
         capability = ""
         if lanes:
             capability = secrets.token_urlsafe(32)
+            if "colab" in lanes:
+                from compute_policy import colab_authority
+                run_dir = Path(str(request.get("compute_run_dir") or ""))
+                if not run_dir.is_absolute() or run_dir.resolve() != run_dir:
+                    raise ValueError("invalid Colab run directory")
+                try:
+                    authority = colab_authority(run_dir)
+                except (KeyError, OSError, ValueError, RuntimeError, TypeError):
+                    # An ineligible Colab lane must not prevent unrelated primary work.
+                    lanes = lanes - {"colab"}
             with self.lock:
                 self.capabilities[capability] = (lanes, cwd.resolve())
+                if "colab" in lanes:
+                    self.colab_runs[capability] = (run_dir, authority)
             child_env[BROKER_SOCKET_ENV] = self.socket_path
             child_env[BROKER_TOKEN_ENV] = capability
             child_env[BROKER_PROXY_ENV] = str(self.proxy)
@@ -991,6 +1005,7 @@ class CredentialState:
             if capability:
                 with self.lock:
                     self.capabilities.pop(capability, None)
+                    self.colab_runs.pop(capability, None)
         rc, stdout, stderr, evidence = self._filter_process_evidence(
             int(rc), output.getvalue(), "", metadata.pop("process_evidence", None),
             extra_secrets=(capability,))
@@ -1067,6 +1082,70 @@ class CredentialState:
                 "process_evidence": evidence, "resource_scope": scope,
                 "resource_limits": limits}
 
+    def _colab_run(self, token: str, arguments: list[str], cwd: Path, project: Path) -> dict[str, Any]:
+        """Run only the fixed host launcher. The primary never gets the OAuth home."""
+        from compute_policy import colab_authority
+
+        with self.lock:
+            registration = self.colab_runs.get(token)
+        if not registration:
+            raise ValueError("Colab requires a pinned run")
+        run_dir, authority = registration
+        if (not arguments or colab_authority(run_dir) != authority
+                or authority["project_root"] != str(project)):
+            raise ValueError("Colab run authority changed")
+        verb, *options = arguments
+        if verb in ("plan", "submit"):
+            if len(options) != (2 if verb == "plan" else 6) or options[0] != "--bundle":
+                raise ValueError("expected a Colab bundle and the two plan digests for submit")
+            path = cwd / options[1]
+            if path.resolve() != path or not _within(path, project) or not path.is_file() or path.suffix != ".zip":
+                raise ValueError("Colab requires a project ZIP without links")
+            if verb == "submit" and (options[2::2] != ["--bundle-sha256", "--plan-sha256"]
+                                     or not all(re.fullmatch(r"[a-f0-9]{64}", s) for s in options[3::2])):
+                raise ValueError("invalid Colab approval digests")
+            args = [verb, "--backend", "colab", "--bundle", str(path), *options[2:]]
+        elif (verb in ("status", "wait", "fetch", "cancel") and len(options) == 1
+              and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", options[0])):
+            args = [verb, options[0]]
+            if verb == "fetch":
+                args.extend(["--dest", str(cwd)])
+            elif verb == "wait":
+                args.extend(["--timeout", "60"])
+        else:
+            raise ValueError("unsupported Colab proxy request")
+        launcher = self.runtime_root / "run_skill.sh"
+        if not _owner_controlled_regular(launcher.lstat()) or launcher.resolve() != launcher:
+            raise ValueError("untrusted Colab launcher")
+        env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
+               "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+        workspace = os.environ.get("AAS_AUTOLOOP_COMPUTE_WORKSPACE")
+        if workspace:
+            env["AAS_AUTOLOOP_COMPUTE_WORKSPACE"] = workspace
+        completed = subprocess.run(
+            [str(launcher), "skills/colab-research-compute/run_colab_research_compute.sh",
+             *args, "--arl-run", str(run_dir)],
+            cwd=self.private_root, env=env, text=True, encoding="utf-8", capture_output=True,
+            timeout=180, check=False,
+        )
+        # Do not expose host paths, identities, unrelated spend or credentials.
+        try:
+            result = json.loads(completed.stdout)
+            keep = ("ok", "job_id", "status", "attempt_id", "bundle_sha256", "plan_sha256",
+                    "runtime_spec", "timeout_sec", "upload_files", "output_files", "bytes", "verified",
+                    "elapsed_seconds", "execution_sha256", "cancel_requested", "wait_timeout",
+                    "materialized_to", "manifest_path")
+            filtered = {key: result[key] for key in keep if key in result}
+            reason = result.get("reason") or result.get("error")
+            if reason:
+                filtered["reason"] = (reason if re.fullmatch(r"colab_[a-z0-9_]{1,80}", str(reason))
+                                      else "colab_request_failed")
+            stdout = json.dumps(filtered) + "\n"
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return {"ok": False, "error": "Colab response unavailable"}
+        rc, stdout, stderr = self._block_secret_output(completed.returncode, stdout, "")
+        return {"ok": True, "returncode": rc, "stdout": stdout, "stderr": stderr}
+
     def compute_run(self, request: Mapping[str, Any], token: str) -> dict[str, Any]:
         with self.lock:
             capability = self.capabilities.get(token)
@@ -1080,8 +1159,10 @@ class CredentialState:
         if not isinstance(arguments, list) or not all(isinstance(item, str) and "\x00" not in item for item in arguments):
             raise ValueError("invalid compute arguments")
         cwd = Path(str(request.get("cwd") or ""))
-        if not cwd.is_absolute() or not cwd.is_dir() or not _within(cwd.resolve(), allowed_root):
+        if not cwd.is_absolute() or not cwd.is_dir() or not _within(cwd, allowed_root) or cwd.resolve() != cwd:
             raise ValueError("compute working directory is outside the authorized project")
+        if lane == "colab":
+            return self._colab_run(token, arguments, cwd, allowed_root)
         driver = _skills_root(self.runtime_root) / f"{lane}-research-compute" / f"{lane}_research_compute.py"
         if not driver.is_file() or driver.is_symlink():
             raise ValueError("exact compute driver is unavailable")

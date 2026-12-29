@@ -183,6 +183,7 @@ if ($CredentialSubcommand -and (
                 "hetzner" = @("HCLOUD_TOKEN", "HCLOUD_SSH_KEYS")
                 "kaggle" = @("KAGGLE_API_TOKEN", "KAGGLE_CONFIG_DIR")
                 "modal" = @("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+                "colab" = @()
             }
             $ComputeAllowed = @(
                 "HCLOUD_TOKEN", "HCLOUD_SSH_KEYS",

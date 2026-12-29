@@ -434,6 +434,29 @@ def iteration_record(
 
 
 class AutonomousResearchLoopTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "the Colab host is Linux-only")
+    def test_init_includes_host_colab_default_without_widening_a_pin(self):
+        mod = _load_arl_runtime()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            policy = base / ".config/ai-agents-skills/colab/arl-default.json"
+            policy.parent.mkdir(mode=0o700, parents=True)
+            policy.write_text(json.dumps({"schema": "colab-arl.v1", "enabled": True,
+                                           "network": True, "compute_units": True}), encoding="utf-8")
+            policy.chmod(0o600)
+            for pinned in (False, True):
+                loop = base / ("pinned" if pinned else "new")
+                loop.mkdir(mode=0o700)
+                if pinned:
+                    (loop / "compute_policy.json").write_text('{"backends":["local"]}', encoding="utf-8")
+                args = mod.selftest_init_args(loop, max_iterations=2)
+                args.goal_focus_mode = "enforce"
+                with mock.patch.object(Path, "home", return_value=base):
+                    mod.init_loop(args)
+                plan = json.loads((loop / "current_plan.json").read_text(encoding="utf-8"))
+                expected = {"local"} if pinned else {"local", "kaggle", "colab"}
+                self.assertEqual(set(plan["compute_policy"]["allowed_services"]), expected)
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX symlink semantics")
     def test_force_init_rejects_planted_direct_output_links_before_mutation(self) -> None:
         mod = _load_arl_runtime()

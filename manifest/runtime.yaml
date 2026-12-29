@@ -5945,6 +5945,19 @@
           "mode": "0644"
         },
         {
+          "source": "workspace/research_compute/colab_policy.py",
+          "target": "workspace/research_compute/colab_policy.py",
+          "platforms": [
+            "linux",
+            "macos",
+            "windows",
+            "wsl"
+          ],
+          "type": "text",
+          "newline": "lf",
+          "mode": "0644"
+        },
+        {
           "source": "workspace/research_compute/colab_service.py",
           "target": "workspace/research_compute/colab_service.py",
           "platforms": [

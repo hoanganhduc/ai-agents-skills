@@ -221,7 +221,7 @@ class Colab:
         auth = self.headers()["Authorization"]
         data = _request("colab.research.google.com", "/tun/m/ccu-info?authuser=0",
                         headers={"Authorization": auth, "Accept": "application/json",
-                                 "X-Colab-Client-Agent": "colab-cli"}, timeout=10)
+                                 "X-Colab-Client-Agent": "colab-cli"}, timeout=self._timeout(10))
         balance, rate, count = (data.get(key) for key in
                                 ("currentBalance", "consumptionRateHourly", "assignmentsCount"))
         if (type(count) is not int or count < 0
@@ -243,13 +243,22 @@ class Colab:
             raise ColabError("colab_unknown_tier")
         return {"tier": tier, "specs": specs, "owner": self.owner, "project": self.client["project_id"]}
 
+    def _timeout(self, seconds):
+        deadline = getattr(self, "deadline", None)
+        if deadline is None:
+            return seconds
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            raise ColabError("deadline")
+        return min(seconds, remaining)
+
     def call(self, tool: str, **args) -> dict:
         request_id = str(uuid.uuid4())
         body = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
                            "params": {"name": tool, "arguments": args}}).encode()
         response = _request(API, "/mcp", headers={**self.headers(), "Content-Type": "application/json",
                             "Accept": "application/json, text/event-stream"}, method="POST", body=body,
-                            timeout=630 if tool in ("execute_code", "create_runtime") else 45)
+                            timeout=self._timeout(630 if tool in ("execute_code", "create_runtime") else 45))
         if response.get("id") != request_id:
             raise ColabError("MALFORMED_RESPONSE")
         result = response.get("result")
@@ -299,8 +308,8 @@ class Colab:
             body = json.dumps({"type": "file", "format": "base64",
                                "content": base64.b64encode(data).decode("ascii")}).encode()
             return _request(url.hostname, prefix + "/api/contents/" + path, method="PUT",
-                            headers={**headers, "Content-Type": "application/json"}, body=body)
-        return _request(url.hostname, prefix + "/files/" + path, headers=headers, sink=sink)
+                            headers={**headers, "Content-Type": "application/json"}, body=body, timeout=self._timeout(30))
+        return _request(url.hostname, prefix + "/files/" + path, headers=headers, sink=sink, timeout=self._timeout(30))
 
 
 def usage_snapshot(api) -> dict:

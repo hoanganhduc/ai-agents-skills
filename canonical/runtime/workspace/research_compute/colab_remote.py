@@ -94,10 +94,15 @@ def execute(options, root=Path("/content")):
         initial = resource.getrusage(resource.RUSAGE_CHILDREN)
         space = shutil.disk_usage(work).free
         with (folder / "stdout.txt").open("wb") as stdout, (folder / "stderr.txt").open("wb") as stderr:
+            timeout = options["timeout_sec"]
+            if "deadline" in options:
+                timeout = min(timeout, options["deadline"] - time.time())
+                if timeout <= 0:
+                    raise ValueError("job deadline passed")
             proc = subprocess.Popen(["/bin/bash", "run.sh"], cwd=work, env=env, stdin=subprocess.DEVNULL,
                                     stdout=stdout, stderr=stderr, start_new_session=True)
             try:
-                receipt["exit_code"] = proc.wait(timeout=options["timeout_sec"])
+                receipt["exit_code"] = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
