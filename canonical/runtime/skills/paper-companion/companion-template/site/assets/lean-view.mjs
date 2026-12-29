@@ -274,6 +274,12 @@ function choose(mark, link, scroll, options) {
   pin(mark, link, scroll, options);
 }
 
+// Tabbing to a region scrolls the page. Cards crossing a stationary pointer
+// must not clear the preview of the link that still has keyboard focus.
+function mousePreview(mark, link) {
+  if (!document.activeElement?.matches('.region:focus-visible')) hover(mark, link);
+}
+
 for (const [mark, card] of cards) {
   const head = card.querySelector('.card-head');
   const toggle = document.createElement('button');
@@ -287,11 +293,11 @@ for (const [mark, card] of cards) {
   head.addEventListener('click', event => {
     if (!event.target.closest('a, button')) choose(mark);
   });
-  card.addEventListener('mouseenter', () => hover(mark));
-  card.addEventListener('mouseleave', () => hover(null));
+  card.addEventListener('mouseenter', () => mousePreview(mark));
+  card.addEventListener('mouseleave', () => mousePreview(null));
   for (const link of regions.get(mark)) {
-    link.addEventListener('mouseenter', () => hover(mark, link));
-    link.addEventListener('mouseleave', () => hover(null));
+    link.addEventListener('mouseenter', () => mousePreview(mark, link));
+    link.addEventListener('mouseleave', () => mousePreview(null));
     link.addEventListener('focus', () => hover(mark, link));
     link.addEventListener('blur', () => hover(null));
     link.addEventListener('click', event => {

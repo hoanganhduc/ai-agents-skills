@@ -354,6 +354,16 @@ def _lines(words: list) -> list:
     return lines
 
 
+def _separator(above: tuple, below: tuple) -> float:
+    """Keep the cut between rows clear of raised and lowered word centres."""
+    cut = (above[1] + below[1]) / 2
+    last = max((w[1] + w[3]) / 2 for w in above[2])
+    first = min((w[1] + w[3]) / 2 for w in below[2])
+    if last < first and not last + MARGIN <= cut <= first - MARGIN:
+        return (last + first) / 2
+    return cut
+
+
 def _cut(point: dict, height: float, base: float) -> float:
     """Horizontal cut on this line. All words on earlier lines precede the
     marker and all words on later lines follow it."""
@@ -376,7 +386,7 @@ def fit_regions(mark: Mark, geometry: dict, words: dict[int, list], page_heights
                 and (floating or not any(lo <= height - _baseline(w) <= hi for lo, hi in blocks))]
         lines = _lines(body)
         rects = []
-        for i, (base, centre, row) in enumerate(lines):
+        for i, (base, _, row) in enumerate(lines):
             start = _cut(mark.begin, height, base) if page == first else -float("inf")
             end = _cut(mark.end, height, base) if page == last else float("inf")
             inside = [w for w in row if start < (w[0] + w[2]) / 2 <= end]
@@ -390,9 +400,9 @@ def fit_regions(mark: Mark, geometry: dict, words: dict[int, list], page_heights
             # Adjacent marks share a single cut. Round edges before taking
             # differences, so even sub-pixel rounding cannot invert a band.
             if i:
-                top = max(top, (lines[i - 1][1] + centre) / 2)
+                top = max(top, _separator(lines[i - 1], lines[i]))
             if i + 1 < len(lines):
-                bottom = min(bottom, (centre + lines[i + 1][1]) / 2)
+                bottom = min(bottom, _separator(lines[i], lines[i + 1]))
             x0, x1 = round(max(x0, start), 2), round(min(x1, end), 2)
             y0, y1 = round(height - bottom, 2), round(height - top, 2)
             rects.append([x0, y0, round(x1 - x0, 2), round(y1 - y0, 2)])

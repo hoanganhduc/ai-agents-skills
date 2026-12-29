@@ -241,6 +241,22 @@ class FitRegionsTests(unittest.TestCase):
         self.assertGreaterEqual(first[1] + 1e-6, last[1] + last[3])
         self.assertTrue(all(w > 0 and h > 0 for x, y, w, h in (first, last)))
 
+    def test_subscript_beside_a_fraction_stays_in_the_upper_row(self):
+        # A nearby denominator has its own row. The midpoint between the
+        # two row medians would cut off the centre of the subscript X.
+        words = {1: [word(110, 200, 120, "F"), word(121, 203, 127, "X", 7),
+                     word(130, 200, 140, "="), word(150, 207, 159, "2")]}
+        mark = site_lean.Mark(1, "A", "paper.tex", 1, 3,
+                              begin={"page": 1, "x": 100, "y": 610, "mode": "v", "page_value": 1},
+                              end={"page": 1, "x": 100, "y": 580, "mode": "v", "page_value": 1})
+        site_lean.fit_regions(mark, GEO, words, [800])
+        first, second = mark.regions[0]["rects"]
+        for (x0, top, x1, bottom, text), rect in zip(words[1], [first, first, first, second]):
+            x, y, width, height = rect
+            self.assertTrue(x < (x0 + x1) / 2 < x + width, text)
+            self.assertTrue(y < 800 - (top + bottom) / 2 < y + height, text)
+        self.assertGreaterEqual(first[1] + 1e-6, second[1] + second[3])
+
     def test_a_page_break_excludes_unrelated_footnotes_and_floats(self):
         geometry = {**GEO, "blocks": {1: [(0, 180)], 2: [(490, 700)]}}
         words = {1: [word(100, 650, 200, "Footnote")],
@@ -825,8 +841,25 @@ class VisualTests(unittest.TestCase):
             for page in ("visual/index.html", "visual/checks/index.html"):
                 (out / page).parent.mkdir(parents=True, exist_ok=True)
                 (out / page).write_text("<!DOCTYPE html><title>Visual</title><p>Visual view</p>", encoding="utf-8")
+            # Scrolling to a new keyboard focus can move a card under and
+            # back out from under a stationary mouse. Replay both events.
+            keyboard = site_interactions._keyboard
+
+            def keyboard_with_pointer(page):
+                page.evaluate("""document.addEventListener('focusin', event => {
+                    if (!event.target.matches('.region:focus-visible')) return;
+                    const card = document.getElementById('card-' + event.target.id);
+                    card.dispatchEvent(new MouseEvent('mouseenter'));
+                    card.dispatchEvent(new MouseEvent('mouseleave'));
+                    window.crossedCard = true;
+                })""")
+                result = keyboard(page)
+                self.assertTrue(page.evaluate("window.crossedCard"))
+                return result
+
             # A proxy of the environment must not catch the requests to the local browser and site.
-            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
+            with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}), \
+                    mock.patch.object(site_interactions, "_keyboard", keyboard_with_pointer):
                 results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
             self.assertEqual({name for name, (status, _) in results.items() if status != "pass"}, set(), results)
             # A second declaration can cover the first without hiding it
