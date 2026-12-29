@@ -191,7 +191,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             texlive-latex-base texlive-latex-recommended texlive-latex-extra \
             texlive-fonts-recommended texlive-science texlive-pictures \
-            texlive-bibtex-extra lmodern biber pandoc poppler-utils graphviz
+            texlive-bibtex-extra lmodern cm-super biber pandoc poppler-utils graphviz
           mkdir -p "$RUNNER_TEMP/deps"
           cp site/package.json site/package-lock.json "$RUNNER_TEMP/deps/"
           npm ci --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund
