@@ -16,16 +16,22 @@ const status = document.getElementById('viewer-status');
 const cards = new Map([...document.querySelectorAll('#cards > .card')].map((c) => [Number(c.dataset.mark), c]));
 // 900 pixels: the breakpoint the specification of the Lax paper view records.
 const narrow = window.matchMedia('(max-width: 900px)');
-const GAP = 8; // pixels between cards in the rail
-const AHEAD = 800; // pages this many pixels above or below the screen are drawn early
+// A passage can share its printed text with several declarations. On the
+// paper the smallest whole passage wins, with the main theorem first on ties.
+const area = new Map(data.marks.map(m => [m, m.regions.reduce((a, r) =>
+  a + r.rects.reduce((b, [, , w, h]) => b + w * h, 0), 0)]));
+const order = [...data.marks].sort((a, b) => area.get(a) - area.get(b)
+  || Number(data.main.includes(b.name)) - Number(data.main.includes(a.name)) || a.number - b.number);
+const regions = new Map();
+let pinned = null;
+let preview = null;
+let anchor = null;
+let pdf = null;
 
 document.documentElement.classList.add('js');
 viewer.hidden = false;
-// With the viewer, a passage link #m<n> lands on the passage: the first region takes the id
-// and the card gives it up.
 for (const [mark, card] of cards) card.id = `card-m${mark}`;
 
-// One box per page with the page's aspect ratio, so regions can be placed before drawing.
 const pages = data.pages.map(([width, height], index) => {
   const box = document.createElement('div');
   box.className = 'page';
@@ -36,18 +42,26 @@ const pages = data.pages.map(([width, height], index) => {
   box.append(canvas);
   const label = document.createElement('p');
   label.className = 'page-label';
-  label.textContent = `Page ${index + 1}`;
+  label.textContent = `Page ${index + 1} · `;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = 'Select text';
+  copy.setAttribute('aria-pressed', 'false');
+  copy.addEventListener('click', () => toggleText(pages[index], copy).catch(showError));
+  label.append(copy);
   const list = document.createElement('ol');
   list.className = 'page-cards';
-  pagesBox.append(box, label, list);
-  return { box, canvas, list, width, height, drawn: false };
+  list.setAttribute('aria-label', `Lean declarations on page ${index + 1}`);
+  const group = document.createElement('li');
+  group.className = 'page-group';
+  rail.append(group);
+  pagesBox.append(box, label);
+  return { box, canvas, label, list, group, width, height, index, links: [] };
 });
 
-// Regions are links to their passage, in percent of the page, so they scale with it.
-// Smaller regions sit on top, so a click inside nested passages picks the innermost one.
-const regions = new Map();
 for (const mark of data.marks) {
-  regions.set(mark.number, []);
+  const links = [];
+  regions.set(mark.number, links);
   for (const region of mark.regions) {
     const page = pages[region.page - 1];
     for (const [x, y, w, h] of region.rects) {
@@ -56,92 +70,208 @@ for (const mark of data.marks) {
       link.href = `#m${mark.number}`;
       link.dataset.mark = String(mark.number);
       link.setAttribute('aria-label', `Passage ${mark.number}, ${mark.name}, page ${region.page}`);
-      link.style.left = `${(100 * x) / page.width}%`;
-      link.style.top = `${(100 * (page.height - y - h)) / page.height}%`;
-      link.style.width = `${(100 * w) / page.width}%`;
-      link.style.height = `${(100 * h) / page.height}%`;
-      link.style.zIndex = String(10 + Math.max(0, 1000 - Math.round((w * h) / 100)));
-      if (!regions.get(mark.number).length) link.id = `m${mark.number}`;
+      link.style.left = `${100 * x / page.width}%`;
+      link.style.top = `${100 * (page.height - y - h) / page.height}%`;
+      link.style.width = `${100 * w / page.width}%`;
+      link.style.height = `${100 * h / page.height}%`;
+      link.style.setProperty('--priority', order.length - order.indexOf(mark));
+      if (!links.length) link.id = `m${mark.number}`;
+      else link.tabIndex = -1;
       page.box.append(link);
-      regions.get(mark.number).push(link);
+      page.links.push(link);
+      links.push(link);
     }
   }
+  const first = mark.regions[0];
+  (first ? pages[first.page - 1].list : rail).append(cards.get(mark.number));
 }
-
-let pdf = null;
-const drawing = new Map();
-async function draw(index) {
-  const page = pages[index];
-  if (page.drawn || !pdf) return;
-  page.drawn = true;
-  const pdfPage = await pdf.getPage(index + 1);
-  const scale = (page.box.clientWidth / page.width) * (window.devicePixelRatio || 1);
-  const viewport = pdfPage.getViewport({ scale });
-  page.canvas.width = Math.floor(viewport.width);
-  page.canvas.height = Math.floor(viewport.height);
-  await pdfPage.render({ canvas: page.canvas, viewport }).promise;
-  page.box.dataset.drawn = 'true';
-}
-const observer = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (entry.isIntersecting) {
-      const index = Number(entry.target.dataset.page) - 1;
-      if (!drawing.has(index)) drawing.set(index, draw(index).catch(showError));
-    }
-  }
-}, { rootMargin: `${AHEAD}px 0px` });
 
 function showError(error) {
-  status.textContent = `The pages could not be drawn (${error.message}). The cards below still list every passage; the PDF link opens the paper.`;
+  status.textContent = `The pages could not be drawn (${error.message}). The cards still list every passage. The PDF link opens the paper.`;
 }
 
-// The first region of a mark, in pixels from the top of the viewer.
-function regionTop(mark) {
-  const first = regions.get(mark)?.[0];
-  if (!first) return null;
-  return first.parentElement.offsetTop + first.offsetTop;
-}
-
-function layout() {
-  const order = [...cards.keys()].sort((a, b) => (regionTop(a) ?? Infinity) - (regionTop(b) ?? Infinity) || a - b);
-  if (narrow.matches) {
-    rail.style.height = '';
-    for (const mark of order) {
-      const card = cards.get(mark);
-      card.style.top = '';
-      const first = data.marks.find((m) => m.number === mark)?.regions[0];
-      (first ? pages[first.page - 1].list : rail).append(card);
+// Render only nearby pages. Serialize redraws on each canvas so that resizing
+// during a render cannot leave an older bitmap stretched across a wider page.
+async function draw(page) {
+  if (!pdf || !page.near || page.drawing) return;
+  const pixels = () => Math.round(page.box.clientWidth * window.devicePixelRatio);
+  if (page.rendered === pixels()) return;
+  page.drawing = true;
+  try {
+    page.pdfPage ??= await pdf.getPage(page.index + 1);
+    while (page.near && page.rendered !== pixels()) {
+      const width = pixels();
+      const viewport = page.pdfPage.getViewport({ scale: width / page.width });
+      delete page.box.dataset.drawn;
+      page.canvas.width = width;
+      page.canvas.height = Math.round(viewport.height);
+      await page.pdfPage.render({ canvas: page.canvas, viewport }).promise;
+      page.rendered = width;
+      page.box.dataset.drawn = 'true';
     }
-    return;
+  } finally {
+    page.drawing = false;
   }
-  let bottom = 0;
-  for (const mark of order) {
-    const card = cards.get(mark);
-    rail.append(card);
-    const top = Math.max(regionTop(mark) ?? bottom, bottom);
-    card.style.top = `${top}px`;
-    bottom = top + card.querySelector('.card-head').offsetHeight + GAP;
-  }
-  rail.style.height = `${Math.max(bottom, pagesBox.offsetHeight)}px`;
 }
 
-function setActive(mark, on) {
-  cards.get(mark)?.classList.toggle('active', on);
+async function toggleText(page, button) {
+  if (!pdf) return;
+  const enabled = page.box.classList.toggle('selecting');
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = enabled ? 'Show Lean links' : 'Select text';
+  if (!enabled || page.text) return;
+  const container = document.createElement('div');
+  container.className = 'textLayer';
+  page.box.append(container);
+  page.text = container;
+  page.pdfPage ??= await pdf.getPage(page.index + 1);
+  const viewport = page.pdfPage.getViewport({ scale: page.box.clientWidth / page.width });
+  container.style.setProperty('--total-scale-factor', viewport.scale);
+  await new pdfjs.TextLayer({ textContentSource: page.pdfPage.streamTextContent(), container, viewport }).render();
+}
+
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const page = pages[Number(entry.target.dataset.page) - 1];
+    page.near = entry.isIntersecting;
+    draw(page).catch(showError);
+  }
+}, { rootMargin: '800px 0px' });
+
+// Each printed page owns its list. When it cannot fit, that list scrolls
+// independently instead of displacing every subsequent page's declarations.
+function layout() {
+  if (preview) hover(null);
+  for (const page of pages) {
+    if (narrow.matches) {
+      if (page.list.parentElement !== pagesBox) page.label.after(page.list);
+    } else if (page.list.parentElement !== page.group) {
+      page.group.append(page.list);
+    }
+    page.text?.style.setProperty('--total-scale-factor', page.box.clientWidth / page.width);
+    draw(page).catch(showError);
+  }
+  if (!narrow.matches) {
+    const bounds = rail.getBoundingClientRect();
+    viewer.style.setProperty('--rail-left', `${bounds.left}px`);
+    viewer.style.setProperty('--rail-width', `${bounds.width}px`);
+    for (const page of pages) {
+      page.group.style.top = `${page.box.offsetTop}px`;
+      page.group.style.height = `${page.box.offsetHeight}px`;
+      const items = [...page.list.children];
+      const heights = items.map(card => card.querySelector('.card-head').offsetHeight + 8);
+      let space = Math.max(0, page.box.clientHeight - heights.reduce((a, b) => a + b, 0));
+      let bottom = 0;
+      items.forEach((card, i) => {
+        const target = regions.get(Number(card.dataset.mark))[0].offsetTop;
+        const gap = Math.min(space, Math.max(0, target - bottom));
+        card.style.setProperty('--row', `${bottom + gap}px`);
+        space -= gap;
+        bottom += gap + heights[i];
+      });
+    }
+  }
+  if (pinned) placePanel(pinned, anchor);
+}
+
+function placePanel(mark, link, scroll = false) {
+  const card = cards.get(mark);
+  if (scroll) {
+    const r = link.getBoundingClientRect();
+    const target = narrow.matches ? (innerHeight - card.offsetHeight) / 2 : innerHeight / 2;
+    window.scrollBy(0, r.top + r.height / 2 - target);
+  }
+  if (!narrow.matches) {
+    const y = link?.getBoundingClientRect().top ?? 0;
+    card.style.setProperty('--panel-top', `${Math.max(8, Math.min(y, innerHeight - card.offsetHeight - 8))}px`);
+  }
+}
+
+// Include outer passages as well as declarations with exactly the same bounds.
+function choices(link, point) {
+  const r = link.getBoundingClientRect();
+  const [x, y] = point ?? [r.left + r.width / 2, r.top + r.height / 2];
+  const hits = new Set([Number(link.dataset.mark)]);
+  for (const other of pages[Number(link.parentElement.dataset.page) - 1].links) {
+    const b = other.getBoundingClientRect();
+    if (x >= b.left && x < b.right && y >= b.top && y < b.bottom) hits.add(Number(other.dataset.mark));
+  }
+  return order.filter(m => hits.has(m.number));
+}
+
+function highlight(mark, on) {
   for (const link of regions.get(mark) ?? []) link.classList.toggle('active', on);
+  cards.get(mark)?.classList.toggle('active', on);
 }
 
-function pin(mark, { scroll = false } = {}) {
-  for (const [other, card] of cards) {
-    const open = other === mark ? !card.classList.contains('pinned') || scroll : false;
-    card.classList.toggle('pinned', open);
-    card.querySelector('.card-toggle')?.setAttribute('aria-expanded', String(open));
+function hover(mark, link) {
+  if (pinned || narrow.matches) return;
+  if (preview) {
+    highlight(preview, false);
+    cards.get(preview).classList.remove('preview');
   }
-  if (scroll) regions.get(mark)?.[0]?.scrollIntoView({ block: 'center' });
-  for (const link of regions.get(mark) ?? []) {
-    link.classList.remove('flash');
-    void link.offsetWidth; // restart the animation
-    link.classList.add('flash');
+  preview = mark;
+  if (!mark) return;
+  highlight(mark, true);
+  if (link) {
+    cards.get(mark).classList.add('preview');
+    placePanel(mark, link);
   }
+}
+
+function closeCard() {
+  if (!pinned) return;
+  const card = cards.get(pinned);
+  card.classList.remove('pinned');
+  const toggle = card.querySelector('.card-toggle');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.textContent = 'Details';
+  card.querySelector('.choices')?.remove();
+  highlight(pinned, false);
+  pinned = null;
+}
+
+function changeURL(mark) {
+  const hash = mark ? `#m${mark}` : '';
+  if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash);
+}
+
+function pin(mark, link = regions.get(mark)?.[0], scroll = true, options) {
+  closeCard();
+  hover(null);
+  if (!mark) return;
+  const page = link.parentElement;
+  if (page.classList.contains('selecting')) page.nextElementSibling.querySelector('button').click();
+  pinned = mark;
+  anchor = link;
+  const card = cards.get(mark);
+  const toggle = card.querySelector('.card-toggle');
+  toggle.setAttribute('aria-expanded', 'true');
+  toggle.textContent = 'Close';
+  card.classList.add('pinned');
+  highlight(mark, true);
+  options ??= choices(link);
+  if (options.length > 1) {
+    const label = document.createElement('label');
+    label.className = 'choices';
+    label.textContent = `${options.length} declarations here`;
+    const select = document.createElement('select');
+    for (const m of options) select.add(new Option(m.name, m.number, false, m.number === mark));
+    select.addEventListener('change', () => {
+      const next = Number(select.value);
+      choose(next, link, false, options);
+      cards.get(next).querySelector('select')?.focus({ preventScroll: true });
+    });
+    label.append(select);
+    card.querySelector('.card-head').after(label);
+  }
+  card.scrollTop = 0;
+  placePanel(mark, link, scroll || narrow.matches);
+}
+
+function choose(mark, link, scroll, options) {
+  changeURL(mark);
+  pin(mark, link, scroll, options);
 }
 
 for (const [mark, card] of cards) {
@@ -153,41 +283,55 @@ for (const [mark, card] of cards) {
   toggle.setAttribute('aria-controls', `m${mark}-body`);
   toggle.textContent = 'Details';
   head.append(toggle);
-  toggle.addEventListener('click', () => pin(mark));
-  head.addEventListener('click', (event) => {
-    if (event.target.closest('a, button')) return;
-    pin(mark, { scroll: true });
+  toggle.addEventListener('click', () => choose(pinned === mark ? null : mark));
+  head.addEventListener('click', event => {
+    if (!event.target.closest('a, button')) choose(mark);
   });
-  for (const element of [card, ...(regions.get(mark) ?? [])]) {
-    element.addEventListener('mouseenter', () => setActive(mark, true));
-    element.addEventListener('mouseleave', () => setActive(mark, false));
-    element.addEventListener('focus', () => setActive(mark, true));
-    element.addEventListener('blur', () => setActive(mark, false));
+  card.addEventListener('mouseenter', () => hover(mark));
+  card.addEventListener('mouseleave', () => hover(null));
+  for (const link of regions.get(mark)) {
+    link.addEventListener('mouseenter', () => hover(mark, link));
+    link.addEventListener('mouseleave', () => hover(null));
+    link.addEventListener('focus', () => hover(mark, link));
+    link.addEventListener('blur', () => hover(null));
+    link.addEventListener('click', event => {
+      if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      const point = event.detail ? [event.clientX, event.clientY] : null;
+      choose(mark, link, false, choices(link, point));
+      if (event.detail === 0) toggle.focus({ preventScroll: true });
+    });
   }
 }
 
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !pinned) return;
+  choose(null);
+  anchor.focus({ preventScroll: true });
+  hover(null);
+});
+
 function followHash() {
-  const match = /^#m(\d+)$/.exec(window.location.hash);
-  if (match && cards.has(Number(match[1]))) pin(Number(match[1]), { scroll: true });
-  // #p<n> opens a printed page, for links from the visual view to results without a marked passage.
-  const page = /^#p(\d+)$/.exec(window.location.hash);
+  const match = /^#m(\d+)$/.exec(location.hash);
+  const mark = match && Number(match[1]);
+  pin(cards.has(mark) ? mark : null);
+  const page = /^#p(\d+)$/.exec(location.hash);
   if (page && pages[Number(page[1]) - 1]) pages[Number(page[1]) - 1].box.scrollIntoView({ block: 'start' });
 }
 
 layout();
-new ResizeObserver(() => layout()).observe(pagesBox);
-narrow.addEventListener('change', layout);
+new ResizeObserver(layout).observe(pagesBox);
+window.addEventListener('resize', () => {
+  layout();
+  if (pinned) placePanel(pinned, anchor, true);
+});
 window.addEventListener('hashchange', followHash);
 followHash();
-pages.forEach((page) => observer.observe(page.box));
+pages.forEach(page => observer.observe(page.box));
 try {
   pdf = await pdfjs.getDocument({ url: data.pdf }).promise;
   status.textContent = '';
-  for (const [index, task] of drawing) if (!pages[index].drawn) drawing.set(index, draw(index).catch(showError));
-  for (const page of pages) {
-    const rect = page.box.getBoundingClientRect();
-    if (rect.bottom > -AHEAD && rect.top < window.innerHeight + AHEAD) draw(pages.indexOf(page)).catch(showError);
-  }
+  for (const page of pages) draw(page).catch(showError);
 } catch (error) {
   showError(error);
 }

@@ -616,16 +616,17 @@ tree. It:
   build the same way with the author's PDF built from the same source with the
   same TeX installation (`reference_pdf`); a PDF built elsewhere, such as
   arXiv's, which also stamps page 1, differs at least on page 1;
-- fits each passage's region to the words between its two positions, as the
-  paper view of the Lax archive places passages; the parts of a word above and
-  below its baseline (0.8 and 0.25 of the font size), the 2 pt margin around a
-  region and two matching tolerances are numbers the agent chose
-  (`site_lean.py`), and the author checks the regions on the page; a passage
-  that fits no words of the page fails `positions` and is named; an end marker followed by a
-  blank line ends the paragraph, a passage marked inside a table or figure
-  covers the whole float, and markers in display mathematics (`$$ … $$` excepted),
-  verbatim text, two-column layouts or a box outside a float are refused; `check` finds
-  them too, but a layout of two columns only when `paper.tex` asks for it;
+- groups PDF words by their estimated baselines and fits a rectangle to each
+  line of a passage. Only the lines containing the start and end markers are
+  cut at those markers. The main text excludes floats and the footnote area.
+  A passage marked inside a table or figure covers the whole float. An end
+  marker followed by a blank line ends the paragraph. `positions` fails if a
+  passage has no words, a rectangle has nonpositive width or height, or
+  separate passages in the same source file cover the centre of the same
+  word. Nested passages and marks in the same float may share text.
+  Markers in display mathematics (`$$ … $$` excepted), verbatim text or a box
+  outside a float are refused. Two-column layouts are also refused. `check`
+  detects two columns only when `paper.tex` asks for them.
 - takes the kind, signature, docstring and source ranges of each marked name from
   Verify. A definition card also shows its source from the matching checkout.
   When several marks overlap a statement, the main link prefers a comparator
@@ -683,6 +684,16 @@ Without JavaScript, the `/lean/` page is a list of cards, each with its page and
 into the PDF, and a list of the pages, where the links `#p<n>` of the visual view land;
 the `/visual/` pages need no JavaScript.
 
+Check the marked text on the rendered pages against the source before publishing.
+Try the first and last words of a wrapped sentence, the start of its second
+line, the space after the last word and both sides of a page break. Check
+pages with figures, footnotes and many declarations. For a shared passage,
+open each declaration from the selector and check its link. The main theorem
+has priority when the regions coincide. Save screenshots of any mismatch and
+repeat the same actions after a fix. Use the expected declaration from the
+source when judging the result. A successful build alone cannot establish
+that a highlight covers the intended words.
+
 `interactions` serves a built site from a local address under a subpath, as
 GitHub Pages serves a project site, and drives a headless Chromium with a
 window of 1280 by 900 pixels through the Chrome DevTools Protocol: without
@@ -690,11 +701,12 @@ JavaScript the `/lean/` page lists every card with its page; a page of the
 paper is drawn and the viewer reports no error; in the two-column view with
 its rail of cards, `#m<n>` pins the card of passage n and shows its region,
 and `#p<n>` brings page n to the top, or into view when the document ends
-before it can; the pointer over a region lights its
-card; Details pins and unpins a card; Tab reaches a region, which lights its
-card, and Enter pins it; at 400 pixels each card sits under the page of its
-passage; every request of the pages is answered; regions, Details buttons and
-drawings carry the attributes a screen reader uses; and the `/visual/` pages
+before it can. The hover check requires the expected declaration to appear
+or to be available in the selector. The checks exercise Details, Close,
+reopening a passage and Tab followed by Enter. At 400 pixels each card sits
+under its page. The selected card opens at the bottom of the screen with the
+passage in view. The checks also verify that requests succeed and regions, Details buttons and
+drawings carry the attributes a screen reader uses. The `/visual/` pages
 run no script. Each wait is at most 30 seconds (a number the agent chose). A
 browser that cannot be started or reached is `not run`, and the browser and
 the local server are stopped whatever happens. No screen reader runs, and no

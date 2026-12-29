@@ -31,8 +31,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 
 HERE = Path(__file__).resolve().parent
 POSITION_PACKAGE = HERE / "assets" / "companionpos.sty"
@@ -46,16 +48,15 @@ DISPLAYS = frozenset({
 })
 VERBATIM = frozenset({"verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment"})
 LABEL = re.compile(r"^\\zref@newlabel\{companion:(?P<n>\d+):(?P<side>[be]):(?P<mode>[vhm])\}\{(?P<props>.*)\}\s*$", re.M)
+BLOCK = re.compile(r"^\\zref@newlabel\{companion-(float|notes):(\d+):([be])\}\{(.*)\}\s*$", re.M)
 PROPERTY = re.compile(r"\\(\w+)\{(-?\d+)\}")
 GEOMETRY = re.compile(r"\\CompanionGeometry" + r"\{(-?[\d.]+)pt\}" * 7 + r"\{([01])\}\{([01])\}")
 SP_PER_BP = 65536 * 72.27 / 72  # TeX's scaled points in one PDF point
 PT_PER_BP = 72.27 / 72
-# Fitting regions to words. ASCENT and DESCENT: the parts of a word box above and below its
-# baseline, as fractions of the font size; MARGIN: space around a region; TOLERANCE: how far
-# a word box may miss a baseline and still count as on that line; X_TOLERANCE: how far a word
-# must pass a point inside a line to count as after it (pdftotext's word edges and TeX's
-# positions differ by rounding).
-ASCENT, DESCENT, MARGIN, TOLERANCE, X_TOLERANCE = 0.8, 0.25, 2.0, 2.5, 1.0
+# Estimate baselines from Poppler word boxes. Matching is between baselines,
+# never between a baseline and the full height of a box on a neighbouring row.
+ASCENT, DESCENT, TOLERANCE = 0.8, 0.25, 2.5
+MARGIN = 0.7
 
 
 @dataclass
@@ -265,7 +266,25 @@ def read_positions(aux: str, marks: list[Mark]) -> dict:
             "page_value": int(props.get("companionpage", "1")),
         }
         setattr(mark, "begin" if match.group("side") == "b" else "end", point)
-    return {"page_width": round(width, 3), "page_height": round(height, 3), "odd_left": round(odd, 3),
+    # Store vertical limits in PDF points measured from the bottom. Floats
+    # are often printed on a different page from their source environment.
+    blocks = {}
+    starts = {}
+    for kind, number, side, props in BLOCK.findall(aux):
+        values = dict(PROPERTY.findall(props))
+        page = int(values["abspage"])
+        y = int(values["posy"]) / SP_PER_BP
+        if kind == "notes":
+            blocks.setdefault(page, []).append((0, y))
+        elif side == "b":
+            starts[page, number] = y
+        elif (page, number) in starts:
+            blocks.setdefault(page, []).append((y, starts.pop((page, number))))
+        else:
+            raise ValueError(f"unmatched float end on page {page}")
+    if starts:
+        raise ValueError("incomplete float positions")
+    return {"blocks": blocks, "page_width": round(width, 3), "page_height": round(height, 3), "odd_left": round(odd, 3),
             "even_left": round(even, 3), "text_width": round(text_width, 3), "text_top": round(top, 3),
             "text_height": round(text_height, 3), "twoside": geometry.group(8) == "1"}
 
@@ -294,31 +313,6 @@ def _baseline(word) -> float:
     return word[3] - DESCENT * (word[3] - word[1]) / (ASCENT + DESCENT)
 
 
-def _on_line(word, y: float) -> bool:
-    return word[1] - TOLERANCE <= y <= word[3] + TOLERANCE
-
-
-def _after_begin(word, point: dict, height: float) -> bool:
-    """Whether the word comes after a begin point. A point in vertical mode lies below the
-    line before the passage; a point in a line lies on its baseline, and the passage starts
-    at the first word whose right edge passes it (the boundary rule of Lax's paper view)."""
-    y = height - point["y"]
-    if point["mode"] == "v":
-        return _baseline(word) > y + TOLERANCE
-    if _on_line(word, y):
-        return word[2] > point["x"] + X_TOLERANCE
-    return word[1] - TOLERANCE > y
-
-
-def _before_end(word, point: dict, height: float) -> bool:
-    y = height - point["y"]
-    if point["mode"] == "v":
-        return _baseline(word) < y + TOLERANCE
-    if _on_line(word, y):
-        return word[0] < point["x"] - X_TOLERANCE
-    return word[3] + TOLERANCE < y
-
-
 def text_edges(geometry: dict, page_value: int) -> tuple[float, float]:
     """Left and right edge of the text block on a page with this page-counter value."""
     even = geometry["twoside"] and page_value % 2 == 0
@@ -335,60 +329,102 @@ def _in_text_block(word, geometry: dict, left: float, right: float) -> bool:
             and left - 2 * TOLERANCE <= centre <= right + 2 * TOLERANCE)
 
 
-def _bands(inside: list, top_line: list, bottom_line: list, left: float, right: float) -> list[list[float]]:
-    """Bands as [x0, x1, top, bottom] (origin top left): the part of the first line from the
-    passage's start, the full lines between, and the part of the last line up to its end."""
-    def band(words, x0, x1):
-        return [x0, x1, min(w[1] for w in words), max(w[3] for w in words)]
+def _lines(words: list) -> list:
+    """Assign each word to one text line, including subscripts and superscripts.
 
-    if top_line and top_line == bottom_line:
-        return [band(top_line, min(w[0] for w in top_line), max(w[2] for w in top_line))]
-    middle = [w for w in inside if w not in top_line and w not in bottom_line]
-    bands = []
-    if top_line:
-        bands.append(band(top_line, min(w[0] for w in top_line), max(right, max(w[2] for w in top_line))))
-    if middle:
-        bands.append(band(middle, min(left, min(w[0] for w in middle)), max(right, max(w[2] for w in middle))))
-    if bottom_line:
-        bands.append(band(bottom_line, min(left, min(w[0] for w in bottom_line)), max(w[2] for w in bottom_line)))
-    return bands
+    Start with the most frequent baselines. A small raised digit must not start
+    a new row when a regular line is within half a typical word height.
+    """
+    if not words:
+        return []
+    radius = median(w[3] - w[1] for w in words) * 0.45
+    groups = {}
+    for y, _ in Counter(round(_baseline(w)) for w in words).most_common():
+        if all(abs(y - other) > radius for other in groups):
+            groups[y] = []
+    for word in words:
+        y = _baseline(word)
+        groups[min(groups, key=lambda a: abs(a - y))].append(word)
+    lines = []
+    for _, row in sorted(groups.items()):
+        row.sort(key=lambda w: w[0])
+        base = median(_baseline(w) for w in row)
+        centre = median((w[1] + w[3]) / 2 for w in row)
+        lines.append((base, centre, row))
+    return lines
+
+
+def _cut(point: dict, height: float, base: float) -> float:
+    """Horizontal cut on this line. All words on earlier lines precede the
+    marker and all words on later lines follow it."""
+    delta = base - (height - point["y"])
+    if point["mode"] != "v" and abs(delta) <= TOLERANCE:
+        return point["x"]
+    return -float("inf") if delta > TOLERANCE else float("inf")
 
 
 def fit_regions(mark: Mark, geometry: dict, words: dict[int, list], page_heights: list[float]) -> None:
-    """The mark's regions, one per page it reaches, each a list of rectangles [x, y, width,
-    height] in PDF points with the origin at the bottom left, and the words they hold.
-
-    Heights are those of the PDF's pages: TeX measures positions from the bottom of the PDF
-    page, which can differ from the paper size the document declares.
-    """
+    """Fit each printed line separately, in PDF points from the bottom left."""
     first, last = mark.begin["page"], mark.end["page"]
     texts = []
     for page in range(first, last + 1):
         height = page_heights[page - 1]
         left, right = text_edges(geometry, mark.begin["page_value"] + page - first)
-        inside = [w for w in words.get(page, [])
-                  if _in_text_block(w, geometry, left, right)
-                  and (page != first or _after_begin(w, mark.begin, height))
-                  and (page != last or _before_end(w, mark.end, height))]
-        if not inside:
-            continue
-        top_line = bottom_line = []
-        if page == first and mark.begin["mode"] != "v":
-            top_line = [w for w in inside if _on_line(w, height - mark.begin["y"])]
-        if page == last and mark.end["mode"] != "v":
-            bottom_line = [w for w in inside if _on_line(w, height - mark.end["y"])]
+        blocks = geometry.get("blocks", {}).get(page, [])
+        floating = mark.placement == "float"
+        body = [w for w in words.get(page, []) if _in_text_block(w, geometry, left, right)
+                and (floating or not any(lo <= height - _baseline(w) <= hi for lo, hi in blocks))]
+        lines = _lines(body)
         rects = []
-        previous_bottom = None
-        for x0, x1, top, bottom in _bands(inside, top_line, bottom_line, left, right):
-            top, bottom = top - MARGIN, bottom + MARGIN
-            if previous_bottom is not None:
-                top = max(top, previous_bottom)  # bands touch, never overlap
-            previous_bottom = bottom
-            rects.append([round(x0 - MARGIN, 2), round(height - bottom, 2), round(x1 - x0 + 2 * MARGIN, 2),
-                          round(bottom - top, 2)])
-        mark.regions.append({"page": page, "rects": rects})
-        texts.append(" ".join(w[4] for w in inside))
+        for i, (base, centre, row) in enumerate(lines):
+            start = _cut(mark.begin, height, base) if page == first else -float("inf")
+            end = _cut(mark.end, height, base) if page == last else float("inf")
+            inside = [w for w in row if start < (w[0] + w[2]) / 2 <= end]
+            if not inside:
+                continue
+            texts.extend(w[4] for w in inside)
+            x0 = min(w[0] for w in inside) - MARGIN
+            x1 = max(w[2] for w in inside) + MARGIN
+            top = min(w[1] for w in inside) - MARGIN
+            bottom = max(w[3] for w in inside) + MARGIN
+            # Adjacent marks share a single cut. Round edges before taking
+            # differences, so even sub-pixel rounding cannot invert a band.
+            if i:
+                top = max(top, (lines[i - 1][1] + centre) / 2)
+            if i + 1 < len(lines):
+                bottom = min(bottom, (centre + lines[i + 1][1]) / 2)
+            x0, x1 = round(max(x0, start), 2), round(min(x1, end), 2)
+            y0, y1 = round(height - bottom, 2), round(height - top, 2)
+            rects.append([x0, y0, round(x1 - x0, 2), round(y1 - y0, 2)])
+        if rects:
+            if floating:
+                # A marker inside a float stands for the entire illustration.
+                rects = [[left, mark.end["y"], round(right - left, 2), round(mark.begin["y"] - mark.end["y"], 2)]]
+            if any(w <= 0 or h <= 0 for _, _, w, h in rects):
+                raise ValueError(f"{mark.name}, page {page}: empty or inverted passage rectangle")
+            mark.regions.append({"page": page, "rects": rects})
     mark.words = " ".join(texts)
+
+
+def check_regions(marks: list[Mark], words: dict[int, list], heights: list[float]) -> None:
+    """Two separate source passages cannot claim the same printed word.
+    Nested marks and multiple declarations inside a single float are intentional."""
+    owners = {}
+    for mark in marks:
+        for region in mark.regions:
+            page = region["page"]
+            for index, (x0, y0, x1, y1, text) in enumerate(words[page]):
+                x, y = (x0 + x1) / 2, heights[page - 1] - (y0 + y1) / 2
+                if not any(a <= x < a + w and b <= y < b + h for a, b, w, h in region["rects"]):
+                    continue
+                key = (mark.file, page, index)
+                for other in owners.get(key, []):
+                    if mark.placement == other.placement == "float":
+                        continue
+                    if mark.begin_line > other.end_line or other.begin_line > mark.end_line:
+                        raise ValueError(f"page {page}: {text!r} belongs to separate passages "
+                                         f"{other.name} and {mark.name}")
+                owners.setdefault(key, []).append(mark)
 
 
 def page_digests(pdf: Path, workdir: Path, prefix: str, words: dict[int, list]) -> list[str]:
@@ -471,6 +507,7 @@ def mark_positions(paper: Path, root: str, work: Path, compile_tree) -> dict:
     heights = [size[1] for size in layouts["marked"][0]]
     for mark in marks:
         fit_regions(mark, geometry, words["marked"], heights)
+    check_regions(marks, words["marked"], heights)
     marked_pages = page_digests(pdfs["marked"], work, "marked", words["marked"])
     plain_pages = page_digests(pdfs["plain"], work, "plain", words["plain"])
     differing = [i + 1 for i, (a, b) in enumerate(zip(marked_pages, plain_pages)) if a != b]

@@ -266,6 +266,7 @@ def lean_index(positions: dict, infos: dict, code: dict[str, str], meta: dict, v
     data = {
         "pdf": "../paper.pdf",
         "pages": positions["page_sizes"],
+        "main": [t["lean_name"] for t in (verification or {}).get("theorems", [])],
         "marks": [{"number": m["number"], "name": m["name"], "regions": m["regions"]} for m in marks],
     }
     island = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")

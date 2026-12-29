@@ -13,6 +13,21 @@
 % a two-sided document uses on that page.
 \zref@newprop*{companionpage}[0]{\number\c@page}
 \zref@addprop{savepos}{companionpage}
+% A floating box may be printed between two marks in the main text. Record
+% its final bounds at shipout, including the caption. The footnote area also
+% follows the main text even if a mark ends on the following page.
+\newcount\CompanionBlock
+\AddToHook{cmd/@endfloatbox/after}{%
+  \global\advance\CompanionBlock\@ne
+  \global\setbox\@currbox\vbox{%
+    \zsavepos{companion-float:\the\CompanionBlock:b}%
+    \box\@currbox
+    \zsavepos{companion-float:\the\CompanionBlock:e}}}
+\AddToHook{cmd/footnoterule/before}{%
+  \if@minipage\else
+    \global\advance\CompanionBlock\@ne
+    \zsavepos{companion-notes:\the\CompanionBlock:b}%
+  \fi}
 \providecommand\CompanionGeometry[9]{}
 % Paper width and height, left edge of the text block on odd and on even pages, text width,
 % distance from the top of the paper to the top of the text block, text height (points), and

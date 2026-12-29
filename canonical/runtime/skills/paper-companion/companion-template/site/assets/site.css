@@ -12,8 +12,8 @@
   --line: #d1d9e0;
   --paper-bg: #f6f8fa;
   --accent: #0b5cad;
-  --region: rgba(11, 92, 173, 0.10);
-  --region-active: rgba(11, 92, 173, 0.24);
+  --region: #e7f1fc;
+  --region-active: #b6dafa;
   --open: #9a6700;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--ink);
@@ -62,27 +62,48 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem;
 .viewer { position: relative; display: grid; grid-template-columns: minmax(30rem, 1fr) minmax(20rem, 28rem);
   gap: 2rem; margin-top: 1rem; }
 .pages { min-width: 0; }
-.page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
-.page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.page { position: relative; isolation: isolate; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+/* Draw the ink once over the highlights. A stack of linked declarations
+   should have the same tint as a single one. */
+.page canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 10000;
+  mix-blend-mode: multiply; pointer-events: none; }
 .page-label { text-align: center; color: var(--muted); font-size: 0.8rem; margin: 0.3rem 0 1.2rem; }
-.page-cards { list-style: none; padding: 0; margin: 0 0 1.5rem; }
-.region { position: absolute; display: block; background: var(--region); border-radius: 3px; }
-.region.active, .region:focus { background: var(--region-active); outline: 2px solid var(--accent); }
-.region.flash { animation: flash 1.2s ease-out; }
-@keyframes flash { from { background: rgba(11, 92, 173, 0.45); } to { background: var(--region); } }
-.rail { position: relative; list-style: none; padding: 0; margin: 0; }
-.rail .card { position: absolute; left: 0; right: 0; }
-.rail .card .card-body, .page-cards .card .card-body { display: none; }
-.rail .card.pinned, .rail .card.active { z-index: 20; }
-.rail .card.pinned .card-body, .page-cards .card.pinned .card-body { display: block; }
-.rail .card.active .card-body { display: block; }
+.page-label button { font: inherit; color: var(--accent); background: none; border: 0; cursor: pointer; }
+.page-label button:hover { text-decoration: underline; }
+.page.selecting .region, .page:not(.selecting) .textLayer { display: none; }
+.textLayer { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: hidden;
+  line-height: 1; text-size-adjust: none; cursor: text; }
+.textLayer span, .textLayer br { position: absolute; white-space: pre; color: transparent; transform-origin: 0 0;
+  font-size: calc(var(--font-height) * var(--total-scale-factor) * var(--min-font-size));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size))); }
+.textLayer ::selection { background: #acd5fa; color: transparent; }
+.region { position: absolute; display: block; background: var(--region); pointer-events: none; }
+/* The highlighted passage must not intercept clicks on a nested passage. */
+.region::before, .region.active::after { content: ""; position: absolute; inset: 0; }
+.region::before { pointer-events: auto; z-index: var(--priority); }
+.region.active::after { background: var(--region-active); z-index: 9000; }
+.region:focus-visible { outline: 2px solid var(--accent); }
+.rail, .page-cards { list-style: none; padding: 0; margin: 0; }
+.rail { position: relative; min-width: 0; }
+.page-group { position: absolute; inset-inline: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.rail .card { position: absolute; top: var(--row); left: 2px; right: 2px; margin: 0; }
+.page-cards .card-body { display: none; }
+.page-cards .card:is(.pinned, .preview) { position: fixed; left: var(--rail-left); top: var(--panel-top, 8px);
+  width: var(--rail-width); max-height: calc(100dvh - 16px); overflow: auto; box-sizing: border-box;
+  z-index: 10; margin: 0; box-shadow: 0 0 0 2px var(--accent), 0 6px 20px #0002; }
+.page-cards .card:is(.pinned, .preview) .card-body { display: block; }
+.page-cards .card.pinned .card-head { position: sticky; top: 0; background: white; }
+.choices { display: block; padding: 0.4rem 0.6rem; color: var(--muted); background: var(--paper-bg); }
+.choices select { display: block; width: 100%; margin-top: 0.25rem; padding: 0.3rem;
+  color: var(--ink); background: white; font: inherit; border: 1px solid var(--line); border-radius: 4px; }
 .viewer-status { color: var(--open); }
 
 @media (max-width: 900px) {
-  .viewer { grid-template-columns: 1fr; }
+  .viewer { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
+  .page-cards .card.pinned { top: auto; bottom: 8px; left: 8px; width: calc(100% - 16px); max-height: 48dvh; }
+  .page-cards .card.preview:not(.pinned) { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .region.flash { animation: none; } }
 
 /* Visual view: a map of the numbered results, and one page per result. */
 main > h1:first-child { margin-top: 1.5rem; }

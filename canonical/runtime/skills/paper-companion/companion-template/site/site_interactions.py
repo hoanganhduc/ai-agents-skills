@@ -37,7 +37,9 @@ WAIT = 30
 INTERACTIVE = ("hover", "pin", "keyboard", "deep_links", "narrow")
 WIDE = ("!matchMedia('(max-width: 900px)').matches && document.getElementById('rail') !== null"
         " && document.getElementById('rail').getClientRects().length > 0"
-        " && document.querySelectorAll('#rail > .card').length > 0")
+        " && document.querySelector('#rail .page-group .card') !== null"
+        " && [...document.querySelectorAll('#rail .page-group .card')]"
+        ".every(c => c.style.getPropertyValue('--row') && c.closest('.page-group').clientHeight > 0)")
 
 
 class BrowserUnavailable(OSError):
@@ -329,15 +331,22 @@ def _mouse(page: Session, kind: str, x: float, y: float) -> None:
 
 def _hover(page: Session, mark: int) -> tuple[str, str, str]:
     x, y = _center(page, f'a.region[data-mark="{mark}"]')
-    # Nested passages: the innermost region lies on top, so the card to light is that of the region under the point.
-    mark = page.evaluate(f"Number((document.elementFromPoint({x}, {y}) || {{dataset: {{}}}}).dataset.mark || 0)") or mark
+    # Keep the expected declaration independent of the element the pointer hits.
+    # A nested passage may take precedence, but the original must remain selectable.
     _mouse(page, "mouseMoved", x, y)
-    lit = page.wait(f"document.getElementById('card-m{mark}').classList.contains('active')")
+    lit = page.evaluate("document.querySelector('.card.preview')?.dataset.mark")
+    if not lit:
+        return "hover", "fail", f"no preview over passage {mark}"
+    if int(lit) != mark:
+        _mouse(page, "mousePressed", x, y)
+        _mouse(page, "mouseReleased", x, y)
+        offered = page.evaluate(f"!!document.querySelector('.pinned select option[value=\"{mark}\"]')")
+        page.evaluate("document.querySelector('.pinned .card-toggle')?.click()")
+        if not offered:
+            return "hover", "fail", f"passage {mark} covered by {lit} and missing from the choices"
     _mouse(page, "mouseMoved", 1, 1)
-    dark = page.wait(f"!document.getElementById('card-m{mark}').classList.contains('active')")
-    return ("hover", "pass" if lit and dark else "fail",
-            f"passage {mark}: the card lights while the pointer is on its region" if lit and dark else
-            f"passage {mark}: the card did not {'light' if not lit else 'go dark again'}")
+    dark = page.wait("!document.querySelector('.card.preview')")
+    return ("hover", "pass" if dark else "fail", f"passage {mark}: preview {lit}, closed on exit: {dark}")
 
 
 def _pin(page: Session, mark: int) -> tuple[str, str, str]:
@@ -350,7 +359,13 @@ def _pin(page: Session, mark: int) -> tuple[str, str, str]:
         _mouse(page, "mousePressed", x, y)
         _mouse(page, "mouseReleased", x, y)
         seen.append(page.evaluate(state))
-    ok = seen == [[True, "true"], [False, "false"]]
+    link = f"#m{mark}"
+    _center(page, link)
+    for _ in range(2):
+        page.evaluate(f"document.querySelector('{link}').click()")
+        seen.append(page.evaluate(state))
+        page.evaluate(f"document.querySelector('{selector}').click()")
+    ok = seen == [[True, "true"], [False, "false"], [True, "true"], [True, "true"]] and not page.evaluate("location.hash")
     return ("pin", "pass" if ok else "fail",
             f"passage {mark}: Details pins the card and unpins it" if ok else f"passage {mark}: states {seen}")
 
@@ -382,9 +397,7 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
     if last is None:
         return "deep_links", "not_run", "no passage has a region"
     mark, number = last["number"], last["page"]
-    shown = (f"document.getElementById('card-m{mark}') && document.getElementById('card-m{mark}').classList"
-             f".contains('pinned') && (() => {{ const r = document.getElementById('m{mark}').getBoundingClientRect();"
-             f" return r.bottom > 0 && r.top < innerHeight; }})()")
+    shown = _visible_pair(mark)
     passage = page.goto(f"{url}#m{mark}") and page.wait(shown)
     page.call("Page.navigate", url="about:blank")
     at_page = page.goto(f"{url}#p{number}") and page.wait(
@@ -396,6 +409,17 @@ def _deep_links(page: Session, url: str, last: dict | None) -> tuple[str, str, s
     return ("deep_links", "pass" if ok else "fail",
             f"#m{mark} pins its card and shows its region; #p{number} shows page {number}" if ok else
             f"#m{mark} {'worked' if passage else 'failed'}; #p{number} {'worked' if at_page else 'failed'}")
+
+
+def _visible_pair(mark: int) -> str:
+    return f"""(() => {{
+      const card = document.querySelector('#card-m{mark}.pinned');
+      if (!card || location.hash !== '#m{mark}') return false;
+      const r = document.getElementById('m{mark}').getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      return c.width > 0 && c.height > 0 && c.top >= 0 && c.bottom <= innerHeight + 1 &&
+        r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < (c.left < r.right ? c.top : innerHeight);
+    }})()"""
 
 
 def _narrow(page: Session, url: str, marks: list[dict]) -> tuple[str, str, str]:
@@ -413,6 +437,11 @@ def _narrow(page: Session, url: str, marks: list[dict]) -> tuple[str, str, str]:
             return !(list && list.classList.contains('page-cards') && box && box.dataset.page === String(m.page));
           }}).map((m) => m.number);
         }})()""")
+        first = next((m["number"] for m in marks if m["page"]), None)
+        if first:
+            page.evaluate(f"document.getElementById('m{first}').click()")
+            if not page.wait(_visible_pair(first)):
+                return "narrow", "fail", f"passage {first} and its card are not both visible"
     finally:
         page.call("Emulation.clearDeviceMetricsOverride")
     return ("narrow", "fail" if wrong else "pass",

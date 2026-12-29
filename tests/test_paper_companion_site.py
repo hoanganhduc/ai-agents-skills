@@ -222,7 +222,44 @@ class FitRegionsTests(unittest.TestCase):
         mark = self.fit({"page": 1, "x": 100, "y": 800 - 203, "mode": "v", "page_value": 1},
                         {"page": 1, "x": 100, "y": 800 - 790, "mode": "v", "page_value": 1})
         self.assertEqual(mark.words, "Start here more Middle End word. After")
-        self.assertEqual(len(mark.regions[0]["rects"]), 1)
+        self.assertEqual(len(mark.regions[0]["rects"]), 3)
+
+    def test_tall_word_boxes_do_not_move_a_wrapped_line_into_the_previous_one(self):
+        # The next row starts 2.49 pt below the first baseline. Only the
+        # first row should have its left edge cut at x = 170.
+        words = {1: [(100, 190.54, 160, 203.49, "Before"), (180, 190.54, 440, 203.49, "Start"),
+                     (100, 202.49, 130, 215.44, "but"), (135, 202.49, 190, 215.44, "end.")]}
+        mark = site_lean.Mark(1, "A", "paper.tex", 1, 3,
+                              begin={"page": 1, "x": 170, "y": 600, "mode": "h", "page_value": 1},
+                              end={"page": 1, "x": 100, "y": 585, "mode": "v", "page_value": 1})
+        site_lean.fit_regions(mark, GEO, words, [800])
+        self.assertEqual(mark.words, "Start but end.")
+        first, last = mark.regions[0]["rects"]
+        self.assertGreater(first[0], 170)
+        self.assertLess(last[0], 101)
+        self.assertLess(last[0] + last[2], 191)
+        self.assertGreaterEqual(first[1] + 1e-6, last[1] + last[3])
+        self.assertTrue(all(w > 0 and h > 0 for x, y, w, h in (first, last)))
+
+    def test_a_page_break_excludes_unrelated_footnotes_and_floats(self):
+        geometry = {**GEO, "blocks": {1: [(0, 180)], 2: [(490, 700)]}}
+        words = {1: [word(100, 650, 200, "Footnote")],
+                 2: [word(100, 180, 200, "Figure"), word(100, 350, 200, "Lemma")]}
+        mark = site_lean.Mark(1, "A", "paper.tex", 1, 3,
+                              begin={"page": 1, "x": 100, "y": 205, "mode": "v", "page_value": 1},
+                              end={"page": 2, "x": 100, "y": 440, "mode": "v", "page_value": 2})
+        site_lean.fit_regions(mark, geometry, words, [800, 800])
+        self.assertEqual(mark.words, "Lemma")
+        self.assertEqual([r["page"] for r in mark.regions], [2])
+
+    def test_only_related_marks_may_claim_the_same_printed_word(self):
+        regions = [{"page": 1, "rects": [[99, 593, 52, 18]]}]
+        outer = site_lean.Mark(1, "A", "paper.tex", 1, 5, regions=regions)
+        inner = site_lean.Mark(2, "B", "paper.tex", 2, 4, regions=regions)
+        other = site_lean.Mark(3, "C", "paper.tex", 6, 8, regions=regions)
+        site_lean.check_regions([outer, inner], self.words, [800])
+        with self.assertRaisesRegex(ValueError, "separate passages A and C"):
+            site_lean.check_regions([outer, other], self.words, [800])
 
     def test_points_inside_lines_cut_the_first_and_last_line(self):
         mark = self.fit({"page": 1, "x": 145.0, "y": 800 - 214, "mode": "h", "page_value": 1},
@@ -792,6 +829,23 @@ class VisualTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
                 results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
             self.assertEqual({name for name, (status, _) in results.items() if status != "pass"}, set(), results)
+            # A second declaration can cover the first without hiding it
+            # from readers. Missing choices must fail the hover check.
+            both = {**positions, "marks": [positions["marks"][0], {
+                **positions["marks"][1], "regions": [{"page": 1, "rects": [[80, 690, 130, 30]]}]}]}
+            index = out / "lean/index.html"
+            original = index.read_bytes()
+            index.write_text(site_build.lean_index(both, infos, {}, meta, None), encoding="utf-8")
+            view = out / "assets/lean-view.mjs"
+            script = view.read_bytes()
+            try:
+                for expected in ("pass", "fail"):
+                    results = {name: (status, detail) for name, status, detail in site_interactions.check(out, BROWSER)}
+                    self.assertEqual(results["hover"][0], expected, results)
+                    view.write_bytes(script.replace(b"if (options.length > 1)", b"if (false)"))
+            finally:
+                index.write_bytes(original)
+                view.write_bytes(script)
             # Every page has an anchor for links #p<n>, also without JavaScript.
             self.assertEqual(site_build.link_problems(out, meta["repository_url"]), [])
             self.assertIn('<li id="p1"><a href="../paper.pdf#page=1">Page 1</a></li>',
