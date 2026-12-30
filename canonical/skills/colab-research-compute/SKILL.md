@@ -112,9 +112,13 @@ A ZIP left on the controller does not retain a Colab assignment.
 Use the same flat manifest as the Kaggle CPU skill. Supply a directory or a
 ZIP whose root has exactly the declared files. Inspect the complete input
 and code before approving any upload. Credential screening is heuristic.
-The broker rejects links, traversal and oversized archives. The maximum is
-256 files and 16 MiB uncompressed. For example, a small CPU test can use
-this `manifest.json`.
+The broker rejects links, traversal and oversized archives. The
+`colab-estimate` command accepts up to 2,048 input files, including
+`manifest.json` and `run.sh`. The same limit applies to `plan` and `submit`
+with `--backend colab`. Automatic routing and Kaggle keep the 256-file
+limit. A manifest cannot raise it. All portable bundles are limited to
+16 MiB uncompressed. For example, a small CPU test can use this
+`manifest.json`.
 
 ```json
 {

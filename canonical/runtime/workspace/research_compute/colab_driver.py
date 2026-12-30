@@ -127,7 +127,8 @@ def submit(root, bundle, plan, config, *, confirm, digest, plan_digest, allow_ne
             raise ColabError("job_id already exists; use status or resume")
         attempt = state.next_attempt_id(root, job)
         record = {
-            **reviewed, "attempt_id": attempt, "session_owned": False,
+            **reviewed, "bundle_backend_pin": bundle.backend_pin,
+            "attempt_id": attempt, "session_owned": False,
             "approved": {"network": True, "compute_units": True},
             "request_id": str(uuid.uuid4()), "execution_id": str(uuid.uuid4()), "owned": False,
             "created_at": time.time(), "verified": False,
@@ -444,7 +445,7 @@ def _run(api, root, record, config):
             or record["max_result_bytes"] > cfg.max_result_bytes
             or spec["variant"] == "VARIANT_GPU" and spec["accelerator"] not in cfg.gpu_families):
         raise ColabError("controller_limits_changed")
-    bundle = Bundle(attempt / "bundle.zip")
+    bundle = Bundle(attempt / "bundle.zip", backend=record.get("bundle_backend_pin"))
     saved_plan = state.read_json(attempt / "plan.json")
     reviewed = review(bundle, saved_plan, config)
     if (not reviewed or ("arl_default" in record) != ("arl_default" in saved_plan)

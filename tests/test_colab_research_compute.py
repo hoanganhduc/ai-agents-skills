@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -93,6 +94,105 @@ class FakeColab:
             sink(target.read_bytes())
         else:
             raise backend.ColabError("NOT_FOUND")
+
+
+def portable_inputs(count, script=SCRIPT, **fields):
+    """Include both required root files in the requested file count."""
+    data = {f"inputs/{i:04d}.txt": f"{i}\n".encode() for i in range(count - 2)}
+    manifest = {"job_id": "example", "upload_files": ["manifest.json", "run.sh", *data], **fields}
+    return {"manifest.json": json.dumps(manifest).encode(), "run.sh": script.encode(), **data}
+
+
+def write_input_zip(path, members):
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+
+
+class PortableInputLimits(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.job = Path(temp.name).resolve() / "job"
+        self.zip_path = self.job.with_suffix(".zip")
+        (self.job / "inputs").mkdir(parents=True)
+
+    def input_paths(self, members):
+        for name, payload in members.items():
+            (self.job / name).write_bytes(payload)
+        write_input_zip(self.zip_path, members)
+        return self.job, self.zip_path
+
+    def test_explicit_colab_and_generic_file_count_boundaries(self):
+        for count, backends, accepted in (
+                (256, (None, "kaggle", "colab"), True),
+                (257, (None, "kaggle"), False),
+                (2048, ("colab",), True),
+                (2049, ("colab",), False)):
+            digests = set()
+            for path in self.input_paths(portable_inputs(count)):
+                for lane in backends:
+                    with self.subTest(count=count, path=path.name, lane=lane):
+                        if accepted:
+                            bundle = Bundle(path, lane)
+                            self.assertEqual(len(bundle.manifest["upload_files"]), count)
+                            digests.add(bundle.sha256)
+                        else:
+                            with self.assertRaises(BundleError):
+                                Bundle(path, lane)
+            if accepted:
+                self.assertEqual(len(digests), 1)
+
+    def test_manifest_cannot_raise_the_automatic_route_limit(self):
+        for policy in ({"backend": "colab"}, {"backends": ["colab"]}):
+            for path in self.input_paths(portable_inputs(257, policy=policy)):
+                with self.subTest(policy=policy, path=path.name), self.assertRaises(BundleError):
+                    Bundle(path)
+
+    def test_zip_entry_limit_includes_directory_markers(self):
+        for lane, max_entries in ((None, 512), ("kaggle", 512), ("colab", 4096)):
+            with self.subTest(lane=lane):
+                members = portable_inputs(2)
+                write_input_zip(self.zip_path, members)
+                with zipfile.ZipFile(self.zip_path, "a") as archive:
+                    for i in range(max_entries - len(members)):
+                        archive.writestr(f"dir-{i}/", b"")
+                self.assertEqual(Bundle(self.zip_path, lane).manifest["upload_files"], list(members))
+                with zipfile.ZipFile(self.zip_path, "a") as archive:
+                    archive.writestr("last-dir/", b"")
+                with self.assertRaises(BundleError):
+                    Bundle(self.zip_path, lane)
+
+    def test_colab_aggregate_input_byte_limit(self):
+        members = portable_inputs(4)
+        name = "inputs/0000.txt"
+        other_bytes = sum(len(payload) for key, payload in members.items() if key != name)
+        members[name] = bytes(16 * 1024**2 - other_bytes)
+        for path in self.input_paths(members):
+            with self.subTest(path=path.name):
+                self.assertEqual(len(Bundle(path, "colab").manifest["upload_files"]), 4)
+        members[name] += b"x"
+        for path in self.input_paths(members):
+            with self.subTest(path=path.name), self.assertRaises(BundleError):
+                Bundle(path, "colab")
+
+    def test_larger_colab_input_keeps_secret_path_and_output_checks(self):
+        outputs = [f"out/file-{i}.txt" for i in range(256)]
+        members = portable_inputs(257, output_files=outputs)
+        write_input_zip(self.zip_path, members)
+        self.assertTrue(set(outputs) <= set(Bundle(self.zip_path, "colab").outputs))
+        with zipfile.ZipFile(self.zip_path, "a") as archive:
+            archive.writestr("../escape/", b"")
+        with self.assertRaises(BundleError):
+            Bundle(self.zip_path, "colab")
+
+        members["inputs/0254.txt"] = b"api_key=synthetic-fixture"
+        for path in self.input_paths(members):
+            with self.subTest(path=path.name), self.assertRaisesRegex(BundleError, "sensitive"):
+                Bundle(path, "colab")
+        write_input_zip(self.zip_path, portable_inputs(257, output_files=outputs + ["out/extra.txt"]))
+        with self.assertRaisesRegex(BundleError, "output_files"):
+            Bundle(self.zip_path, "colab")
 
 
 @unittest.skipUnless(sys.platform == "linux", "the Colab controller is Linux-only")
@@ -258,6 +358,23 @@ printf 'a,b\\n1,2\\n' > "$OUT/counts.csv"
         result = self.run_job()
         self.assertEqual(result["reason"], "snapshot_changed")
         self.assertNotIn("create_runtime", self.api.calls)
+
+    def test_auto_routed_and_legacy_colab_records_reopen_generic_snapshots(self):
+        for job_id in ("auto-colab", "legacy-colab"):
+            members = portable_inputs(256, job_id=job_id, policy={"backends": ["colab"]},
+                                      output_files=["out/result.bin"])
+            path = self.home / f"{job_id}.zip"
+            write_input_zip(path, members)
+            record = self.submit(Bundle(path))
+            self.assertEqual(record["backend"], "colab")
+            self.assertIsNone(record.get("bundle_backend_pin"))
+            if job_id == "legacy-colab":
+                record.pop("bundle_backend_pin", None)
+                state.write_json(driver.record_path(self.root, job_id), record)
+            with self.subTest(job_id=job_id):
+                result = driver.process(self.root, job_id, self.cfg)
+                self.assertEqual(result["status"], "completed", result)
+                self.assertTrue(result["verified"])
 
     def auto_setup(self):
         self.api.hardware["gpu"] = ""
@@ -490,9 +607,11 @@ printf 'a,b\\n1,2\\n' > "$OUT/counts.csv"
         import subprocess
         import threading
         self.auto_setup()
-        self.make(timeout_sec=300, allow_remote=True, data_locality="public")
+        members = portable_inputs(460, SCRIPT + '\ncat inputs/*.txt > "$OUT/result.bin"\n',
+                                 timeout_sec=300, allow_remote=True, data_locality="public",
+                                 output_files=["out/result.bin"])
         path = self.project / "job.zip"
-        path.write_bytes(Bundle(self.job).data)
+        write_input_zip(path, members)
         from research_compute import colab_policy
         authority = colab_policy.loop_binding(self.run_dir)
         spec = importlib.util.spec_from_file_location("test_host", RUNTIME_SOURCE_ROOT / "runners/arl_credential_broker.py")
@@ -525,12 +644,32 @@ printf 'a,b\\n1,2\\n' > "$OUT/counts.csv"
             return result
 
         plan = proxy("plan", "--bundle", str(path))
+        self.assertEqual(plan["upload_files"], list(members))
         args = ["submit", "--bundle", str(path), "--bundle-sha256", plan["bundle_sha256"],
                 "--plan-sha256", plan["plan_sha256"]]
-        self.assertEqual(proxy(*args)["status"], "approved")
+        approved = proxy(*args)
+        self.assertEqual(approved["status"], "approved")
+        staged = driver._attempt(self.root, approved) / "bundle.zip"
+        self.assertEqual(hashlib.sha256(staged.read_bytes()).hexdigest(), plan["bundle_sha256"])
+        with zipfile.ZipFile(staged) as archive:
+            self.assertEqual(archive.namelist(), list(members))
+        path.write_bytes(b"source replaced after approval")
+        self.api.errors["execute_code"] = "UNAVAILABLE"
+        paused = self.run_job()
+        self.assertEqual(paused["status"], "reconciliation_required", paused)
+        self.assertEqual(paused["failed_operation"], "hardware_probe")
+        self.assertEqual(driver.resume(self.root, "example")["attempt_id"], approved["attempt_id"])
         self.assertEqual(self.run_job()["status"], "completed")
         self.assertEqual(proxy("status", "example")["status"], "completed")
-        self.assertEqual(proxy("fetch", "example")["status"], "completed")
+        fetched = proxy("fetch", "example")
+        self.assertEqual(fetched["status"], "completed")
+        dest = Path(fetched["materialized_to"])
+        self.assertEqual((dest / "manifest.json").read_bytes(), members["manifest.json"])
+        self.assertTrue(state.read_json(dest / "verification.json")["verified"])
+        self.assertEqual((dest / "out/result.bin").read_bytes(),
+                         b"".join(payload for name, payload in members.items() if name.startswith("inputs/")))
+        self.assertEqual(self.api.calls.count("upload"), 1)
+        self.assertEqual(len(self.api.codes), 1)
         (self.run_dir / "compute_policy.json").unlink()
         with self.assertRaises(ValueError):
             proxy(*args)

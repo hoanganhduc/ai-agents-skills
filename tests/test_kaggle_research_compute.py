@@ -1117,6 +1117,17 @@ class KaggleDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(kaggle_driver.KaggleDriverError, "unsafe upload_files"):
             kaggle_driver.bundle_sha256(bundle)
 
+    def test_direct_kaggle_driver_keeps_256_input_limit(self) -> None:
+        names = ["manifest.json", "run.sh", *(f"item-{i}.txt" for i in range(255))]
+        bundle = self._bundle(upload_files=names[:-1])
+        for name in names[2:]:
+            (bundle / name).write_bytes(b"x")
+        self.assertRegex(kaggle_driver.bundle_sha256(bundle), r"^[0-9a-f]{64}$")
+        self._bundle(upload_files=names)
+        with self.assertRaisesRegex(kaggle_driver.KaggleDriverError, "file-count"):
+            kaggle_driver.preflight(job_dir=bundle, config=self.config, state_root=self.state)
+        self.assertEqual(self.provider_calls, [])
+
     def test_bundle_rejects_a_hardlinked_upload_file(self) -> None:
         bundle = self._bundle(total_units=1)
         payload = bundle / "payload.txt"

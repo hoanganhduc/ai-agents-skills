@@ -12,6 +12,7 @@ from typing import Any
 import zipfile
 
 MAX_BUNDLE_FILES = 256
+MAX_COLAB_BUNDLE_FILES = 2048
 MAX_BUNDLE_BYTES = 16 * 1024 * 1024
 DENIED_UPLOAD_NAMES = frozenset({".env", "kaggle.json"})
 DENIED_UPLOAD_SUFFIXES = frozenset({".key", ".pem", ".p12", ".pfx"})
@@ -36,7 +37,7 @@ def _total_units(manifest: dict[str, Any]) -> int:
     return max(1, int(manifest.get("total_units") or manifest.get("chunks") or 1))
 
 
-def _upload_relpaths(manifest: dict[str, Any]) -> list[PurePosixPath]:
+def _upload_relpaths(manifest: dict[str, Any], *, max_files: int) -> list[PurePosixPath]:
     raw = manifest.get("upload_files")
     if not isinstance(raw, list) or not raw:
         raise BundleError("manifest.upload_files must be a non-empty explicit allowlist")
@@ -68,7 +69,7 @@ def _upload_relpaths(manifest: dict[str, Any]) -> list[PurePosixPath]:
     required = {"manifest.json", "run.sh"}
     if not required.issubset(seen):
         raise BundleError("manifest.upload_files must include manifest.json and run.sh")
-    if len(paths) > MAX_BUNDLE_FILES:
+    if len(paths) > max_files:
         raise BundleError("job bundle exceeds the upload file-count limit")
     return paths
 
@@ -133,7 +134,7 @@ def _read_upload_file(job_dir: Path, rel: PurePosixPath) -> bytes:
         os.close(descriptor)
 
 
-def _zip_job_bytes(job_dir: Path) -> bytes:
+def _zip_job_bytes(job_dir: Path, *, max_files: int = MAX_BUNDLE_FILES) -> bytes:
     buf = io.BytesIO()
     job_dir = Path(os.path.abspath(Path(job_dir).expanduser()))
     root_info = job_dir.lstat()
@@ -151,7 +152,7 @@ def _zip_job_bytes(job_dir: Path) -> bytes:
         raise BundleError("bundle manifest must be an object")
     total_bytes = 0
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for rel in _upload_relpaths(manifest):
+        for rel in _upload_relpaths(manifest, max_files=max_files):
             payload = raw if rel.as_posix() == "manifest.json" else _read_upload_file(job_dir, rel)
             total_bytes += len(payload)
             if total_bytes > MAX_BUNDLE_BYTES:
@@ -233,12 +234,12 @@ def verify_fetched_output(job_dir: str | Path, dest: str | Path, *, binary: bool
     }
 
 
-def _safe_zip(data: bytes) -> dict[str, bytes]:
+def _safe_zip(data: bytes, *, max_files: int) -> dict[str, bytes]:
     """Read an untrusted ZIP in memory, never extract its raw names on the host."""
     members = {}
     total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if len(archive.infolist()) > MAX_BUNDLE_FILES * 2:
+        if len(archive.infolist()) > max_files * 2:
             raise BundleError("too many ZIP entries")
         for info in archive.infolist():
             name = info.filename
@@ -252,19 +253,21 @@ def _safe_zip(data: bytes) -> dict[str, bytes]:
             if info.is_dir():
                 continue
             total += info.file_size
-            if name in members or len(members) >= MAX_BUNDLE_FILES or total > MAX_BUNDLE_BYTES:
+            if name in members or len(members) >= max_files or total > MAX_BUNDLE_BYTES:
                 raise BundleError("duplicate or oversized ZIP contents")
             members[name] = archive.read(info)
     return members
 
 
-def snapshot(path: Path) -> tuple[bytes, dict[str, Any]]:
+def snapshot(path: Path, *, backend: str | None = None) -> tuple[bytes, dict[str, Any]]:
     """One deterministic upload for both DIRECTORY and ZIP. Keep manifest bytes exact."""
+    # Only the caller's pin can raise the limit, before any manifest policy is read.
+    max_files = MAX_COLAB_BUNDLE_FILES if backend == "colab" else MAX_BUNDLE_FILES
     path = Path(os.path.abspath(path.expanduser()))
     if path.is_symlink() or path.resolve() != path:
         raise BundleError("bundle path must not use symlinks")
     if path.is_dir():
-        raw = _zip_job_bytes(path)
+        raw = _zip_job_bytes(path, max_files=max_files)
     else:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 2 * MAX_BUNDLE_BYTES:
@@ -276,13 +279,13 @@ def snapshot(path: Path) -> tuple[bytes, dict[str, Any]]:
             if len(raw) != info.st_size:
                 raise BundleError("bundle changed while reading")
     try:
-        members = _safe_zip(raw)
+        members = _safe_zip(raw, max_files=max_files)
         manifest = json.loads(members["manifest.json"])
     except (ValueError, KeyError, zipfile.BadZipFile, RuntimeError) as exc:
         raise BundleError("invalid bundle archive or manifest") from exc
     if not isinstance(manifest, dict):
         raise BundleError("manifest must be an object")
-    paths = _upload_relpaths(manifest)
+    paths = _upload_relpaths(manifest, max_files=max_files)
     if [r.as_posix() for r in paths] != manifest["upload_files"]:
         raise BundleError("upload_files paths must be canonical")
     if {r.as_posix() for r in paths} != members.keys():
@@ -315,7 +318,8 @@ class Bundle:
         import math
         from .state import validate_job_id
 
-        self.data, m = snapshot(path)
+        self.backend_pin = backend
+        self.data, m = snapshot(path, backend=backend)
         self.manifest = m
         with zipfile.ZipFile(io.BytesIO(self.data)) as archive:
             self.manifest_sha256 = hashlib.sha256(archive.read("manifest.json")).hexdigest()
