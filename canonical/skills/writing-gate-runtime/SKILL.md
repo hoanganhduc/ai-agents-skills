@@ -38,7 +38,10 @@ change them in
 with the keys `always_extensions`, `dir_extensions` and `dir_words`. A `.tex`
 file requires both the general writing policy and the math overlay; other
 files require the general policy. Only a whole read of the files in the
-instructions folder counts.
+instructions folder counts. The hook checks the returned text and line range
+against the installed file. A partial response, a missing response or a
+different file cannot establish a full read. Each private receipt stores
+the file's SHA-256 digest. If a policy changes, read that file again.
 
 ## Limits
 
@@ -49,8 +52,10 @@ instructions folder counts.
   cover openers that only announce importance, trailing participial
   comments, leftover chat text and stacked hedges, and in `.tex` also chat
   formatting, a bare `\ref` and a missing comma after an introductory
-  connective. An edit is checked only on the lines it changed. The other rules
-  rest on the review passes.
+  connective. The hook uses the returned patch or original file to locate
+  changed lines. When both are missing, repeated fragments may produce
+  warnings at several possible locations. The other rules rest on the review
+  passes.
 - When a rule file is not installed where the hook looks, when the record of
   a read cannot be written, or in Claude's `dontAsk` permission mode, the gate
   does not block. A hook error, or a hook script that cannot start, never
@@ -59,9 +64,9 @@ instructions folder counts.
   example a `claude -p` run whose permission mode refuses reads outside the
   working folders, `permissions.blockReadsOutsideWorkingDirectories`, or a
   subagent without the Read tool. Set `AAS_WRITING_GATE=off` for such runs.
-- The feedback lists at most 15 findings, each with an excerpt of at most 80
-  characters, and session and agent ids are cut to 128 characters. These caps
-  were chosen by the agent that wrote the gate.
+- Hook feedback lists at most 15 findings by line number and rule. Only
+  the explicit `check` command includes source excerpts of up to 80 characters.
+  Session and agent ids are cut to 128 characters.
 - Set `AAS_WRITING_GATE=off` in the environment that starts the agent to turn
   the gate off.
 

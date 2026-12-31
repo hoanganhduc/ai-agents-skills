@@ -20,6 +20,7 @@ write: the gate is a barrier against forgetting the rules, not a lock. Set
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -28,6 +29,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -216,9 +218,20 @@ class ReadStore:
             level.mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    def read_docs(self, session: str, agent: str) -> set[str]:
+    def read_docs(self, session: str, agent: str, instructions_dir: Path) -> set[str]:
         folder = self._agent_dir(session, agent)
-        return {name for name in POLICY_DOCS if (folder / f"{name}.json").is_file()}
+        current = set()
+        for name, filename in POLICY_DOCS.items():
+            try:
+                record = json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+                if not isinstance(record, dict) or record.get("schema") != SCHEMA or record.get("doc") != name:
+                    continue
+                digest = hashlib.sha256((instructions_dir / filename).read_bytes()).hexdigest()
+                if record.get("sha256") == digest:
+                    current.add(name)
+            except (FileNotFoundError, ValueError):
+                continue
+        return current
 
     def can_record(self, session: str, agent: str) -> bool:
         """Whether a read could be recorded now; the gate denies a write only if so."""
@@ -232,10 +245,13 @@ class ReadStore:
             return False
         return True
 
-    def record(self, session: str, agent: str, doc: str) -> None:
+    def record(self, session: str, agent: str, doc: str, digest: str) -> None:
         folder = self._agent_dir(session, agent)
         self._ensure(folder)
-        payload = {"schema": SCHEMA, "doc": doc, "read_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        payload = {
+            "schema": SCHEMA, "doc": doc, "sha256": digest,
+            "read_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-", suffix=".json")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -255,13 +271,13 @@ class MemoryStore(ReadStore):
     def __init__(self) -> None:
         self.data: dict[tuple[str, str], set[str]] = {}
 
-    def read_docs(self, session: str, agent: str) -> set[str]:
+    def read_docs(self, session: str, agent: str, instructions_dir: Path) -> set[str]:
         return set(self.data.get((session, agent), set()))
 
     def can_record(self, session: str, agent: str) -> bool:
         return bool(session and agent)
 
-    def record(self, session: str, agent: str, doc: str) -> None:
+    def record(self, session: str, agent: str, doc: str, digest: str) -> None:
         self.data.setdefault((session, agent), set()).add(doc)
 
     def forget_session(self, session: str) -> None:
@@ -281,21 +297,38 @@ def policy_doc_for(path: Path, instructions_dir: Path) -> str | None:
     return None
 
 
-def read_was_whole(tool_input: dict[str, Any], path: Path) -> bool:
-    """Whether a Read call covered the whole file: no offset past the start, no limit short of the end."""
-    offset = tool_input.get("offset")
+def whole_read_digest(tool_input: dict[str, Any], response: Any, path: Path) -> str | None:
+    """Bind a full Claude Read response to the exact bytes checked here."""
+    if not isinstance(response, dict) or response.get("type") != "text":
+        return None
+    file = response.get("file")
+    if not isinstance(file, dict) or file.get("truncatedByTokenCap") or file.get("notText"):
+        return None
+    filename = file.get("filePath")
+    if not isinstance(filename, str) or (filename != tool_input["file_path"] and Path(filename) != path):
+        return None
+    offset = tool_input.get("offset", 1)
     limit = tool_input.get("limit")
-    if isinstance(offset, int) and offset > 1:
-        return False
-    if limit is None:
-        return True
-    if not isinstance(limit, int):
-        return False
-    try:
-        lines = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
-    except OSError:
-        return False
-    return limit >= lines
+    if type(offset) is not int or offset not in (0, 1):
+        return None
+    if any(type(file.get(key)) is not int for key in ("startLine", "numLines", "totalLines")):
+        return None
+    if file["startLine"] != 1 or file["numLines"] != file["totalLines"]:
+        return None
+    content = file.get("content")
+    if not isinstance(content, str):
+        return None
+    raw = path.read_bytes()
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    # Read may omit the final newline or count it as a trailing empty line.
+    if content.replace("\r\n", "\n") not in (text, text.removesuffix("\n")):
+        return None
+    lines = text.count("\n") + int(bool(text) and not text.endswith("\n"))
+    if file["numLines"] not in (lines, text.count("\n") + 1):
+        return None
+    if limit is not None and (type(limit) is not int or limit < lines):
+        return None
+    return hashlib.sha256(raw).hexdigest()
 
 
 def written_fragments(tool: str, tool_input: dict[str, Any]) -> list[tuple[str, str]]:
@@ -315,32 +348,11 @@ def written_fragments(tool: str, tool_input: dict[str, Any]) -> list[tuple[str, 
     return []
 
 
-def verbatim_state(text: str) -> bool:
-    """Whether ``text`` ends inside a verbatim-like environment."""
-    inside = False
-    for line in text.splitlines():
-        if inside:
-            if VERBATIM_END.search(line):
-                inside = False
-        elif VERBATIM_BEGIN.search(line):
-            inside = not VERBATIM_END.search(line)
-    return inside
-
-
-def check_text(
-    text: str,
-    suffix: str,
-    first_line: int = 1,
-    unchanged: frozenset[str] = frozenset(),
-    in_verbatim: bool = False,
-) -> list[Finding]:
-    """Run the mechanical rules over ``text``; line numbers start at ``first_line``.
-
-    Lines whose stripped text is in ``unchanged`` were only carried over from the
-    replaced text, so they are skipped.
-    """
+def check_text(text: str, suffix: str, only_lines: set[int] | None = None) -> list[Finding]:
+    """Track verbatim context through all lines, reporting only the selected lines."""
+    in_verbatim = False
     findings: list[Finding] = []
-    for offset, raw_line in enumerate(text.splitlines()):
+    for number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line
         if suffix == ".tex":
             if in_verbatim:
@@ -351,37 +363,107 @@ def check_text(
                 in_verbatim = not VERBATIM_END.search(line)
                 continue
             line = TEX_COMMENT.sub("", line)
-        if raw_line.strip() in unchanged:
+        if only_lines is not None and number not in only_lines:
             continue
         for rule in RULES:
             if rule.applies(suffix) and rule.pattern.search(line):
-                findings.append(Finding(first_line + offset, rule.message, raw_line.strip()[:80]))
+                findings.append(Finding(number, rule.message, raw_line.strip()[:80]))
     return findings
 
 
-def check_written(path: Path, tool: str, tool_input: dict[str, Any]) -> list[Finding]:
-    """Check only the text this tool call wrote, numbered by its position in the file."""
+def changed_lines(before: str, after: str) -> set[int]:
+    """One-based positions of inserted or replaced lines, including indentation changes."""
+    old, new = before.splitlines(), after.splitlines()
+    # Trim identical edges before matching the edit. Repeated lines can be
+    # significant even when they dominate the file.
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    while min(len(old), len(new)) > start and old[-1] == new[-1]:
+        old.pop()
+        new.pop()
+    diff = SequenceMatcher(None, old[start:], new[start:], autojunk=False)
+    return {
+        line
+        for tag, _, _, left, right in diff.get_opcodes() if tag != "equal"
+        for line in range(start + left + 1, start + right + 1)
+    }
+
+
+def patch_lines(patch: Any, whole: str) -> set[int] | None:
+    """Use Claude's new-file line numbers only when the hunk matches the file."""
+    if not isinstance(patch, list) or not patch:
+        return None
+    lines = whole.splitlines()
+    changed = set()
+    for hunk in patch:
+        if not isinstance(hunk, dict) or not isinstance(hunk.get("lines"), list):
+            return None
+        start = hunk.get("newStart")
+        if type(start) is not int or start < 1:
+            return None
+        number = start
+        for line in hunk["lines"]:
+            if not isinstance(line, str) or not line:
+                return None
+            if line.startswith("-"):
+                continue
+            if line[0] not in " +" or number > len(lines) or lines[number - 1] != line[1:]:
+                return None
+            if line.startswith("+"):
+                changed.add(number)
+            number += 1
+        if number - start != hunk.get("newLines"):
+            return None
+    return changed
+
+
+def check_written(
+    path: Path, tool: str, tool_input: dict[str, Any], response: Any = None,
+) -> list[Finding]:
+    """Prefer the tool's edit locations over matching fragments in the finished file."""
     suffix = path.suffix.lower()
+    if tool == "Write":
+        return check_text(str(tool_input.get("content") or ""), suffix)
     try:
         whole = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        whole = ""
+        whole = None
+    if whole is not None and isinstance(response, dict):
+        changed = patch_lines(response.get("structuredPatch"), whole)
+        if changed is not None:
+            return check_text(whole, suffix, changed)
+        original = response.get("originalFile")
+        if isinstance(original, str):
+            return check_text(whole, suffix, changed_lines(original, whole))
+
+    # Older hosts may supply only fragments. Consider every possible location
+    # so a matching example inside a listing cannot hide a change in prose.
+    candidates: set[int] = set()
     findings: list[Finding] = []
     for fragment, replaced in written_fragments(tool, tool_input):
-        if not fragment.strip():
+        if not fragment:
             continue
-        index = whole.find(fragment)
-        first_line = whole.count("\n", 0, index) + 1 if index >= 0 else 1
-        state = verbatim_state(whole[:index]) if index > 0 and suffix == ".tex" else False
-        unchanged = frozenset(line.strip() for line in replaced.splitlines() if line.strip())
-        findings.extend(check_text(fragment, suffix, first_line, unchanged, state))
+        changed = changed_lines(replaced, fragment)
+        previous = None
+        offset = 0
+        for match in re.finditer(re.escape(fragment), whole or ""):
+            offset += whole.count("\n", previous or 0, match.start())
+            previous = match.start()
+            candidates.update(offset + line for line in changed)
+        if previous is None:
+            findings.extend(check_text(fragment, suffix, changed))
+    if candidates:
+        findings.extend(check_text(whole, suffix, candidates))
     return findings
 
 
 def format_findings(path: Path, findings: list[Finding]) -> str:
     shown = findings[:MAX_FINDINGS]
     lines = [f"Writing-gate checks on {path}:"]
-    lines.extend(f"- line {item.line}: {item.rule}: {item.excerpt}" for item in shown)
+    # Candidate lines can include untouched prose and private TeX comments.
+    # Only an explicit CLI check should quote file contents.
+    lines.extend(f"- line {item.line}: {item.rule}" for item in shown)
     if len(findings) > len(shown):
         lines.append(f"- and {len(findings) - len(shown)} more")
     lines.append(
@@ -423,8 +505,10 @@ def handle_claude(
     path = resolve_path(raw_path, payload.get("cwd"))
     if event == "PostToolUse" and tool == "Read":
         doc = policy_doc_for(path, instructions_dir)
-        if doc and read_was_whole(tool_input, path):
-            store.record(session, agent, doc)
+        if doc:
+            digest = whole_read_digest(tool_input, payload.get("tool_response"), path)
+            if digest is not None:
+                store.record(session, agent, doc, digest)
         return None
     if tool not in WRITE_TOOLS:
         return None
@@ -436,7 +520,8 @@ def handle_claude(
         # without asking, so the agent might never be able to meet the gate.
         if payload.get("permission_mode") == "dontAsk":
             return None
-        missing = [doc for doc in required if doc not in store.read_docs(session, agent)]
+        current = store.read_docs(session, agent, instructions_dir)
+        missing = [doc for doc in required if doc not in current]
         targets = [instructions_dir / POLICY_DOCS[doc] for doc in missing]
         targets = [target for target in targets if doc_exists(target)]
         if not targets or not store.can_record(session, agent):
@@ -454,7 +539,7 @@ def handle_claude(
             }
         }
     if event == "PostToolUse":
-        findings = check_written(path, str(tool), tool_input)
+        findings = check_written(path, str(tool), tool_input, payload.get("tool_response"))
         if not findings:
             return None
         return {
@@ -535,7 +620,7 @@ def self_test_cases() -> Iterable[tuple[str, bool]]:
     )
     yield "deny-before-read", bool(deny) and deny["hookSpecificOutput"]["permissionDecision"] == "deny"
     for name in POLICY_DOCS:
-        store.record("s1", "main", name)
+        store.record("s1", "main", name, "self-test")
     allow = handle_claude(
         {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Write", "tool_input": {"file_path": tex, "content": "x"}},
         store, scope, docs, exists,

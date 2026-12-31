@@ -359,17 +359,19 @@ def build_plan(
             backup_replace,
         )
     )
-    actions.extend(
-        writing_gate_hook_actions(
-            root,
-            manifests,
-            runtime_enabled_skills(requested_skills, skill_actions),
-            agents,
-            runtime_profile,
-            runtime_root,
-            platform,
+    # The runtime can be shared, but Claude's settings belong to that target alone.
+    if skill_action_is_active(skill_actions.get(("claude", WRITING_GATE_RUNTIME_SKILL), {})):
+        actions.extend(
+            writing_gate_hook_actions(
+                root,
+                manifests,
+                runtime_enabled_skills(requested_skills, skill_actions),
+                agents,
+                runtime_profile,
+                runtime_root,
+                platform,
+            )
         )
-    )
     if not writing_only_upgrade:
         actions.extend(grok_native_config_actions(agents, actions))
     actions.extend(

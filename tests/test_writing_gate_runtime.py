@@ -59,6 +59,16 @@ def _load() -> ModuleType:
 wg = _load()
 
 
+def read_response(path: Path) -> dict[str, Any]:
+    content = path.read_text(encoding="utf-8")
+    count = len(content.splitlines())
+    return {
+        "type": "text",
+        "file": {"filePath": str(path), "content": content, "startLine": 1,
+                 "numLines": count, "totalLines": count},
+    }
+
+
 class Gate:
     """A gate over temporary folders: rule files, a data root and a store."""
 
@@ -83,6 +93,7 @@ class Gate:
     def read(self, filename: str, folder: Path | None = None, **extra: Any) -> None:
         tool_input = {"file_path": str((folder or self.docs) / filename)}
         tool_input.update(extra.pop("tool_input", {}))
+        extra.setdefault("tool_response", read_response(Path(tool_input["file_path"])))
         self.event(hook_event_name="PostToolUse", tool_name="Read", tool_input=tool_input, **extra)
 
 
@@ -170,6 +181,47 @@ class HookDecisionTests(unittest.TestCase):
         self.gate.read("writing-style-settings.md", tool_input={"offset": 1, "limit": 3})
         self.assertIsNone(self.gate.write("/w/reports/r.md"))
 
+    def test_read_requires_a_complete_response_matching_the_installed_file(self) -> None:
+        name = "writing-style-settings.md"
+        path = self.gate.docs / name
+        response = read_response(path)
+        for override in (
+            {"content": "rule one", "numLines": 1}, {"numLines": 1}, {"startLine": 2},
+            {"totalLines": 4}, {"truncatedByTokenCap": True}, {"notText": "nul"},
+            {"content": "rule one\nrule two\noutdated\n"}, {"filePath": str(self.tmp / name)},
+            {"content": ""}, {"numLines": "3"},
+        ):
+            with self.subTest(override=override):
+                self.gate.read(name, tool_response={"type": "text", "file": {**response["file"], **override}})
+                self.assertIsNotNone(self.gate.write("/w/reports/r.md"))
+        for bad in (None, {}, {"type": "text", "file": []}, {"type": "image", "file": response["file"]}):
+            self.gate.read(name, tool_response=bad)
+            self.assertIsNotNone(self.gate.write("/w/reports/r.md"))
+        response["file"]["content"] = response["file"]["content"].removesuffix("\n")
+        self.gate.read(name, tool_response=response)
+        self.assertIsNone(self.gate.write("/w/reports/r.md"))
+
+    def test_only_the_changed_policy_needs_a_fresh_read(self) -> None:
+        for filename in wg.POLICY_DOCS.values():
+            self.gate.read(filename)
+        self.assertIsNone(self.gate.write("/w/paper.tex"))
+        policy = self.gate.docs / "writing-style-settings.md"
+        previous = read_response(policy)
+        policy.write_text("rule new\nrule two\nrule three\n", encoding="utf-8")
+        self.gate.read(policy.name, tool_response=previous)
+        denied = self.gate.write("/w/paper.tex")["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(policy.name, denied)
+        self.assertNotIn("math-manuscript-style.md", denied)
+        self.gate.read(policy.name)
+        self.assertIsNone(self.gate.write("/w/paper.tex"))
+
+    def test_legacy_and_broken_records_require_a_new_read(self) -> None:
+        self.gate.read("writing-style-settings.md")
+        record = self.gate.data / "claude/s1/main/writing-style-settings.json"
+        for text in ('{"schema": "writing-gate.v1", "doc": "writing-style-settings"}', "[]", "{"):
+            record.write_text(text, encoding="utf-8")
+            self.assertIsNotNone(self.gate.write("/w/reports/r.md"))
+
     def test_each_subagent_reads_for_itself(self) -> None:
         self.gate.read("writing-style-settings.md")
         self.assertIsNone(self.gate.write("/w/reports/r.md"))
@@ -225,16 +277,15 @@ class HookDecisionTests(unittest.TestCase):
             barrier = threading.Barrier(len(wg.POLICY_DOCS))
 
             def record(doc: str, session: str = session, barrier: threading.Barrier = barrier) -> None:
-                store = wg.ReadStore(self.gate.data, "claude")
                 barrier.wait()
-                store.record(session, "main", doc)
+                self.gate.read(wg.POLICY_DOCS[doc], session_id=session)
 
             threads = [threading.Thread(target=record, args=(doc,)) for doc in wg.POLICY_DOCS]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
-            self.assertEqual(self.gate.store.read_docs(session, "main"), set(wg.POLICY_DOCS), trial)
+            self.assertEqual(self.gate.store.read_docs(session, "main", self.gate.docs), set(wg.POLICY_DOCS), trial)
             records = {path.stem for path in (self.gate.data / "claude" / session / "main").glob("*.json")}
             self.assertEqual(records, set(wg.POLICY_DOCS), trial)
 
@@ -273,6 +324,59 @@ class HookDecisionTests(unittest.TestCase):
         self.assertIsNone(self.gate.event(hook_event_name="PostToolUse", tool_name="Edit", tool_input=edit))
         multi = {"file_path": str(target), "edits": [{"old_string": "long", "new_string": "Thus $G$ is planar."}]}
         self.assertIsNotNone(self.gate.event(hook_event_name="PostToolUse", tool_name="MultiEdit", tool_input=multi))
+
+    def test_edits_preserve_significant_spaces_and_duplicate_lines(self) -> None:
+        target = self.tmp / "main.tex"
+        for old, new, lines in (
+            ("    ## Results", "## Results", [1]),
+            ("**Bold**", "**Bold**\n**Bold**", [2]),
+        ):
+            target.write_text(new + "\n", encoding="utf-8")
+            findings = wg.check_written(target, "Edit", {"old_string": old, "new_string": new})
+            self.assertEqual([finding.line for finding in findings], lines)
+
+    def test_hook_does_not_quote_surrounding_source_or_comments(self) -> None:
+        target = self.tmp / "main.tex"
+        target.write_text("**Bold** statement. % private note\n", encoding="utf-8")
+        edit = {"file_path": str(target), "old_string": "regular", "new_string": "Bold"}
+        result = self.gate.event(hook_event_name="PostToolUse", tool_name="Edit", tool_input=edit)
+        message = result["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("line 1", message)
+        self.assertIn("chat formatting", message)
+        self.assertNotIn("private note", message)
+        self.assertNotIn("statement", message)
+
+    def test_fallback_checks_an_indentation_fragment(self) -> None:
+        target = self.tmp / "main.tex"
+        target.write_text("  ## Results\n", encoding="utf-8")
+        edit = {"old_string": "    ", "new_string": "  "}
+        self.assertEqual([f.line for f in wg.check_written(target, "Edit", edit)], [1])
+
+    def test_original_file_with_many_repeated_lines_only_flags_changed_lines(self) -> None:
+        target = self.tmp / "main.tex"
+        before = "**Bold**\n" * 200
+        after = "**Bold**\n" * 100 + "clean\n" + "**Bold**\n" * 99
+        target.write_text(after, encoding="utf-8")
+        edit = {"old_string": "**Bold**", "new_string": "clean"}
+        self.assertEqual(wg.check_written(target, "Edit", edit, {"originalFile": before}), [])
+
+    def test_edit_of_repeated_text_respects_the_actual_verbatim_context(self) -> None:
+        target = self.tmp / "main.tex"
+        text = "\\begin{verbatim}\n**Bold**\n\\end{verbatim}\n**Bold**\n"
+        target.write_text(text, encoding="utf-8")
+        edit = {"file_path": str(target), "old_string": "old", "new_string": "**Bold**"}
+        findings = wg.check_written(target, "Edit", edit)
+        self.assertEqual([finding.line for finding in findings], [4])
+        for before, warn in ((text.replace("**Bold**", "old", 1), False),
+                             (text.removesuffix("**Bold**\n") + "old\n", True)):
+            output = self.gate.event(hook_event_name="PostToolUse", tool_name="Edit", tool_input=edit,
+                                     tool_response={"originalFile": before})
+            self.assertEqual(bool(output), warn)
+        for line, warn in ((2, False), (4, True)):
+            patch = {"newStart": line, "newLines": 1, "lines": ["-old", "+**Bold**"]}
+            output = self.gate.event(hook_event_name="PostToolUse", tool_name="Edit", tool_input=edit,
+                                     tool_response={"originalFile": None, "structuredPatch": [patch]})
+            self.assertEqual(bool(output), warn)
 
     def test_an_edit_inside_a_listing_is_skipped(self) -> None:
         target = self.tmp / "paper" / "main.tex"
@@ -378,6 +482,7 @@ class CommandTests(unittest.TestCase):
         read = {
             "hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "Read",
             "tool_input": {"file_path": str(Path(self.docs) / "writing-style-settings.md")},
+            "tool_response": read_response(Path(self.docs) / "writing-style-settings.md"),
         }
         self.assertEqual(self.run_hook(read, self.env).returncode, 0)
         base = Path(self.env["XDG_DATA_HOME"]) / "ai-agents-skills" / "writing-gate"
@@ -435,6 +540,27 @@ class HookPlannerTests(unittest.TestCase):
                 self.assertIn("writing_gate.py", command)
                 self.assertIn("hook claude --instructions-dir", command)
                 self.assertIn(str(target_for(root, "claude").target_dir_for("instruction-doc")), command)
+
+    def test_mixed_targets_do_not_plan_hooks_for_a_skipped_claude_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude").mkdir()
+            (root / ".codex").mkdir()
+            agents = detect_agents(root, ["codex", "claude"])
+            manifests = load_manifests()
+
+            def actions():
+                plan = build_plan(root, manifests, [GATE], agents, runtime_profile="auto", platform="linux")
+                return [action for action in plan["actions"] if action["skill"] == GATE]
+
+            self.assertEqual(sum(a["artifact_type"] == "settings-hook-merge" for a in actions()), 3)
+            local = root / ".claude" / "skills" / GATE / "SKILL.md"
+            local.parent.mkdir(parents=True)
+            local.write_text("Local skill\n", encoding="utf-8")
+            blocked = actions()
+            by_agent = {a["agent"]: a["operation"] for a in blocked if a["artifact_type"] == "skill-file"}
+            self.assertEqual(by_agent, {"claude": "skip", "codex": "create"})
+            self.assertFalse(any(a["artifact_type"] == "settings-hook-merge" for a in blocked))
 
     def test_nothing_unless_the_gate_is_selected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
