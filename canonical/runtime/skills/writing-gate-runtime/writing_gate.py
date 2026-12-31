@@ -266,18 +266,20 @@ class ReadStore:
 
 
 class MemoryStore(ReadStore):
-    """In-memory store for the self-test."""
+    """Keep the ReadStore interface for the self-test's fixed, virtual policies."""
 
     def __init__(self) -> None:
         self.data: dict[tuple[str, str], set[str]] = {}
 
     def read_docs(self, session: str, agent: str, instructions_dir: Path) -> set[str]:
+        del instructions_dir  # No files to inspect in the in-memory self-test.
         return set(self.data.get((session, agent), set()))
 
     def can_record(self, session: str, agent: str) -> bool:
         return bool(session and agent)
 
     def record(self, session: str, agent: str, doc: str, digest: str) -> None:
+        del digest  # The virtual policies never change during the self-test.
         self.data.setdefault((session, agent), set()).add(doc)
 
     def forget_session(self, session: str) -> None:

@@ -517,10 +517,11 @@ class CommandTests(unittest.TestCase):
 
 
 class HookPlannerTests(unittest.TestCase):
-    def actions(self, root: Path, skills: list[str], profile: str = "auto", platform: str | None = None) -> list[dict]:
+    def actions(self, root: Path, skills: list[str], profile: str = "auto", platform: str = "linux") -> list[dict]:
+        # Test a hook-capable target even when the suite runs on Windows.
         return writing_gate_hook_actions(
             root, load_manifests(), skills, [target_for(root, "claude"), target_for(root, "codex")], profile, None,
-            platform or current_platform(),
+            platform,
         )
 
     def test_three_hooks_for_claude_only(self) -> None:
@@ -602,7 +603,7 @@ class HookPlannerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "home $HOME `x` [y]"
             root.mkdir()
-            command = self.actions(root, [GATE])[0]["entry"]["hooks"][0]["command"]
+            command = self.actions(root, [GATE], platform=current_platform())[0]["entry"]["hooks"][0]["command"]
             payload = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash"})
             # The runtime is not installed under this root: the command must still exit 0.
             missing = subprocess.run(
