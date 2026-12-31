@@ -3,7 +3,7 @@
   "overlay_version": "2026-09-14",
   "overlay_ref": "canonical/instructions/math-manuscript-style.md",
   "base_policy_ref": "canonical/instructions/writing-style-settings.md",
-  "content_hash": "sha256:cc7d8d4be8eeab243d2449e41427185ae6ee460600c122e2481c98618e9c89b4",
+  "content_hash": "sha256:a9f9b18be97f901702d96f160f200aadc12aa970fa1d81bcea68c804ae6a5e74",
   "requirements": [
     {
       "id": "WS-MATH-0001",
@@ -12,7 +12,7 @@
       "severity": "hard",
       "relationship_to_general": "specializes",
       "markdown_anchor": "definitions-and-notation",
-      "source_ledger_ids": ["ML-0004", "ML-0008", "ML-0151"],
+      "source_ledger_ids": ["ML-0004", "ML-0008", "ML-0151", "ML-0202", "ML-0203", "ML-0233", "ML-0246", "ML-0253"],
       "test_ids": ["WS-T-0101"]
     },
     {
@@ -32,7 +32,7 @@
       "severity": "soft",
       "relationship_to_general": "specializes",
       "markdown_anchor": "terminology-and-jargon",
-      "source_ledger_ids": ["ML-0010"],
+      "source_ledger_ids": ["ML-0010", "ML-0206", "ML-0248"],
       "test_ids": ["WS-T-0103"]
     },
     {
@@ -42,7 +42,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "statements",
-      "source_ledger_ids": ["ML-0011"],
+      "source_ledger_ids": ["ML-0011", "ML-0227"],
       "test_ids": ["WS-T-0104"]
     },
     {
@@ -52,7 +52,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "statements",
-      "source_ledger_ids": ["ML-0012"],
+      "source_ledger_ids": ["ML-0012", "ML-0195"],
       "test_ids": ["WS-T-0105"]
     },
     {
@@ -62,7 +62,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "sections-and-preliminaries",
-      "source_ledger_ids": ["ML-0013"],
+      "source_ledger_ids": ["ML-0013", "ML-0194"],
       "test_ids": ["WS-T-0106"]
     },
     {
@@ -72,7 +72,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "proofs",
-      "source_ledger_ids": ["ML-0014"],
+      "source_ledger_ids": ["ML-0014", "ML-0196", "ML-0230"],
       "test_ids": ["WS-T-0107"]
     },
     {
@@ -82,7 +82,7 @@
       "severity": "soft",
       "relationship_to_general": "specializes",
       "markdown_anchor": "equations-and-numbers",
-      "source_ledger_ids": ["ML-0005", "ML-0015"],
+      "source_ledger_ids": ["ML-0005", "ML-0015", "ML-0208"],
       "test_ids": ["WS-T-0108"]
     },
     {
@@ -92,7 +92,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "definitions-and-notation",
-      "source_ledger_ids": ["ML-0017"],
+      "source_ledger_ids": ["ML-0017", "ML-0245"],
       "test_ids": ["WS-T-0109"]
     },
     {
@@ -112,7 +112,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "definitions-and-notation",
-      "source_ledger_ids": ["ML-0019"],
+      "source_ledger_ids": ["ML-0019", "ML-0251"],
       "test_ids": ["WS-T-0111"]
     },
     {
@@ -282,7 +282,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "proofs",
-      "source_ledger_ids": ["ML-0036"],
+      "source_ledger_ids": ["ML-0036", "ML-0214", "ML-0228", "ML-0231", "ML-0232"],
       "test_ids": ["WS-T-0128"]
     },
     {
@@ -302,7 +302,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "proofs",
-      "source_ledger_ids": ["ML-0038"],
+      "source_ledger_ids": ["ML-0038", "ML-0234"],
       "test_ids": ["WS-T-0130"]
     },
     {
@@ -322,7 +322,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "quantifiers",
-      "source_ledger_ids": ["ML-0040", "ML-0157"],
+      "source_ledger_ids": ["ML-0040", "ML-0157", "ML-0215"],
       "test_ids": ["WS-T-0132"]
     },
     {
@@ -342,7 +342,7 @@
       "severity": "soft",
       "relationship_to_general": "specializes",
       "markdown_anchor": "voice-and-sentences",
-      "source_ledger_ids": ["ML-0042"],
+      "source_ledger_ids": ["ML-0042", "ML-0218", "ML-0235", "ML-0252", "ML-0255", "ML-0256"],
       "test_ids": ["WS-T-0134"]
     },
     {
@@ -422,7 +422,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "enumerated-statements-and-their-proofs",
-      "source_ledger_ids": ["ML-0094"],
+      "source_ledger_ids": ["ML-0094", "ML-0201"],
       "test_ids": ["WS-T-0142"]
     },
     {
@@ -482,7 +482,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "sections-and-preliminaries",
-      "source_ledger_ids": ["ML-0100"],
+      "source_ledger_ids": ["ML-0100", "ML-0229"],
       "test_ids": ["WS-T-0148"]
     },
     {
@@ -572,7 +572,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "introductions",
-      "source_ledger_ids": ["ML-0109"],
+      "source_ledger_ids": ["ML-0109", "ML-0224", "ML-0225", "ML-0226"],
       "test_ids": ["WS-T-0157"]
     },
     {
@@ -602,7 +602,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "describing-results",
-      "source_ledger_ids": ["ML-0112"],
+      "source_ledger_ids": ["ML-0112", "ML-0211", "ML-0222", "ML-0238"],
       "test_ids": ["WS-T-0160"]
     },
     {
@@ -622,7 +622,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "describing-results",
-      "source_ledger_ids": ["ML-0114"],
+      "source_ledger_ids": ["ML-0114", "ML-0260"],
       "test_ids": ["WS-T-0162"]
     },
     {
@@ -802,7 +802,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "voice-and-attribution",
-      "source_ledger_ids": ["ML-0132", "ML-0155"],
+      "source_ledger_ids": ["ML-0132", "ML-0155", "ML-0210", "ML-0237", "ML-0258"],
       "test_ids": ["WS-T-0180"]
     },
     {
@@ -872,7 +872,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "voice-and-sentences",
-      "source_ledger_ids": ["ML-0139"],
+      "source_ledger_ids": ["ML-0139", "ML-0236"],
       "test_ids": ["WS-T-0187"]
     },
     {
@@ -892,7 +892,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "terminology-and-jargon",
-      "source_ledger_ids": ["ML-0141"],
+      "source_ledger_ids": ["ML-0141", "ML-0212"],
       "test_ids": ["WS-T-0189"]
     },
     {
@@ -912,7 +912,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "definitions-and-notation",
-      "source_ledger_ids": ["ML-0143"],
+      "source_ledger_ids": ["ML-0143", "ML-0204"],
       "test_ids": ["WS-T-0191"]
     },
     {
@@ -932,7 +932,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "abstracts",
-      "source_ledger_ids": ["ML-0148"],
+      "source_ledger_ids": ["ML-0148", "ML-0220", "ML-0221", "ML-0223"],
       "test_ids": ["WS-T-0193"]
     },
     {
@@ -952,7 +952,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "figures-and-examples",
-      "source_ledger_ids": ["ML-0150"],
+      "source_ledger_ids": ["ML-0150", "ML-0257", "ML-0261"],
       "test_ids": ["WS-T-0195"]
     },
     {
@@ -962,7 +962,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "equations-and-numbers",
-      "source_ledger_ids": ["ML-0188"],
+      "source_ledger_ids": ["ML-0188", "ML-0209"],
       "test_ids": ["WS-T-0196"]
     },
     {
@@ -972,7 +972,7 @@
       "severity": "soft",
       "relationship_to_general": "specializes",
       "markdown_anchor": "enumerated-statements-and-their-proofs",
-      "source_ledger_ids": ["ML-0189"],
+      "source_ledger_ids": ["ML-0189", "ML-0197"],
       "test_ids": ["WS-T-0197"]
     },
     {
@@ -982,7 +982,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "enumerated-statements-and-their-proofs",
-      "source_ledger_ids": ["ML-0190"],
+      "source_ledger_ids": ["ML-0190", "ML-0198", "ML-0199", "ML-0200"],
       "test_ids": ["WS-T-0198"]
     },
     {

@@ -57,9 +57,10 @@ Do not reconstruct it from memory.
    - keep unlisted claims, evidence, attribution, caveats, and support status
      fixed
 7. Identify the active writing-style settings before rewriting:
-   - before writing, follow Project Settings in `writing-style-settings.md`,
-     which says when to ask the user how the project handles LaTeX comments
-     and superseded text and how to record the answer
+   - follow Project Settings in `writing-style-settings.md` for LaTeX drafts.
+     When both choices are missing, include an optional comment preference
+     in the strategy question. Preserve superseded source as comments by
+     default and proceed once the strategy is clear
    - always load `writing-style-settings.md`
    - load `math-manuscript-style.md` for mathematical, TCS, graph-theoretic,
      formal-proof, Lean-synchronized, or LaTeX manuscript prose

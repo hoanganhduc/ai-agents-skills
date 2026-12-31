@@ -49,6 +49,16 @@ Use `order` for the number of vertices and `size` for the number of edges, or
 introduce $n = |V(G)|$ and $m = |E(G)|$ and use those. "Size" used loosely for
 either quantity is the commonest source of unreadable extremal statements.
 
+When the preliminaries use them, open the preliminaries with the standard
+sentences "We use $V(G)$ and $E(G)$ to denote the sets of vertices and edges of
+a (simple, undirected) graph $G$, respectively." and "The neighborhood of a
+vertex $v$ in $G$, denoted by $N_G(v)$, is the set $\{w \in V(G) : vw \in
+E(G)\}$. Adding $v$ gives the closed neighborhood
+$N_G[v] = N_G(v) \cup \{v\}$." Include only the notation the paper uses.
+
+Use $\alpha(G)$, $\omega(G)$, and $\chi(G)$ for the independence number, the
+clique number, and the chromatic number.
+
 Distinguish a set from its cardinality. A set cannot be less than an integer.
 
 - Wrong: if $S < k$
@@ -84,6 +94,14 @@ and misleads readers who take it literally.
 
 $P_n$ denotes an isomorphism class, not a particular graph. Write "a path with
 $n$ vertices" or "a copy of $P_n$", not "a $P_n$".
+
+Use $K_n$, $P_n$, $C_n$, $K_{m,n}$, and $K_{1,n}$ for the standard graphs.
+
+Define a graph class by its first formal use and refer to it by name afterwards.
+An earlier informal mention in the introduction or proof overview should
+explain the class in words. Place the formal definition of a shared class in
+the preliminaries, as in `math-manuscript-style.md`. State subclass relations
+explicitly, as in "chordal graphs (and even split graphs)".
 
 Do not write `directed edge` or `hyperedge`. Calling the objects `edges` in
 each setting is what allows a graph to be stated as a special case of a digraph
@@ -121,6 +139,11 @@ is defensible; what is not defensible is $x$-$y$ path.
 Write $G - e$ and $G - v$ for deletion. Reserve set-minus for set difference,
 so that the reader can tell an element from a set at a glance.
 
+Write $G = (V, E)$, or $G = (V(G), E(G))$ when several graphs appear; $G[X]$
+for the subgraph of $G$ induced by $X \subseteq V(G)$; $G - X$ for the graph
+obtained by removing $X$ and its incident edges; and $\mathrm{dist}_G(u, v)$
+and $\mathrm{diam}(G)$ for distance and diameter.
+
 Use `joining` rather than `between` for an edge and its ends: an edge joins $u$
 and $v$. "Between" suggests separation, which is the opposite relation.
 
@@ -157,6 +180,16 @@ consecutive indices are the default reading.
 Write a membership range as for $m \in \{1, \dots, n\}$ or for $1 \le m \le n$, not
 for $m = 1, \dots, n$, which asserts that $m$ equals a list.
 
+Write a reconfiguration sequence with angle brackets, $\langle A_0, A_1,
+\ldots, A_q \rangle$, and put its endpoint equalities inside it when the
+endpoints matter, as in $\langle A = A_0, A_1, \ldots, A_q = B \rangle$.
+
+For a set $A$ and an element $x$, write $A - x$ and $A + x$ for
+$A \setminus \{x\}$ and $A \cup \{x\}$, as in $I - u + v$, and introduce this
+shorthand explicitly before using it. For two sets, write $A \setminus B$ and
+$A \cup B$; a minus sign between two sets would read as the deletion described
+under Paths And Deletion.
+
 ## Definitions And Statements
 
 Do not define notation and assert something about it in the same breath.
@@ -172,6 +205,10 @@ The same applies to lists constrained by a relation.
 Use `where` when notation is being introduced and `such that` when
 already-defined notation is being restricted. The two clauses do different
 jobs, and swapping them hides which one is happening.
+
+Introduce every parameter with its domain. Call a parameter of a complexity
+statement "fixed", as in "Let $k \ge 2$ be a fixed positive integer.", and say
+"given" or "some" when it is part of the input.
 
 Use `such that` to impose a condition on an object, and `so that` to say how an
 action is performed. "So that" needs a verb.

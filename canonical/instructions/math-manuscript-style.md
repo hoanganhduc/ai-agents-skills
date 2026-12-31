@@ -50,7 +50,9 @@ a review for that service.
 
 ## Definitions And Notation
 
-Define every nonstandard concept and every piece of notation before first use.
+Define every nonstandard concept and every piece of notation before first use
+in a formal statement or argument. An informal introductory mention may precede
+that definition under the placement rules below.
 A domain overlay may admit a basic field-standard term without an explicit
 definition only after its standard meaning and notation have been checked; if
 conventions vary or the intended meaning is narrower, define it locally.
@@ -119,6 +121,16 @@ A proof may reuse a local name for a new object only as a narrow exception to
 this rule, and it must say so where the new meaning begins, as in "Let $L$ now
 denote ...". When a local abbreviation such as $p = p_j$ is used again far from
 where it was introduced, repeat it there.
+
+Define local notation formally: state its domain, its codomain when it has one,
+its rule, and the statements or the proof in which it holds.
+
+Do not introduce a symbol that the paper never uses again.
+
+To name an object that may not exist, write "Such a ..., if it exists, is
+called a ...", with the conditional set off by commas.
+
+Write each definition as a short, complete declarative sentence.
 
 ## Notation Economy
 
@@ -273,6 +285,10 @@ Use the environment that names the statement's role: theorem, proposition,
 lemma, or corollary. Do not hide these distinctions behind a generic statement
 environment.
 
+State a hardness result for the most restricted class for which it holds, and
+mark the restriction with "even", as in "... is $\mathsf{PSPACE}$-complete even
+when the input graph is planar".
+
 Do not put the role of a result only in a parenthetical theorem title. Add one
 to three short sentences before important statements explaining what the result
 says and why it is needed.
@@ -311,6 +327,9 @@ the section contains, in order, and why the reader needs it. Begin each
 subsection the same way, with "In this subsection, ...". Preliminaries should
 be selective: keep terminology or notation only when it prevents ambiguity or
 reduces real repetition later.
+
+Unless the venue or the author asks otherwise, make Section 2 the
+preliminaries.
 
 Separate parts of the text with section and subsection headings only. Do not
 use `\paragraph` headings or bold run-in labels to divide prose or a proof into
@@ -380,6 +399,35 @@ before the details begin. Each claim in the opening must be one the proof
 actually carries out. If a result has numbered or lettered parts, the proof
 should follow the same structure.
 
+Vary the openings of nearby proofs, so that consecutive proofs do not start
+with the same words. Common openings in this style are "We prove ... by ...",
+"Suppose for contradiction that ...", "It follows from Lemma ... that ...", "We
+reduce from ..., which is known to be ...-complete [..].", and "Given ..., we
+construct ... as follows."
+
+In a proof, give each step its own sentence, in the order claim,
+justification, conclusion, and split a sentence that does two jobs. A
+definition or a formal statement may run longer.
+
+Organize a hardness proof in three parts. First state membership in the class
+with its justification and citation, as in "Since ... is in $\mathsf{NP}$, ...
+is in $\mathsf{PSPACE}$ [..]. It is therefore sufficient to construct a
+polynomial-time reduction from ...". Then give the construction ("We construct
+... as follows."), and prove correctness in two labelled directions,
+($\Rightarrow$) and ($\Leftarrow$).
+
+Announce a case split with its number, as in "There are two cases.", and
+reduce a symmetric case explicitly: "By applying the above argument for $Y$
+instead of $X$, ...".
+
+End a proof with several cases with "This completes the proof.", and a
+symmetric argument with "The proof is similar." or "The proof is analogous."
+
+Do not re-prove what a cited lemma already gives, and do not state a
+nontrivial case and its proof in the same sentence. Do not open a sentence in a
+proof with "It is obvious that" or "Clearly"; write "One can verify that ..." or
+state the fact.
+
 When a proof appears far from its statement, for example in a later section,
 restate the statement with its number immediately before the proof, so that
 the reader can check the proof without turning back.
@@ -402,7 +450,7 @@ Keep the argument locally linear. Each sentence should rest on what precedes
 it, not on what follows.
 
 - Weaker: By Lemma 1, $2k$ is composite, because $2k$ is even.
-- Better: Note that $2k$ is even. By Lemma 1, $2k$ is composite.
+- Better: The number $2k$ is even. By Lemma 1, $2k$ is composite.
 
 Prefer a direct proof to a proof by contradiction when both are available.
 Contradiction is often the easiest route to a discovery and the hardest route
@@ -513,6 +561,12 @@ positions, so that only the change differs.
 Refer to the parts of a figure by the objects they show, such as "the vertices
 of $X$", not by their position, such as "the middle row".
 
+Introduce a figure by what it shows, as in "\Cref{fig:x} illustrates ..." or
+"(See \cref{fig:x} for an example.)".
+
+When a figure supports a proof, refer to it in the proof's opening sentence or
+in its caption, not in a separate sentence before the proof.
+
 Every label drawn in a figure names an object that the body text near the
 figure introduces; for a panel letter, introduce the panel by what it shows. A
 sentence in the caption alone is not enough. An object already introduced in
@@ -541,8 +595,19 @@ numbered equations, and the bibliography.
 
 State the problem or context, the principal result, what is new, and any
 limitation needed to interpret the claim. Mention the method only when it is
-part of the contribution. This is a content checklist rather than a required
-sentence or paragraph order.
+part of the contribution. This is a content checklist; the next
+paragraph gives the default order.
+
+Unless the venue or the author asks otherwise, write the abstract in 100 to 200
+words and four moves, in this order: define the central object or problem
+setting in one formal sentence; state the question studied; state the known
+landscape in one sentence; announce the results. Open with the defining
+sentence. Identify the type of each new result, such as an algorithm, a
+hardness result, a structural characterization or a complexity dichotomy.
+For papers about graph classes, name the classes studied. When hardness and
+tractability hold for adjacent parameter values, say so. Do not restate the
+problem definition after announcing the results, do not hedge the main
+results, and cut any sentence that does not serve one of the four moves.
 
 Never cite in an abstract by number or by author-year. If a work must be cited
 there, supply the whole reference. Under `biblatex` this is `\fullcite`, which
@@ -578,6 +643,31 @@ are, why they are new, and where they are proved.
 State the key point prominently. A contribution buried in a footnote or a
 closing remark will be missed, and the reader will conclude the paper has less
 in it than it does.
+
+Unless the author asks otherwise, order the introduction as follows: a
+paragraph on the research area, ending with a pointer to surveys such as "For an
+overview of this research area, we refer readers to the recent surveys [..].";
+a concrete, named example that maps onto the formal framework; the problem
+definition with its history and the complexity of the source problem; the known
+results, organized by graph class or parameter value, in the form "[Problem] is
+known to be [complexity] on [class] [..].", with the most relevant result of
+each cited work highlighted by "In particular, they showed that ..."; a
+paragraph opening "In this paper, we ..." (or "In this paper, we initiate the
+study of ..." for a new problem) that lists the results as items with theorem
+references, with a summary table in a longer paper; and, as the last sentence,
+"The rest of this paper is organized as follows." In a long paper, the overview
+of the argument described below comes before that sentence. A broad framing
+sentence such as "Recently, [field] has attracted the attention from both
+theoretical and practical viewpoints." is one way to open, not a required
+sentence; the first sentence should still be the best sentence of the
+paragraph. A longer paper puts the results in a subsection such as "Our
+results". Keep motivation and the problem definition in separate paragraphs,
+define the problem before discussing prior work, and keep vague future-work or
+impact claims out of the introduction.
+
+Correct errors in earlier work, including the authors' own, explicitly in the
+introduction rather than in a footnote, as in "We note that in a preliminary
+version of [..], the authors wrongly claimed that ... The reason is that ...".
 
 Compare the work against the literature, and say what is new or surprising
 given that context. If new difficulties had to be resolved that earlier work did
@@ -617,10 +707,25 @@ would like, a conclusion weaker than expected — and say what is not known:
 
 Record the interesting questions left open. They are part of the contribution.
 
+Announce results in the standard forms "[Problem] can be solved in polynomial
+time (linear time) on [class]", "the problem is in $\mathsf{P}$" rather than
+"polynomial-time solvable", and "[Problem] is [class]-complete even for
+[restricted class]". Call an instance a yes-instance or a no-instance of the
+problem. Set complexity classes with `\mathsf`: $\mathsf{P}$, $\mathsf{NP}$,
+$\mathsf{PSPACE}$, $\mathsf{coNP}$.
+
+Keep result summaries and table entries short but self-contained, and list
+open cases only in a table meant to track open problems.
+
 Make the concluding section add to the abstract rather than repeat it. Restate
 the main result in one sentence, state each question left open precisely, as a
 concrete problem, and name specific directions. Do not summarize the paper
 section by section, and do not end on vague future work.
+
+Keep the concluding section to one to three paragraphs. State an open problem
+in the form "It remains unknown whether ..." or "It remains open whether ...",
+keep hedged impact claims such as "We believe that this will also be useful for
+..." for the conclusion, and refer to follow-up papers by name when they exist.
 
 Mark any non-trivial assertion made without proof or citation, so the reader
 does not hunt for a justification that is not there.
@@ -721,6 +826,16 @@ it.
 
 Cite the source when paraphrasing an argument: "The proof here is loosely based
 on that in [5]."
+
+Introduce a named result from the literature with its correct type, theorem,
+lemma, proposition, or corollary, at first use, and refer to it the same way
+afterwards.
+
+State a known result before its citation: "[Problem] is
+$\mathsf{PSPACE}$-complete on [class] [..]." Highlight the most relevant result
+of a cited work with "In particular, they showed that ...", point to a survey
+with "Readers are referred to [..] for ...", and claim novelty only in the
+hedged form "As far as we know, ... has not been explored yet."
 
 Reserve direct quotation for a historical point. Quoting to display familiarity
 reads as name-dropping.
@@ -927,6 +1042,10 @@ competing convention.
 Prefer the active voice. "We show" is easier to follow than "it is shown", and
 it tells the reader who is responsible for the step.
 
+Use the active voice by default. The passive is allowed for a known result
+stated with its citation, as in "It is known that ... [..]" or "It has been
+shown that ... [..]".
+
 Where the plural "we" would be a formal substitute for "I" rather than an
 invitation to the reader, a label or an imperative is often clearer.
 
@@ -940,6 +1059,29 @@ marks the clause boundary. Do not write "we have that x = y"; write
 
 Break up long sentences. A sentence carrying three subordinate clauses and two
 formulas will be read twice.
+
+Split a sentence of more than 60 words unless every clause is essential to the
+step.
+
+Reserve each qualifier for its job: "We note that" for a correction or a
+non-obvious qualification, not as a generic opener; "It is not hard to verify
+that" for a step genuinely left to the reader; "Roughly speaking" for an
+informal preview placed before the formal statement; "In other words" for a
+reformulation that adds clarity; "Intuitively" for an informal explanation next
+to a formal argument; and "It seems to be more difficult to ..." to flag a
+difficulty without claiming a complexity result.
+
+Prefer these verbs for technical claims: "we show that" for results in general,
+"we prove that" for results proved directly, "we design (present, give) a
+polynomial-time algorithm", "it follows (from ...) that" for chaining, "one can
+(readily) verify that" for steps left to the reader, "one can see that" for
+direct observations, "observe that" for a straightforward observation when no
+declarative sentence states it as concisely, and "recall that" for a fact
+established earlier or in the literature.
+
+Typical transitions are "From the construction of ..., ...", "As a result,",
+"Therefore,", "Thus,", "Moreover,", "Additionally,", "Without loss of
+generality," (or "w.l.o.g.,"), and "Similarly," for symmetric cases.
 
 Every pronoun must point at exactly one thing. If "it" could refer to either of
 two objects in the previous clause, name the object.

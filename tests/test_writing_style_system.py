@@ -140,6 +140,7 @@ class WritingStyleSystemTests(unittest.TestCase):
             row["id"]: row for row in policy["requirements"] + overlay_rows
         }
         ledger_ids = {row["edge_id"] for row in ledger["rows"]}
+        self.assertEqual(len(ledger_ids), len(ledger["rows"]), "duplicate migration ledger ID")
         matrix_ids = {row["id"] for row in matrix["requirements"]}
         acceptance_ids = {row["id"] for row in acceptance["criteria"]}
         rationale_ids = {row["id"] for row in matrix["non_mechanical_rationales"]}
@@ -215,6 +216,9 @@ class WritingStyleSystemTests(unittest.TestCase):
             set(schema["properties"]["comment_policy"]["enum"]),
             {"preserve-in-drafts", "no-comments"},
         )
+        self.assertLessEqual({"comment_policy", "comment_policy_source"}, set(schema["required"]))
+        self.assertEqual(schema["if"]["properties"]["comment_policy"]["const"], "no-comments")
+        self.assertEqual(schema["then"]["properties"]["comment_policy_source"]["const"], "user")
         override = schema["properties"]["overrides"]["items"]
         self.assertEqual(
             set(override["required"]),
@@ -227,6 +231,9 @@ class WritingStyleSystemTests(unittest.TestCase):
         self.assertIn("canonical/schemas/writing-style/project-settings.schema.json", flat)
         self.assertIn("how to handle LaTeX comments and superseded text", flat)
         self.assertIn("a later instruction from the user takes precedence over it", flat)
+        self.assertIn("in the same open question", flat)
+        self.assertIn("only with the user's explicit approval", flat)
+        self.assertNotIn("ask the user only that question", flat)
 
         workflow = (
             REPO_ROOT / "canonical" / "skills" / "draft-writing" / "SKILL.md"
@@ -259,6 +266,19 @@ class WritingStyleSystemTests(unittest.TestCase):
         for row in example["overrides"]:
             self.assertEqual(set(row), set(override["required"]))
             self.assertRegex(row["date"], override["properties"]["date"]["pattern"])
+
+        # Keep the structural checks above runnable on a stdlib-only installation.
+        try:
+            from jsonschema import Draft202012Validator
+        except ImportError:
+            return
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        for policy in ("preserve-in-drafts", "no-comments"):
+            for source in ("user", "default"):
+                with self.subTest(policy=policy, source=source):
+                    record = dict(example, comment_policy=policy, comment_policy_source=source)
+                    self.assertEqual(validator.is_valid(record), policy != "no-comments" or source == "user")
 
     def test_review_overlay_traceability_and_test_ids_are_wired(self) -> None:
         overlay = load_json("canonical/instructions/mathscinet-zbmath-review-style.index.json")

@@ -25,13 +25,6 @@ Apply writing instructions in this order:
 
 Persisted but unapproved session candidates are not active policy.
 
-## Activation
-
-Every writing-producing workflow must identify the active style profile before
-final prose is delivered. A finalizable workflow must record at least
-`style_profile_ref`, `policy_hash`, `active_overlays`, `active_requirement_ids`,
-and `style_applied`.
-
 ## Project Settings
 
 At the user's request, a project may change a default or make an exception to
@@ -39,24 +32,37 @@ a rule of this policy or its overlays. For example, the user may ask to
 emphasize a term both in the overview and at its formal definition, or to keep
 a co-author's italic run-in labels in a proof overview.
 
-Before the first writing task in a project, look for its settings record. If
-the record is missing or does not say how to handle LaTeX comments and
-superseded text in working drafts, ask the user only that question before
-writing, and record the answer. If the user gives no answer, apply and record
-the default for comments, and leave the other recorded settings in force.
+Check the project's authorized settings before writing. A project preference
+for how to handle LaTeX comments and superseded text applies to working
+drafts. It is separate from the writing strategy for a document or section.
 
-Record any other change or exception when the user asks for it: name the rule
-it affects, and record the authority, reason, approver, target scope, and date
-of the override.
+When drafting or substantively revising LaTeX source, if both choices are
+missing and the workflow calls for a strategy choice, invite a comment
+preference in the same open question. Wait for the strategy alone. A missing
+comment preference never delays writing. Apply `preserve-in-drafts` by default.
+Use `no-comments` only with the user's explicit approval. Do not ask about
+draft comments for other formats, review alone, compilation or mechanical edits.
 
-Keep one JSON file per project outside the manuscript repository, so that
-co-authors and shared editors such as Overleaf do not receive it: under
-`~/.local/share/ai-agents-skills/writing-projects/`, or
-`%LOCALAPPDATA%\ai-agents-skills\writing-projects\` on Windows. Check the file
-against `canonical/schemas/writing-style/project-settings.schema.json`. A
-recorded setting is a project instruction under item 1 of Precedence; a later
-instruction from the user takes precedence over it, and the record is then
-updated.
+Record a requested exception with the affected rule, authority, reason,
+approver, scope and date. A recorded setting is a project instruction under
+item 1 of Precedence, and a later instruction from the user takes precedence
+over it. Keep a section-specific change scoped to that section.
+
+When authorized, keep one JSON file per project outside the manuscript
+repository under `~/.local/share/ai-agents-skills/writing-projects/` or
+`%LOCALAPPDATA%\ai-agents-skills\writing-projects\` on Windows. Otherwise keep
+the settings in session context. Validate the record against
+`project-settings.schema.json` beside this installed policy. The repository
+source is `canonical/schemas/writing-style/project-settings.schema.json`.
+Use `comment_policy_source` of `user` for an explicit choice and `default`
+for the fallback. Preserve other recorded settings.
+
+## Activation
+
+Every writing-producing workflow must identify the active style profile before
+final prose is delivered. A finalizable workflow must record at least
+`style_profile_ref`, `policy_hash`, `active_overlays`, `active_requirement_ids`,
+and `style_applied`.
 
 ## Context To Inspect
 
@@ -79,10 +85,11 @@ applied, not only the changed sentence: a sentence is judged in its context.
 
 In a document with several authors, check who wrote a passage before editing
 it, with `git blame` for text tracked in Git or the corresponding command for
-text tracked in another version-control system. If another author's text
-contains a mathematical, logical, or grammatical error, rewrite or correct only
-the faulty part. Any other edit to another author's text needs the approval of
-the user as project owner.
+text tracked in another version-control system. Correct only the faulty part
+of a mathematical, logical or grammatical error when the correction preserves
+the claim. Even for a suspected error, get the user's explicit approval before
+changing a frozen claim, hypothesis, conclusion, scope or caveat. Any other
+edit to another author's text also needs the user's approval.
 
 ## Claim And Evidence Discipline
 
@@ -133,6 +140,26 @@ Do not end a sentence with a clause that comments on its content instead of
 adding to it, such as ", highlighting the importance of ...". State the
 specific consequence, or drop the clause.
 
+Make every sentence add something. Cut a sentence that only restates the one
+before it, and a sentence that neither supports the argument, states the role
+of a statement, nor helps the reader to the next step. Do not introduce a
+concept and then introduce it again in other words. When two phrasings are
+equally precise, use the shorter.
+
+Prefer verbs to nominalizations: "we prove", not "we provide a proof of"; "the
+algorithm runs in", not "the running time of the algorithm is". Do not put
+"very" or "quite" before a technical adjective.
+
+Do not begin a sentence with a bare "This" as its subject; name what it refers
+to, as in "This lemma", "This construction", or "This bound". The closing
+formula "This completes the proof." is the one exception.
+
+Use at most one hedge in a sentence: "it is not hard to see that one can
+readily verify that ..." stacks two.
+
+Do not restate in words what a formula beside it already says, and do not open
+two consecutive sentences with the same word.
+
 ## Reuse Before Inventing
 
 Do not reinvent what already exists. Before naming a concept, choosing
@@ -177,6 +204,10 @@ sentence gives the same meaning. Standard discipline-specific setup or reminder
 openings, such as "Let ... be ...", "Suppose ...", "Assume ...", and
 "Recall ...", are allowed when they are the clearest form.
 
+In particular, do not open a sentence with "Write"; prefer "Let ..." or a
+declarative sentence, and use "Set", "Denote", or "Observe that" only when no
+declarative sentence is as concise.
+
 ## Formatting Defaults
 
 Use formatting only when it helps scan or verify the content. Keep lists
@@ -214,9 +245,9 @@ source carries no LaTeX comments, not even preserved superseded text: before
 delivering such a source, remove the comments, and rely on version control to
 keep the earlier text.
 
-Comment preservation in working drafts is a default: a project's settings may
-instead keep no comments in its working drafts and delete superseded source,
-relying on version control for the earlier text; see Project Settings. The rule
+Only an explicit `no-comments` choice under Project Settings permits removing
+draft comments and deleting superseded source as a matter of course. In that
+case, rely on version control for the earlier text. The rule
 for camera-ready and submission sources does not change. A `%` that only ends a
 line to suppress a space is not a comment for these rules.
 

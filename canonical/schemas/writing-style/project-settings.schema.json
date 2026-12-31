@@ -5,6 +5,8 @@
   "type": "object",
   "required": ["schema_version", "project", "project_paths", "comment_policy", "comment_policy_source", "overrides", "updated"],
   "additionalProperties": false,
+  "if": {"properties": {"comment_policy": {"const": "no-comments"}}, "required": ["comment_policy"]},
+  "then": {"properties": {"comment_policy_source": {"const": "user"}}},
   "properties": {
     "schema_version": {"const": "writing-style.project-settings.v1"},
     "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
@@ -15,7 +17,7 @@
     },
     "comment_policy_source": {
       "enum": ["user", "default"],
-      "description": "user when the user answered the question asked before the first writing task; default when the user gave no answer and the default applies."
+      "description": "Use user for an explicit choice. Only preserve-in-drafts can be a default."
     },
     "overrides": {
       "type": "array",
