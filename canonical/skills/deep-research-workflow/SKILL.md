@@ -36,6 +36,9 @@ Use it when the user wants a deeper research pass than a normal quick synthesis 
 For any writing-producing output, load `writing-style-settings.md` before the
 write phase. For mathematical manuscripts, TCS reports, graph-theoretic drafts,
 formal-proof prose, or LaTeX output, also load `math-manuscript-style.md`.
+Before drafting LaTeX report prose, use the document's choice under
+“Strategy Choice for LaTeX Prose” in the general policy and link its
+`strategy_record_ref` in the run ledger. Ask for the strategy if still unset.
 Finalizable reports must record `style_profile_ref`, `policy_hash`,
 `active_overlays`, `active_requirement_ids`, and `style_applied` in the run
 ledger or final artifact metadata.

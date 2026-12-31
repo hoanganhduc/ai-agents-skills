@@ -8,6 +8,7 @@ source of truth for the draft.
 | Field | Value |
 |---|---|
 | Draft or section |  |
+| strategy_record_ref (when applicable) |  |
 | Audience |  |
 | Purpose |  |
 | Primary claim / contribution |  |

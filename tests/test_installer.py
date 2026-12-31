@@ -1071,12 +1071,30 @@ class ManifestTests(unittest.TestCase):
                 ("instruction-doc", "writing-style-settings"),
                 ("template", "draft-claim-ledger"),
                 ("template", "draft-revision-map"),
+                ("template", "latex-writing-strategy"),
                 ("template", "writing-review"),
             ],
         )
         self.assertEqual(
             artifact_dependency_skills(artifacts, manifests),
             {"cross-agent-delegation", "draft-writing"},
+        )
+
+    def test_latex_writing_strategy_is_a_standalone_writing_template(self) -> None:
+        manifests = load_manifests()
+        specs = manifests["artifacts"]["artifacts"]
+        template = "latex-writing-strategy"
+        self.assertEqual(
+            specs["template"][template]["supported_agents"],
+            specs["instruction-doc"]["writing-style-settings"]["supported_agents"],
+        )
+        self.assertEqual(artifact_dependency_skills([("template", template)], manifests), set())
+        self.assertEqual(
+            {
+                name for name, profile in manifests["artifacts"]["artifact_profiles"].items()
+                if f"template:{template}" in profile["artifacts"]
+            },
+            {"workflow-templates", "writing-workflow", "serious-research", "workflow-artifacts"},
         )
 
     def test_draft_writing_artifact_sources_render_from_expected_directories(self) -> None:
@@ -1319,10 +1337,95 @@ class PlanInstallVerifyTests(unittest.TestCase):
                 with self.subTest(target=target):
                     self.assertEqual(action["operation"], "upsert")
                     self.assertIn("writing-style-settings.md", action["content"])
+                    self.assertIn("Strategy Choice for LaTeX Prose", action["content"])
                     self.assertIn("math-manuscript-style.md", action["content"])
                     self.assertIn("graph-combinatorics-style.md", action["content"])
                     self.assertIn("mathscinet-zbmath-review-style.md", action["content"])
                     self.assertIn("do not apply them as code-writing rules", action["content"])
+
+    @NATIVE_WINDOWS_MUTATION_SKIP
+    def test_latex_writing_strategy_partial_installations(self) -> None:
+        manifests = load_manifests()
+        template = "latex-writing-strategy"
+        quick_reference = "<!-- latex-strategy-quick-reference:start -->"
+        writing_docs = ",".join(
+            f"instruction-doc:{name}"
+            for name in (
+                "writing-style-settings", "math-manuscript-style",
+                "graph-combinatorics-style", "mathscinet-zbmath-review-style",
+            )
+        )
+        # A skill installation can use the inline instructions without selecting
+        # an artifact. Conversely, selecting the standalone template has no
+        # backing skill, even when the caller requests all artifact dependencies.
+        cases = [
+            ("skill only", {"skill": "draft-writing"}, {"skill"}),
+            ("opt-in template", {"skill": "draft-writing", "with_recommended_templates": True}, {"skill", "template"}),
+            ("template only", {"no_skills": True, "artifact": f"template:{template}", "with_deps": True}, {"template"}),
+            ("docs only", {"no_skills": True, "artifacts": writing_docs}, {"policy"}),
+        ]
+        for label, selection, expected in cases:
+            with self.subTest(case=label), fake_root() as tmp:
+                root = Path(tmp)
+                create_agent_homes(root, "codex")
+                args = Args()
+                for key, value in selection.items():
+                    setattr(args, key, value)
+                skills, artifacts = resolve_install_selection(args, manifests)
+                target = target_for(root, "codex")
+                plan = build_plan(
+                    root, manifests, skills, [target], artifacts=artifacts,
+                    install_mode="copy", runtime_profile="none",
+                )
+                apply_plan(root, plan, dry_run=False)
+
+                skill_file = target.skills_dir / "draft-writing" / "SKILL.md"
+                template_file = target.target_dir_for("template") / f"{template}.md"
+                policy_file = target.target_dir_for("instruction-doc") / "writing-style-settings.md"
+                files = {"skill": skill_file, "template": template_file, "policy": policy_file}
+                self.assertEqual({name for name, path in files.items() if path.is_file()}, expected)
+                for installed_prose_route in (skill_file, policy_file):
+                    if installed_prose_route.is_file():
+                        self.assertIn(quick_reference, installed_prose_route.read_text(encoding="utf-8"))
+                if "policy" in expected:
+                    self.assertIn("Strategy Choice for LaTeX Prose", target.instructions_file.read_text(encoding="utf-8"))
+                if label == "template only":
+                    self.assertFalse(target.instructions_file.exists())
+                self.assertEqual(verify(root)["status"], "ok")
+
+    @NATIVE_WINDOWS_MUTATION_SKIP
+    def test_installed_policy_finds_latex_writing_strategy_on_supported_targets(self) -> None:
+        manifests = load_manifests()
+        specs = manifests["artifacts"]["artifacts"]
+        supported = set(specs["instruction-doc"]["writing-style-settings"]["supported_agents"])
+        agents = sorted(supported | {"codewhale", "copilot", "openclaw"})
+        with fake_root() as tmp:
+            root = Path(tmp)
+            create_agent_homes(root, *agents)
+            targets = detect_agents(root, agents)
+            self.assertEqual({target.name for target in targets}, set(agents))
+            args = Args()
+            args.artifact_profile = "writing-workflow"
+            args.no_skills = True
+            skills, artifacts = resolve_install_selection(args, manifests)
+            plan = build_plan(root, manifests, skills, targets, artifacts=artifacts, runtime_profile="none")
+            apply_plan(root, plan, dry_run=False)
+            for target in targets:
+                with self.subTest(target=target.name):
+                    if target.name in {"copilot", "openclaw"}:
+                        self.assertEqual(list(target.home.rglob("latex-writing-strategy.md")), [])
+                        continue
+                    policy = target.target_dir_for("instruction-doc") / "writing-style-settings.md"
+                    relative = "../templates/latex-writing-strategy.md"
+                    self.assertIn(relative, policy.read_text(encoding="utf-8"))
+                    worksheet = target.target_dir_for("template") / "latex-writing-strategy.md"
+                    self.assertTrue((policy.parent / relative).samefile(worksheet))
+                    self.assertEqual(
+                        worksheet.read_text(encoding="utf-8"),
+                        render_artifact_content(
+                            "template", "latex-writing-strategy", specs["template"]["latex-writing-strategy"], target.name
+                        ),
+                    )
 
     def test_writing_router_projects_unselected_existing_canonical_documents(self) -> None:
         manifests = load_manifests()

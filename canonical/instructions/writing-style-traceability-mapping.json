@@ -9,6 +9,12 @@
       "release_disposition": "satisfied"
     },
     {
+      "subject_type": "requirement",
+      "subject_id": "WS-GEN-0014",
+      "evidence_ref": "canonical/instructions/writing-style-settings.md",
+      "release_disposition": "satisfied"
+    },
+    {
       "subject_type": "overlay",
       "subject_id": "math-manuscript-style",
       "evidence_ref": "canonical/instructions/math-manuscript-style.md",
@@ -30,6 +36,12 @@
       "subject_type": "workflow",
       "subject_id": "writing-review",
       "evidence_ref": "canonical/templates/writing-review.md",
+      "release_disposition": "satisfied"
+    },
+    {
+      "subject_type": "workflow",
+      "subject_id": "latex-writing-strategy",
+      "evidence_ref": "canonical/templates/latex-writing-strategy.md",
       "release_disposition": "satisfied"
     },
     {

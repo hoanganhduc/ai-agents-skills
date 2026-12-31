@@ -140,6 +140,7 @@ class WritingStyleSystemTests(unittest.TestCase):
             row["id"]: row for row in policy["requirements"] + overlay_rows
         }
         ledger_ids = {row["edge_id"] for row in ledger["rows"]}
+        self.assertEqual(len(ledger_ids), len(ledger["rows"]), "duplicate migration ledger ID")
         matrix_ids = {row["id"] for row in matrix["requirements"]}
         acceptance_ids = {row["id"] for row in acceptance["criteria"]}
         rationale_ids = {row["id"] for row in matrix["non_mechanical_rationales"]}
@@ -320,6 +321,7 @@ class WritingStyleSystemTests(unittest.TestCase):
 
     def test_templates_preserve_shared_style_record_contract(self) -> None:
         for rel_path in (
+            "canonical/templates/latex-writing-strategy.md",
             "canonical/templates/draft-claim-ledger.md",
             "canonical/templates/draft-revision-map.md",
             "canonical/templates/writing-review.md",
@@ -330,6 +332,33 @@ class WritingStyleSystemTests(unittest.TestCase):
                 self.assertIn("style_profile_ref", text)
                 self.assertIn("active_requirement_ids", text)
                 self.assertIn("style_applied", text)
+
+    def test_partial_installs_share_the_policy_strategy_quick_reference(self) -> None:
+        start = "<!-- latex-strategy-quick-reference:start -->"
+        end = "<!-- latex-strategy-quick-reference:end -->"
+        blocks = []
+        for path in (INSTRUCTIONS / "writing-style-settings.md",
+                     REPO_ROOT / "canonical/skills/draft-writing/SKILL.md"):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path):
+                self.assertEqual(text.count(start), 1)
+                self.assertEqual(text.count(end), 1)
+                block = text.split(start)[1].split(end)[0].strip()
+                self.assertEqual(re.findall(r"^(\d+)\. ", block, re.MULTILINE), list("123456"))
+                self.assertEqual(text.count("Before handing over LaTeX prose"), 1)
+                normalized = " ".join(block.split())
+                for portable_detail in (
+                    "free-form answer", "document_ref", "writing/<doc-key>/strategy.md",
+                    "include that optional choice in the same question",
+                    "proceed without waiting for a comment preference",
+                    "inspect the actual source", "split any source line containing two complete prose sentences",
+                    "two fresh readers", "manifest of the actual source inputs",
+                    "PDF hash", "scope of the projection", "unchanged meaning **and** reading",
+                ):
+                    self.assertIn(portable_detail, normalized)
+                blocks.append(block)
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[0], blocks[1])
 
     def test_compatibility_instruction_docs_are_retired(self) -> None:
         for name in ("claim-preserving-writing.md", "language-style-rules.md"):

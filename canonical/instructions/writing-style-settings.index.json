@@ -1,8 +1,8 @@
 {
   "schema_version": "writing-style.policy-index.v1",
-  "policy_version": "2026-09-14",
+  "policy_version": "2026-12-30",
   "policy_ref": "canonical/instructions/writing-style-settings.md",
-  "content_hash": "sha256:a34d1ef51d5c801b754118d025bca5c715e13086aee00970491dabc270fa38f3",
+  "content_hash": "sha256:b77791e422e76337d04f9b5f20b956f8c13ee8116ebe4051fb0b351e9fa6635f",
   "requirements": [
     {
       "id": "WS-GEN-0001",
@@ -158,6 +158,18 @@
       "source_ledger_ids": ["ML-0185"],
       "test_ids": ["WS-T-0013"],
       "overlays": ["math-manuscript-style"],
+      "target_adapters": []
+    },
+    {
+      "id": "WS-GEN-0014",
+      "title": "Ask the author to choose a strategy for LaTeX prose and honor that choice through delivery",
+      "scope": "Workflows that author or substantively revise LaTeX prose, including reports, papers, chapters, and fragments",
+      "severity": "hard",
+      "tags": ["latex", "audience", "author-choice", "review", "revision"],
+      "markdown_anchor": "strategy-choice-for-latex-prose",
+      "source_ledger_ids": ["ML-0263"],
+      "test_ids": ["WS-T-0014"],
+      "overlays": [],
       "target_adapters": []
     }
   ]

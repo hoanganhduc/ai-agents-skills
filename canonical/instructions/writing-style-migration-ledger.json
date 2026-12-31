@@ -2113,6 +2113,17 @@
       "destination_docs": ["canonical/instructions/graph-combinatorics-style.md"],
       "disposition": "migrate",
       "reviewer_status": "approved"
+    },
+    {
+      "edge_id": "ML-0263",
+      "source_location": "User-approved LaTeX authoring and review strategy requirements, 2026-12-30",
+      "old_rule_text": "Ask the user when starting the first draft. They may choose another strategy. Provide a template and examples for comparison. Prior reviews may be reused for purely mechanical edits when content and the reading experience are verified unchanged.",
+      "normalized_rule_text": "Before drafting LaTeX prose, use the author's existing choice or ask what strategy they want. Keep comparator, scoped style and review choices, and execution authorization distinct. Use fresh readers when the selected process calls for them and record evidence before reusing a review.",
+      "classification_tags": ["latex", "author-choice", "evidence", "user-approved"],
+      "normative_requirement_ids": ["WS-GEN-0014"],
+      "destination_docs": ["canonical/instructions/writing-style-settings.md", "canonical/skills/draft-writing/SKILL.md", "canonical/templates/latex-writing-strategy.md", "canonical/templates/writing-review.md"],
+      "disposition": "migrate",
+      "reviewer_status": "approved"
     }
   ]
 }

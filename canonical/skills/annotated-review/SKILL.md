@@ -112,6 +112,9 @@ Shared runner:
   `zotero` -> `calibre` -> online fallback.
 - Do not use this skill for review-only requests; reserve it for requests that
   explicitly mention both annotate/annotation and review.
+- When the agent authors LaTeX prose for delivery, apply “Strategy Choice for
+  LaTeX Prose” to that prose. Reading the supplied paper or inserting existing
+  findings in a copy preserves the review workflow and the author's choices.
 - Before producing review prose or a stored note, load
   `writing-style-settings.md` and record the active style profile. For
   mathematical, TCS, graph-theoretic, Lean, or LaTeX manuscripts, also load

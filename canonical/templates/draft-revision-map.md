@@ -8,6 +8,7 @@ silently change the claim layer.
 | Field | Value |
 |---|---|
 | Original draft |  |
+| strategy_record_ref (when applicable) |  |
 | Revised draft |  |
 | Claim ledger |  |
 | Revision goal |  |

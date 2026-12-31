@@ -1483,6 +1483,16 @@
       "mechanical_status": "reviewed-non-mechanical"
     },
     {
+      "id": "WS-GEN-0014",
+      "source_location": "User-approved LaTeX authoring and review strategy requirements, 2026-12-30",
+      "scope": "Workflows that author or substantively revise LaTeX prose, including reports, papers, chapters, and fragments",
+      "canonical_destination": "canonical/instructions/writing-style-settings.md",
+      "workflows": ["draft-writing", "deep-research-workflow", "prose", "research-briefing", "research-report-reviewer", "research-verification-gate", "source-grounded-decisions", "source-research", "annotated-review", "paper-review", "agent-group-discuss", "autonomous-research-loop", "research-digest-wrapper", "rss-news-digest", "submission-venue-selector"],
+      "targets": ["codex", "claude", "deepseek", "opencode", "antigravity", "grok", "kimi", "chatgpt-local-coder"],
+      "test_ids": ["WS-T-0014"],
+      "mechanical_status": "reviewed-non-mechanical"
+    },
+    {
       "id": "WS-MATH-0092",
       "source_location": "user requirement and retired compatibility-source audit",
       "scope": "math manuscripts",
@@ -1923,6 +1933,13 @@
       "reason": "Determining whether context supplies an assumption, whether a proposed assumption merely rescues a claim, and whether an issue is a proof gap or false theorem requires exact-version mathematical review.",
       "reviewer": "writing-style-policy",
       "date": "2026-09-14"
+    },
+    {
+      "id": "WSR-0021",
+      "requirement_id": "WS-GEN-0014",
+      "reason": "A diff and rendered pages can locate changed passages. Deciding whether the meaning, prerequisites, and order in which the audience can understand them remain equivalent requires a contextual reading.",
+      "reviewer": "writing-style-policy",
+      "date": "2026-12-30"
     }
   ]
 }

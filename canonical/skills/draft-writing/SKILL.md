@@ -53,6 +53,84 @@ If `mathscinet-zbmath-review-style.md` is unavailable in the current install,
 disclose the missing style guidance and do not claim service-format compliance.
 Do not reconstruct it from memory.
 
+## Strategy Choice for LaTeX Prose
+
+<!-- latex-strategy-quick-reference:start -->
+Before writing a first draft or making a substantive revision of LaTeX prose,
+look for the user's current choice for this document and section. This applies
+to reports, papers, chapters and fragments, including prose authored inside
+another workflow. A task limited to reading, reviewing an existing document,
+copying, compiling or a verified mechanical correction uses its existing route.
+Continue to apply the general, LaTeX, domain, personal, project and venue rules
+in scope, and disclose any required instruction you could not check.
+
+1. Use an explicit choice immediately. Otherwise ask once before drafting, for example
+   “How would you like to write this document? If you have a model text, what
+   would you like to learn from it?” Keep the question open through the final
+   message. A free-form answer must be welcome. If you offer examples, explicitly
+   invite another or a combined approach. A yes/no prompt or a menu without that
+   invitation fails this intake. Ask only for what is missing. A reference alone
+   supplies a comparator. “Follow its structure” supplies a strategy and
+   an aspect. “Write normally” is a complete choice. “Choose and write” lets
+   you choose, record a brief reason and proceed. “Suggest options” calls for
+   suggestions and a wait for the user's decision. While waiting, inspect the
+   sources and audience. Accept custom or combined methods.
+   If a working draft also lacks a project preference for LaTeX comments,
+   include that optional choice in the same question. Preserve superseded
+   source as comments by default. Once the strategy is clear, proceed
+   without waiting for a comment preference.
+2. Use one private strategy record per document. Its `document_ref` is the
+   workflow's stable artifact ID, otherwise the project/workspace identity and
+   project-relative main file path. Includes inherit their master's choice.
+   Record the revision, audience, prior knowledge, purpose, writing strategy,
+   optional comparator and aspect, review choice, section overrides and any
+   execution approval reference. In an authorized private work area use
+   `writing/<doc-key>/strategy.md`, with the lowercase hex SHA-256 of UTF-8
+   `document_ref` as `<doc-key>`. Otherwise keep the record in session context.
+   Apply the current user instruction first, then the matching section override,
+   then the document choice. An unspecified review choice retains the usual
+   workflow checks. Ask only for information you cannot recover.
+3. For any review that opens a session or transfers data, respect the approved
+   plan for who may receive what in each phase, allowed substitutes, budget
+   and repeat conditions. Obtain missing authorization before acting. Reuse an
+   existing approval only within its scope. Silence grants none. On revocation,
+   stop pending work as possible and report actual transfers and results.
+4. If the user selects iterative reader review, each substantive delivery gets
+   two fresh readers, independent of the writer, each other and earlier
+   revisions. Use an authorized host mechanism. Give both the same approved
+   version in reading order with its figures and tables. For every such
+   review, bind it to a manifest of the actual source inputs (including local
+   styles, bibliography and figures), their hashes, build recipe/engine, PDF
+   hash and the hash and scope of the projection the readers receive. If a
+   needed input, build or reader is missing, record the affected coverage as
+   incomplete. Save both uncoached retellings, applications and quoted points
+   of uncertainty before giving the first listed reader the authorized sources
+   to check claims. The parent resolves findings against evidence. Repair material issues and repeat on
+   the new candidate. Stop when the reading goals and required checks pass
+   and the remaining suggestions have reasoned dispositions.
+5. Check reuse first. A completed review may carry forward only when a diff
+   of all relevant inputs and a comparison of the old and new builds show
+   unchanged meaning **and** reading experience, including math, references,
+   figures and captions. Record versions, evidence and coverage. A typo can
+   qualify after inspection. If layout alters reading, reread the affected
+   passage with its context, or the full delivery if the effect cannot be
+   bounded. Changed meaning or uncertain equivalence requires the selected
+   material-review procedure. Without a valid earlier review there is nothing
+   to inherit. Report missing builds, permission or readers and use the native
+   partial, blocked or failed outcome as applicable. Never count an interrupted
+   reading as a verdict.
+6. Before handing over LaTeX prose, inspect the actual source against the
+   applicable writing and LaTeX rules, including in a custom or ordinary
+   strategy. In particular, split any source line containing two complete prose
+   sentences at their sentence boundary. Check the revised lines and affected
+   output before recording style compliance.
+<!-- latex-strategy-quick-reference:end -->
+
+Use the installed `latex-writing-strategy.md` for the blank form and worked
+proof/report comparisons. The quick reference also works in a skill-only
+installation. Follow any selected review's existing rules and report missing
+overlays or capabilities.
+
 ## Core Workflow
 
 1. Define the writing scope and audience.

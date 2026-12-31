@@ -73,6 +73,13 @@ Include:
 - `Next step` — deliver now or fix specific gaps first
 - `Style` — `style_profile_ref`, `policy_hash`, active overlays,
   `active_requirement_ids`, and whether `style_applied` is supported
+- For authored LaTeX prose, use `strategy_record_ref` to identify the applicable
+  choice and its scope. Check which reviews that choice or the native workflow
+  required. Bind completed reviews to the delivered revision and record the
+  old/new build comparison for any reused coverage. Distinguish an optional
+  review that was never selected from a selected review that did not finish.
+  An incomplete required check blocks `READY`; retain completed work and
+  report the gap when the user requests a working draft.
 - `Formal status` (when formal claims appear) —
   - `opengauss_run`: completed | failed | not_used
   - `lean_check_status` / placeholder / trust-base from strict gate, or, for a

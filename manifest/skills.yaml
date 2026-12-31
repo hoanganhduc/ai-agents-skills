@@ -446,7 +446,7 @@
       ]
     },
     "research-verification-gate": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "description": "Final evidence, date, and gap check before delivery.",
       "profiles": [
         "research-core",
@@ -487,6 +487,9 @@
       "optional_capabilities": [
         "claim-ledger",
         "revision-delta-audit"
+      ],
+      "recommended_templates": [
+        "latex-writing-strategy"
       ],
       "verification": [
         "file-exists",

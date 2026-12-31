@@ -32,6 +32,7 @@ native terms.
 | Revision map |  |  | `restricted` |
 | Citation evidence |  |  |  |
 | Style record |  |  | `restricted` |
+| strategy_record_ref (when applicable) |  |  | `restricted` |
 
 Use inert refs rather than raw paths, chat, reviewer correspondence, or source
 text. Manuscripts and review artifacts default to `sensitivity: restricted`.
@@ -54,6 +55,12 @@ authorized excerpt or summary.
 Packet values do not prove this record. The parent independently recomputes the
 policy hash and validates the active requirement IDs before accepting a
 recommendation.
+
+## First Reading And Evidence Check
+
+For an author-selected iterative LaTeX review, use the [reader workflow](latex-writing-strategy.md#optional-iterative-reader-workflow) when installed. First give two fresh readers the same authorized build or excerpt with its figures and tables. Save both accounts of what they understood, their applications, and any points of uncertainty before releasing claim ledgers, revision maps, evidence, answer keys, or the other reader's findings. The optional V1 handoff below applies to the subsequent source check. A comment about readability can guide a repair. Evidence from the source determines whether the underlying claim holds.
+
+For the selected LaTeX review, record the source and build revisions, the exact reviewed projection and its scope. Previously completed reviews may be reused for a verified mechanical change when a diff of the inputs and a rendered comparison establish unchanged meaning and reading. For a layout change that affects reading, revalidate the affected passage and its neighbours, or the full delivery scope if the impact cannot be bounded. Treat uncertain equivalence or a change to meaning or evidentiary support as material. A missing prior review supplies no reusable findings.
 
 ## Optional V1 Review Handoff
 
@@ -153,10 +160,11 @@ After applying accepted recommendations:
 2. remove or obtain explicit acceptance for unsupported additions;
 3. rerun the selected review in a fresh context on every material repair:
    neither the writer nor the earlier reviewer session re-reviews it. Give the
-   new reviewer the inputs a V1 handoff carries (the minimized revised draft,
-   the frozen claim ledger, the revision map, the citation evidence and the
-   style record) but not the earlier transcript; it confirms the disposition of
-   each original finding and reviews the repair for new problems. Resuming the
+   new reviewer the minimized revised draft. For an iterative LaTeX review,
+   save both unaided readings before the source-check phase. In a V1 evidence
+   handoff, provide the authorized claim ledger, revision map, citation
+   evidence and style record. Withhold the earlier transcript. Verify the disposition of
+   each original finding and check the repair for new problems. Resuming the
    earlier reviewer is continuity, not a new assessment. Ask before starting a
    new agent for this unless the user already asked for one; if no fresh
    context is available, say so and ask the user rather than re-reviewing in
