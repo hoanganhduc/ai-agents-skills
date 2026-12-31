@@ -1011,7 +1011,7 @@ class ManifestTests(unittest.TestCase):
         args = Args()
         args.profile = "writing-workflow"
         selected = resolve_skills(args, manifests)
-        self.assertEqual(selected, ["draft-writing", "scope-consent", "scope-consent-runtime"])
+        self.assertEqual(selected, ["draft-writing", "scope-consent", "scope-consent-runtime", "writing-gate-runtime"])
 
     def test_review_skills_disclose_when_optional_review_overlay_is_not_installed(self) -> None:
         manifests = load_manifests()
@@ -3562,7 +3562,7 @@ class PlanInstallVerifyTests(unittest.TestCase):
 
             self.assertEqual(
                 sorted(action["skill"] for action in file_actions),
-                ["draft-writing", "scope-consent", "scope-consent-runtime"],
+                ["draft-writing", "scope-consent", "scope-consent-runtime", "writing-gate-runtime"],
             )
             by_skill = {action["skill"]: action for action in file_actions}
             for action in file_actions:
@@ -3572,9 +3572,10 @@ class PlanInstallVerifyTests(unittest.TestCase):
             self.assertEqual(by_skill["scope-consent"]["operation"], "create")
             # scope-consent-runtime is runtime-backed, and OpenClaw blocks
             # runtime-backed skills until neutral runtime evidence exists.
-            runtime_skill = by_skill["scope-consent-runtime"]
-            self.assertEqual((runtime_skill["operation"], runtime_skill["classification"]), ("skip", "blocked"))
-            self.assertEqual(runtime_skill["reason"], "OpenClaw runtime-backed skills require neutral runtime evidence")
+            for runtime_name in ("scope-consent-runtime", "writing-gate-runtime"):
+                runtime_skill = by_skill[runtime_name]
+                self.assertEqual((runtime_skill["operation"], runtime_skill["classification"]), ("skip", "blocked"))
+                self.assertEqual(runtime_skill["reason"], "OpenClaw runtime-backed skills require neutral runtime evidence")
             self.assertFalse(block_actions)
 
             apply_plan(root, plan, dry_run=False)
@@ -8849,6 +8850,7 @@ class CopilotTargetTests(unittest.TestCase):
                     root / ".copilot" / "skills" / "draft-writing" / "SKILL.md",
                     root / ".copilot" / "skills" / "scope-consent" / "SKILL.md",
                     root / ".copilot" / "skills" / "scope-consent-runtime" / "SKILL.md",
+                    root / ".copilot" / "skills" / "writing-gate-runtime" / "SKILL.md",
                 ],
             )
             self.assertTrue(all(action["agent"] == "copilot" for action in skill_actions))

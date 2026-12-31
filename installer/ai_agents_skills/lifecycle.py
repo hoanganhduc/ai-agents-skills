@@ -1185,9 +1185,15 @@ def mark_created_settings_file_groups(records: list[dict[str, Any]]) -> None:
     the merges are removed one at a time.  When the one that created the file
     is removed first, the last removal finds the file empty without knowing the
     installer made it, and leaves the empty file behind.  Marking the whole
-    group lets whichever removal empties the file delete it.  Only a file that
-    holds a scope-consent merge is marked: that merge is what makes a settings
-    file shared, and the records of a file without one are left as they were.
+    group lets whichever removal empties the file delete it.  A file is marked
+    when it holds a scope-consent merge or more than one merge: either makes the
+    settings file shared, and the records of a file with a single other merge
+    are left as they were.
+
+    The same holds for the ``hooks`` object: only the first hook merge into a
+    file records that it created that object, and the hook records are removed
+    in the order they were applied.  So the fact is shared across every hook
+    record of the file, and the removal that leaves the object empty deletes it.
     """
     grouped: dict[str, list[dict[str, Any]]] = {}
     for record in records:
@@ -1199,11 +1205,27 @@ def mark_created_settings_file_groups(records: list[dict[str, Any]]) -> None:
             key = os.path.normcase(os.path.abspath(record["artifact"]))
             grouped.setdefault(key, []).append(record)
     for group in grouped.values():
-        if not any(item.get("skill") == SCOPE_CONSENT_SKILL for item in group):
+        hook_records = [item for item in group if item.get("artifact_type") == "settings-hook-merge"]
+        if any(hook_record_created_hooks_object(item) for item in hook_records):
+            for item in hook_records:
+                origin = item.get("uninstall")
+                if isinstance(origin, dict):
+                    created = origin.get("created_containers")
+                    created = dict(created) if isinstance(created, dict) else {}
+                    created["hooks"] = True
+                    origin["created_containers"] = created
+        shared = len(group) > 1 or any(item.get("skill") == SCOPE_CONSENT_SKILL for item in group)
+        if not shared:
             continue
         if any(settings_file_was_created_by_installer(item) for item in group):
             for item in group:
                 item["delete_settings_file_if_empty"] = True
+
+
+def hook_record_created_hooks_object(record: dict[str, Any]) -> bool:
+    origin = record.get("uninstall")
+    created = origin.get("created_containers") if isinstance(origin, dict) else None
+    return isinstance(created, dict) and created.get("hooks") is True
 
 
 def settings_file_was_created_by_installer(record: dict[str, Any]) -> bool:

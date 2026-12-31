@@ -710,7 +710,7 @@ class OwnedStringStateTests(unittest.TestCase):
     def test_the_merge_mechanism_is_declared(self) -> None:
         self.assertIn("json-list-merge", MECHANISMS)
 
-    def test_only_a_settings_file_with_a_scope_consent_merge_shares_its_created_fact(self) -> None:
+    def test_only_a_shared_settings_file_shares_its_created_fact(self) -> None:
         def records(*skills: str) -> list[dict]:
             return [
                 {
@@ -722,15 +722,20 @@ class OwnedStringStateTests(unittest.TestCase):
                 for index, skill in enumerate(skills)
             ]
 
-        # Without a scope-consent merge the records stay exactly as they were.
-        unrelated = records("autonomous-research-loop-runtime", "other-skill")
-        before = json.loads(json.dumps(unrelated))
-        mark_created_settings_file_groups(unrelated)
-        self.assertEqual(unrelated, before)
+        # A single merge that is not scope-consent leaves its record exactly as it was.
+        alone = records("autonomous-research-loop-runtime")
+        before = json.loads(json.dumps(alone))
+        mark_created_settings_file_groups(alone)
+        self.assertEqual(alone, before)
 
-        shared = records("autonomous-research-loop-runtime", "scope-consent")
-        mark_created_settings_file_groups(shared)
-        self.assertEqual([item.get("delete_settings_file_if_empty") for item in shared], [True, True])
+        # A scope-consent merge, or more than one merge, makes the file shared.
+        for skills in (
+            ("autonomous-research-loop-runtime", "scope-consent"),
+            ("autonomous-research-loop-runtime", "writing-gate-runtime"),
+        ):
+            shared = records(*skills)
+            mark_created_settings_file_groups(shared)
+            self.assertEqual([item.get("delete_settings_file_if_empty") for item in shared], [True, True], skills)
 
 
 if __name__ == "__main__":

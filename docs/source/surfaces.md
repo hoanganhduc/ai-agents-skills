@@ -2,7 +2,7 @@
 
 Support claims are intentionally separate from skill selection. This generated page separates install eligibility from support claims. `supported_agents` in `manifest/skills.yaml` and `manifest/artifacts.yaml` is selection eligibility; the rows below state how each target surface is rendered, whether it is supported, degraded, blocked, manual, or unsupported, and what code or policy backs that claim. Do not infer runtime support from `supported_agents` alone.
 
-The current manifest contains 67 installable skills; the matrix below describes the target/surface support contract that those generated skill and artifact plans use.
+The current manifest contains 68 installable skills; the matrix below describes the target/surface support contract that those generated skill and artifact plans use.
 
 OpenClaw source/import evidence and OpenClaw install-target behavior are separate. Source/import evidence never authorizes real `.openclaw` writes; current OpenClaw install-target behavior remains fake-root scoped.
 
@@ -41,7 +41,7 @@ OpenClaw source/import evidence and OpenClaw install-target behavior are separat
 | `antigravity` | `settings-file` | `supported` | `settings-file` | sparse Antigravity settings JSON | `official-docs` | A no-op settings.json scaffold is managed under ~/.gemini/antigravity-cli/settings.json when Antigravity artifacts are installed, except where the scope-consent ask strings own that file. |
 | `antigravity` | `mcp-config` | `supported` | `mcp-config` | plugin-scoped Antigravity MCP config | `official-docs` | A no-op mcp_config.json scaffold with an empty mcpServers map is installed inside the managed Antigravity plugin. |
 | `antigravity` | `hook-config` | `supported` | `hook-config` | plugin-scoped Antigravity hooks config | `official-docs` | A no-op hooks.json scaffold is installed inside the managed Antigravity plugin. |
-| `claude` | `settings-json-merge` | `supported` | `json-merge` | managed Stop-hook entry merged into ~/.claude/settings.json | `planner` | When the autonomous-research-loop runtime is installed, one managed hooks.Stop entry (tagged _managedBy/_id) is idempotently merged into the user's settings.json and removed on uninstall; user-authored hooks are preserved. |
+| `claude` | `settings-json-merge` | `supported` | `json-merge` | managed hook entries merged into ~/.claude/settings.json | `planner` | When the autonomous-research-loop runtime is installed, one managed hooks.Stop entry (tagged _managedBy/_id) is idempotently merged into the user's settings.json and removed on uninstall; user-authored hooks are preserved. When the writing-gate runtime is selected on Linux, macOS or WSL, three more managed entries are merged the same way: hooks.PreToolUse for Write\|Edit\|MultiEdit, hooks.PostToolUse for Read\|Write\|Edit\|MultiEdit and hooks.SessionStart for compact. |
 | `grok` | `skill-file` | `supported` | `copy` | Grok-native directory-layout SKILL.md file with copied support files | `official-docs` | Auto mode writes ~/.grok/skills/<skill>/SKILL.md with the full canonical body, matching the documented Grok skills layout (08-skills.md). |
 | `grok` | `entrypoint-alias` | `supported` | `native-command` | Grok command markdown file | `official-docs` | Entry-point aliases render as native Grok command files under ~/.grok/commands/. |
 | `grok` | `runtime-file` | `supported` | `runtime-copy` | root-scoped managed runtime helpers | `runtime-manifest` | Runtime files use the neutral shared ai-agents-skills runtime root, not a Codex-specific runtime path. |

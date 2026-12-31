@@ -337,7 +337,8 @@ def preflight_action(root: Path, action: dict[str, Any]) -> None:
     if action["kind"] in {"file", "managed-block", "managed-file-remove", "json-merge", "json-setting-merge", "toml-merge"}:
         if path.exists() and path.is_dir() and not path.is_symlink():
             raise ValueError(f"refusing to write managed file over directory: {path}")
-    if action["kind"] in {"json-merge", "json-setting-merge"} and path.is_symlink():
+    # A skipped merge never opens its file, like the list and TOML merges below.
+    if action["kind"] in {"json-merge", "json-setting-merge"} and action.get("operation") != "skip" and path.is_symlink():
         raise ValueError(f"refusing to merge into symlinked settings file: {path}")
     # A skipped list merge never opens its file, so it must not abort the plan:
     # the planner reports a symlinked or unreadable settings file as a skip with

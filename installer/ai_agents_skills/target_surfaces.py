@@ -378,9 +378,9 @@ TARGET_SURFACES: tuple[TargetSurface, ...] = (
         "settings-json-merge",
         "supported",
         "json-merge",
-        "managed Stop-hook entry merged into ~/.claude/settings.json",
+        "managed hook entries merged into ~/.claude/settings.json",
         "planner",
-        "When the autonomous-research-loop runtime is installed, one managed hooks.Stop entry (tagged _managedBy/_id) is idempotently merged into the user's settings.json and removed on uninstall; user-authored hooks are preserved.",
+        "When the autonomous-research-loop runtime is installed, one managed hooks.Stop entry (tagged _managedBy/_id) is idempotently merged into the user's settings.json and removed on uninstall; user-authored hooks are preserved. When the writing-gate runtime is selected on Linux, macOS or WSL, three more managed entries are merged the same way: hooks.PreToolUse for Write|Edit|MultiEdit, hooks.PostToolUse for Read|Write|Edit|MultiEdit and hooks.SessionStart for compact.",
     ),
     TargetSurface(
         "grok",

@@ -243,7 +243,7 @@ class WritingStyleSystemTests(unittest.TestCase):
         example = {
             "schema_version": "writing-style.project-settings.v1",
             "project": "example-paper",
-            "project_paths": ["/home/user/papers/example"],
+            "project_paths": ["/work/papers/example"],
             "comment_policy": "no-comments",
             "comment_policy_source": "user",
             "overrides": [
