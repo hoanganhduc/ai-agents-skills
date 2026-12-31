@@ -3,7 +3,7 @@
   "overlay_version": "2026-09-13",
   "overlay_ref": "canonical/instructions/graph-combinatorics-style.md",
   "base_policy_ref": "canonical/instructions/math-manuscript-style.md",
-  "content_hash": "sha256:dcfaa8cc4551b5fbfaa00fc2839fae4759b5c776b709b108fee07e0fec5cba5a",
+  "content_hash": "sha256:2d61dae6182d4ccf4dc502a3317fa3de53199842f367ea6dcdda6662c89eb239",
   "requirements": [
     {
       "id": "WS-GRAPH-0001",
@@ -22,7 +22,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "objects-and-their-sets",
-      "source_ledger_ids": ["ML-0045"],
+      "source_ledger_ids": ["ML-0045", "ML-0241"],
       "test_ids": ["WS-T-0202"]
     },
     {
@@ -32,7 +32,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "objects-and-their-sets",
-      "source_ledger_ids": ["ML-0046"],
+      "source_ledger_ids": ["ML-0046", "ML-0247"],
       "test_ids": ["WS-T-0203"]
     },
     {
@@ -102,7 +102,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "naming-structures",
-      "source_ledger_ids": ["ML-0053"],
+      "source_ledger_ids": ["ML-0053", "ML-0249"],
       "test_ids": ["WS-T-0210"]
     },
     {
@@ -182,7 +182,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "paths-and-deletion",
-      "source_ledger_ids": ["ML-0061"],
+      "source_ledger_ids": ["ML-0061", "ML-0243", "ML-0244"],
       "test_ids": ["WS-T-0218"]
     },
     {
@@ -282,7 +282,7 @@
       "severity": "soft",
       "relationship_to_general": "additive",
       "markdown_anchor": "set-and-sequence-notation",
-      "source_ledger_ids": ["ML-0071"],
+      "source_ledger_ids": ["ML-0071", "ML-0250"],
       "test_ids": ["WS-T-0228"]
     },
     {
@@ -302,7 +302,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "definitions-and-statements",
-      "source_ledger_ids": ["ML-0073"],
+      "source_ledger_ids": ["ML-0073", "ML-0242"],
       "test_ids": ["WS-T-0230"]
     },
     {
@@ -452,7 +452,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "activation",
-      "source_ledger_ids": ["ML-0151"],
+      "source_ledger_ids": ["ML-0151", "ML-0239"],
       "test_ids": ["WS-T-0245"]
     },
     {
@@ -462,7 +462,7 @@
       "severity": "hard",
       "relationship_to_general": "additive",
       "markdown_anchor": "operators-are-not-numbers",
-      "source_ledger_ids": ["ML-0192"],
+      "source_ledger_ids": ["ML-0192", "ML-0205"],
       "test_ids": ["WS-T-0246"]
     }
   ]

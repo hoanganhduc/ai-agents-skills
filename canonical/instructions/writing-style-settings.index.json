@@ -2,7 +2,7 @@
   "schema_version": "writing-style.policy-index.v1",
   "policy_version": "2026-12-30",
   "policy_ref": "canonical/instructions/writing-style-settings.md",
-  "content_hash": "sha256:b77791e422e76337d04f9b5f20b956f8c13ee8116ebe4051fb0b351e9fa6635f",
+  "content_hash": "sha256:ff51421f33b1d33f88b44afa4f0cc37c6efd1f607b8584f47cdee088c7ae6202",
   "requirements": [
     {
       "id": "WS-GEN-0001",
@@ -11,7 +11,7 @@
       "severity": "hard",
       "tags": ["context", "drafting", "format"],
       "markdown_anchor": "context-to-inspect",
-      "source_ledger_ids": ["ML-0001"],
+      "source_ledger_ids": ["ML-0001", "ML-0193"],
       "test_ids": ["WS-T-0001"],
       "overlays": [],
       "target_adapters": []
@@ -35,7 +35,7 @@
       "severity": "soft",
       "tags": ["clarity", "terminology"],
       "markdown_anchor": "sentence-level-defaults",
-      "source_ledger_ids": ["ML-0003"],
+      "source_ledger_ids": ["ML-0003", "ML-0213", "ML-0216", "ML-0217", "ML-0219", "ML-0240", "ML-0254", "ML-0259"],
       "test_ids": ["WS-T-0003"],
       "overlays": ["math-manuscript-style"],
       "target_adapters": []
@@ -95,7 +95,7 @@
       "severity": "hard",
       "tags": ["clarity", "sentence-openings", "research-paper"],
       "markdown_anchor": "research-paper-sentence-openings",
-      "source_ledger_ids": ["ML-0016"],
+      "source_ledger_ids": ["ML-0016", "ML-0207"],
       "test_ids": ["WS-T-0008"],
       "overlays": ["math-manuscript-style"],
       "target_adapters": []

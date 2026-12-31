@@ -2086,6 +2086,11 @@ class PlanInstallVerifyTests(unittest.TestCase):
                     )
                     for _, name in writing_docs
                 }
+                expected.add((
+                    "instruction-doc:writing-style-settings",
+                    str(target.target_dir_for("instruction-doc") / "project-settings.schema.json"),
+                    "create",
+                ))
                 if agent in router_targets:
                     expected.add(
                         (
@@ -3790,7 +3795,10 @@ class PlanInstallVerifyTests(unittest.TestCase):
                 for action in plan["actions"]
                 if action.get("artifact_type") == "instruction-doc"
             ]
-            self.assertEqual(len(actions), 4)
+            self.assertCountEqual(
+                [Path(action["path"]).name for action in actions],
+                [f"{slug}.md" for _, slug in artifacts] + ["project-settings.schema.json"],
+            )
             self.assertTrue(all(action["operation"] == "create" for action in actions))
             self.assertTrue(
                 all(
@@ -5317,6 +5325,93 @@ class PlanInstallVerifyTests(unittest.TestCase):
             self.assertTrue(claude_persona.read_text(encoding="utf-8").lstrip().startswith("---"))
             self.assertIn("reference document", deepseek_persona.read_text(encoding="utf-8"))
             self.assertEqual(verify(root)["status"], "ok")
+
+    @NATIVE_WINDOWS_MUTATION_SKIP
+    def test_project_schema_follows_the_policy_through_install_and_removal(self) -> None:
+        manifests = load_manifests()
+        policy_id = "instruction-doc:writing-style-settings"
+        schema = REPO_ROOT / "canonical/schemas/writing-style/project-settings.schema.json"
+        with fake_root() as tmp:
+            root = Path(tmp)
+            create_agent_homes(root, "codex", "claude", "antigravity")
+            targets = detect_agents(root, ["codex", "claude", "antigravity"])
+
+            def plan():
+                return build_plan(root, manifests, [], targets, install_mode="copy",
+                                  artifacts=[("instruction-doc", "writing-style-settings")],
+                                  runtime_profile="none")
+
+            result = apply_plan(root, plan(), dry_run=False)
+            paths = [target.target_dir_for("instruction-doc") / schema.name for target in targets]
+            for path in paths:
+                self.assertEqual(path.read_text(encoding="utf-8"), schema.read_text(encoding="utf-8"))
+            self.assertEqual(verify(root)["status"], "ok")
+            self.assertTrue(all(action["operation"] == "noop" for action in plan()["actions"]
+                                if action.get("artifact_id") == policy_id))
+            rollback(root, run_id=result["run_id"], artifacts={policy_id}, dry_run=False)
+            self.assertFalse(any(path.exists() for path in paths))
+            apply_plan(root, plan(), dry_run=False)
+            uninstall(root, artifacts={policy_id}, dry_run=False)
+            self.assertFalse(any(path.exists() for path in paths))
+
+    @NATIVE_WINDOWS_MUTATION_SKIP
+    def test_schema_only_repair_refreshes_the_managed_writing_router(self) -> None:
+        from installer.ai_agents_skills.planner import WRITING_DOCS
+
+        with fake_root() as tmp:
+            root = Path(tmp)
+            create_agent_homes(root, "codex")
+            targets = detect_agents(root, ["codex"])
+            manifests = load_manifests()
+            docs = [("instruction-doc", name) for name in WRITING_DOCS]
+            apply_plan(root, build_plan(root, manifests, [], targets, artifacts=docs,
+                                        runtime_profile="none"), dry_run=False)
+            path = targets[0].target_dir_for("instruction-doc") / "project-settings.schema.json"
+            path.unlink()
+            plan = build_plan(root, manifests, [], targets, artifacts=docs, runtime_profile="none")
+            mutations = [(a.get("artifact_id"), a["operation"]) for a in plan["actions"]
+                         if a["operation"] != "noop"]
+            self.assertEqual(mutations, [
+                ("instruction-block:writing-instructions", "remove-managed-block"),
+                ("instruction-doc:writing-style-settings", "create"),
+                ("instruction-block:writing-instructions", "upsert"),
+            ])
+            apply_plan(root, plan, dry_run=False)
+            self.assertTrue(path.is_file())
+            self.assertEqual(verify(root)["status"], "ok")
+
+    def test_adopting_a_local_policy_does_not_add_a_schema(self) -> None:
+        with fake_root() as tmp:
+            root = Path(tmp)
+            create_agent_homes(root, "codex")
+            target = target_for(root, "codex")
+            folder = target.target_dir_for("instruction-doc")
+            folder.mkdir(parents=True, exist_ok=True)
+            policy = folder / "writing-style-settings.md"
+            policy.write_text("Local policy\n", encoding="utf-8")
+            plan = build_plan(root, load_manifests(), [], [target], adopt=True,
+                              artifacts=[("instruction-doc", "writing-style-settings")],
+                              runtime_profile="none")
+            self.assertEqual([(a["operation"], a["path"]) for a in plan["actions"]], [("adopt", str(policy))])
+
+    @NATIVE_WINDOWS_MUTATION_SKIP
+    def test_local_project_schema_conflict_blocks_only_its_policy(self) -> None:
+        with fake_root() as tmp:
+            root = Path(tmp)
+            create_agent_homes(root, "codex", "claude")
+            folder = target_for(root, "codex").target_dir_for("instruction-doc")
+            folder.mkdir(parents=True, exist_ok=True)
+            schema = folder / "project-settings.schema.json"
+            local = '{"description": "Managed by ai-agents-skills is only text in JSON"}'
+            schema.write_text(local, encoding="utf-8")
+            plan = build_plan(root, load_manifests(), [], detect_agents(root, ["codex", "claude"]),
+                              artifacts=[("instruction-doc", "writing-style-settings")],
+                              runtime_profile="none")
+            apply_plan(root, plan, dry_run=False)
+            self.assertEqual(schema.read_text(encoding="utf-8"), local)
+            self.assertFalse((folder / "writing-style-settings.md").exists())
+            self.assertTrue((root / ".claude/instructions/writing-style-settings.md").is_file())
+            self.assertTrue((root / ".claude/instructions" / schema.name).is_file())
 
     @NATIVE_WINDOWS_MUTATION_SKIP
     def test_writing_workflow_profile_installs_skill_templates_and_instruction_docs(self) -> None:

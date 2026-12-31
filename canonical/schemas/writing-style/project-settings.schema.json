@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Writing project settings record",
+  "description": "Per-project changes to the writing-style defaults, kept outside the manuscript repository; see Project Settings in writing-style-settings.md.",
+  "type": "object",
+  "required": ["schema_version", "project", "project_paths", "comment_policy", "comment_policy_source", "overrides", "updated"],
+  "additionalProperties": false,
+  "if": {"properties": {"comment_policy": {"const": "no-comments"}}, "required": ["comment_policy"]},
+  "then": {"properties": {"comment_policy_source": {"const": "user"}}},
+  "properties": {
+    "schema_version": {"const": "writing-style.project-settings.v1"},
+    "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "project_paths": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "comment_policy": {
+      "enum": ["preserve-in-drafts", "no-comments"],
+      "description": "preserve-in-drafts is the default of writing-style-settings.md: comment out superseded source in working drafts, and keep no comments in a camera-ready or submission source. no-comments keeps no comments in any version of the source and deletes superseded text, relying on version control."
+    },
+    "comment_policy_source": {
+      "enum": ["user", "default"],
+      "description": "Use user for an explicit choice. Only preserve-in-drafts can be a default."
+    },
+    "overrides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["requirement", "change", "authority", "scope", "reason", "approved_by", "date"],
+        "additionalProperties": false,
+        "properties": {
+          "requirement": {"type": "string", "description": "The changed rule, as a requirement id such as WS-MATH-0001 or as a document and section such as math-manuscript-style.md#sections-and-preliminaries."},
+          "change": {"type": "string"},
+          "authority": {"type": "string", "description": "What authorizes the change, such as the user's request."},
+          "scope": {"type": "string"},
+          "reason": {"type": "string"},
+          "approved_by": {"type": "string"},
+          "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+        }
+      }
+    },
+    "updated": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "notes": {"type": "string"}
+  }
+}

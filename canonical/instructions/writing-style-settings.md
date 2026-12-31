@@ -25,6 +25,38 @@ Apply writing instructions in this order:
 
 Persisted but unapproved session candidates are not active policy.
 
+## Project Settings
+
+At the user's request, a project may change a default or make an exception to
+a rule of this policy or its overlays. For example, the user may ask to
+emphasize a term both in the overview and at its formal definition, or to keep
+a co-author's italic run-in labels in a proof overview.
+
+Check the project's authorized settings before writing. A project preference
+for how to handle LaTeX comments and superseded text applies to working
+drafts. It is separate from the writing strategy for a document or section.
+
+When drafting or substantively revising LaTeX source, if both choices are
+missing and the workflow calls for a strategy choice, invite a comment
+preference in the same open question. Wait for the strategy alone. A missing
+comment preference never delays writing. Apply `preserve-in-drafts` by default.
+Use `no-comments` only with the user's explicit approval. Do not ask about
+draft comments for other formats, review alone, compilation or mechanical edits.
+
+Record a requested exception with the affected rule, authority, reason,
+approver, scope and date. A recorded setting is a project instruction under
+item 1 of Precedence, and a later instruction from the user takes precedence
+over it. Keep a section-specific change scoped to that section.
+
+When authorized, keep one JSON file per project outside the manuscript
+repository under `~/.local/share/ai-agents-skills/writing-projects/` or
+`%LOCALAPPDATA%\ai-agents-skills\writing-projects\` on Windows. Otherwise keep
+the settings in session context. Validate the record against
+`project-settings.schema.json` beside this installed policy. The repository
+source is `canonical/schemas/writing-style/project-settings.schema.json`.
+Use `comment_policy_source` of `user` for an explicit choice and `default`
+for the fallback. Preserve other recorded settings.
+
 ## Activation
 
 Every writing-producing workflow must identify the active style profile before
@@ -139,6 +171,17 @@ disturb. Give the follow-up edits for each consequence, so the whole change
 can be approved at once. If a change has no such consequences, say so and say
 what was checked.
 
+When proposing a wording change, show the whole paragraph with the change
+applied, not only the changed sentence: a sentence is judged in its context.
+
+In a document with several authors, check who wrote a passage before editing
+it, with `git blame` for text tracked in Git or the corresponding command for
+text tracked in another version-control system. Correct only the faulty part
+of a mathematical, logical or grammatical error when the correction preserves
+the claim. Even for a suspected error, get the user's explicit approval before
+changing a frozen claim, hypothesis, conclusion, scope or caveat. Any other
+edit to another author's text also needs the user's approval.
+
 ## Claim And Evidence Discipline
 
 Keep claims separate from evidence, assumptions, caveats, and open gaps. Do not
@@ -153,6 +196,12 @@ unsupported claim, together with every change to a caveat or support mapping.
 Remove unsupported additions or obtain explicit acceptance for them. A revision
 is not ready until its caveats and limitations still match the intended
 argument and the claim-level changes are visible.
+
+Do not present a proposal without clear, concrete evidence. Support every
+proposed change, and every claim in a review, report, or reply, with a verbatim
+quotation identified by its line or page, a receipt, or command output, for
+example the exact text to be changed and the text that motivates the change.
+Treat any unsupported claim as unverified.
 
 Purely mechanical edits that cannot alter a claim, such as correcting a typo or
 normalizing whitespace, do not require a claim ledger.
@@ -181,6 +230,26 @@ role briefly.
 Do not end a sentence with a clause that comments on its content instead of
 adding to it, such as ", highlighting the importance of ...". State the
 specific consequence, or drop the clause.
+
+Make every sentence add something. Cut a sentence that only restates the one
+before it, and a sentence that neither supports the argument, states the role
+of a statement, nor helps the reader to the next step. Do not introduce a
+concept and then introduce it again in other words. When two phrasings are
+equally precise, use the shorter.
+
+Prefer verbs to nominalizations: "we prove", not "we provide a proof of"; "the
+algorithm runs in", not "the running time of the algorithm is". Do not put
+"very" or "quite" before a technical adjective.
+
+Do not begin a sentence with a bare "This" as its subject; name what it refers
+to, as in "This lemma", "This construction", or "This bound". The closing
+formula "This completes the proof." is the one exception.
+
+Use at most one hedge in a sentence: "it is not hard to see that one can
+readily verify that ..." stacks two.
+
+Do not restate in words what a formula beside it already says, and do not open
+two consecutive sentences with the same word.
 
 ## Reuse Before Inventing
 
@@ -226,6 +295,10 @@ sentence gives the same meaning. Standard discipline-specific setup or reminder
 openings, such as "Let ... be ...", "Suppose ...", "Assume ...", and
 "Recall ...", are allowed when they are the clearest form.
 
+In particular, do not open a sentence with "Write"; prefer "Let ..." or a
+declarative sentence, and use "Set", "Denote", or "Observe that" only when no
+declarative sentence is as concise.
+
 ## Formatting Defaults
 
 Use formatting only when it helps scan or verify the content. Keep lists
@@ -263,6 +336,12 @@ source carries no LaTeX comments, not even preserved superseded text: before
 delivering such a source, remove the comments, and rely on version control to
 keep the earlier text.
 
+Only an explicit `no-comments` choice under Project Settings permits removing
+draft comments and deleting superseded source as a matter of course. In that
+case, rely on version control for the earlier text. The rule
+for camera-ready and submission sources does not change. A `%` that only ends a
+line to suppress a space is not a comment for these rules.
+
 Author-note and to-do macros count as comments here. Before delivering such a
 source, remove each note together with its macro call rather than only
 switching the macro off, and check the compiled PDF for leftover notes. A macro
@@ -279,6 +358,11 @@ remainder when doing so is safe.
 
 State material assumptions, unchecked evidence, and blocked inspection. Use
 `incomplete analysis` when material scope remains uninspected.
+
+When reporting a problem in the source of a typeset document, check the latest
+PDF the user has received, and label the problem as visible in that PDF or as
+source-only. For a visible problem, give the page and the margin line number;
+if the PDF has no line numbers, say so and give the page.
 
 ## Session Updates
 

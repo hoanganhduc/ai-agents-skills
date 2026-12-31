@@ -38,6 +38,7 @@ from .runtime import RUNTIME_SOURCE_ROOT, build_runtime_actions
 from .state import artifact_signature, load_state, sha256_file, sha256_text, signatures_match
 
 
+WRITING_SCHEMA = REPO_ROOT / "canonical" / "schemas" / "writing-style" / "project-settings.schema.json"
 WRITING_DOCS = (
     "writing-style-settings",
     "math-manuscript-style",
@@ -309,20 +310,31 @@ def build_plan(
         for agent in agents:
             if not artifact_supported_by_agent(artifact_type, spec, agent):
                 continue
-            actions.append(
-                artifact_action(
-                    root=root,
-                    agent=agent,
-                    artifact_type=artifact_type,
-                    name=name,
-                    spec=spec,
-                    skill_specs=skill_specs,
-                    skill_actions=skill_actions,
-                    adopt=adopt,
-                    backup_replace=backup_replace,
-                    state=state,
-                )
+            action = artifact_action(
+                root=root,
+                agent=agent,
+                artifact_type=artifact_type,
+                name=name,
+                spec=spec,
+                skill_specs=skill_specs,
+                skill_actions=skill_actions,
+                adopt=adopt,
+                backup_replace=backup_replace,
+                state=state,
             )
+            # A skipped or adopted policy keeps its own content and dependencies.
+            if (
+                action.get("artifact_id") == "instruction-doc:writing-style-settings"
+                and action["operation"] in {"create", "update", "noop", "backup-replace"}
+            ):
+                schema = writing_schema_action(action, state, backup_replace)
+                if schema["operation"] == "skip":
+                    action.update(
+                        operation="skip", classification="blocked",
+                        reason="project settings schema unavailable at " + schema["path"],
+                    )
+                actions.append(schema)
+            actions.append(action)
     router_actions = writing_router_actions(root, manifests, agents, actions, state)
     actions = [
         *[action for action in router_actions if action.get("router_phase") == "pre"],
@@ -1626,6 +1638,26 @@ def artifact_action(
     return action
 
 
+def writing_schema_action(
+    policy: dict[str, Any], state: dict[str, Any], backup_replace: bool,
+) -> dict[str, Any]:
+    # The artifact ID selects both files for rollback and uninstall. Their
+    # paths give each a separate signature and backup in installer state.
+    path = Path(policy["path"]).with_name(WRITING_SCHEMA.name)
+    previous = managed_state_artifact_for(
+        state, agent=policy["agent"], path=path, artifact_type="instruction-doc",
+        artifact_id=policy["artifact_id"],
+    )
+    schema = classify_file_action(
+        agent=policy["agent"], skill=policy["skill"], path=path,
+        content=WRITING_SCHEMA.read_text(encoding="utf-8"), artifact_type="instruction-doc",
+        adopt=False, backup_replace=backup_replace, previous_state_artifact=previous,
+        preserve_managed_drift=True,
+    )
+    schema.update(artifact_id=policy["artifact_id"], artifact_name=WRITING_SCHEMA.stem)
+    return schema
+
+
 def writing_document_ids() -> set[tuple[str, str]]:
     return {("instruction-doc", name) for name in WRITING_DOCS}
 
@@ -1641,14 +1673,23 @@ def writing_doc_expected(
     return path, content, sha256_text(content)
 
 
+def expected_writing_files(
+    manifests: dict[str, Any], target: AgentTarget,
+) -> dict[str, tuple[Path, str, str]]:
+    expected = {name: writing_doc_expected(manifests, target, name) for name in WRITING_DOCS}
+    policy_path = expected["writing-style-settings"][0]
+    schema = WRITING_SCHEMA.read_text(encoding="utf-8")
+    expected[WRITING_SCHEMA.stem] = (policy_path.with_name(WRITING_SCHEMA.name), schema, sha256_text(schema))
+    return expected
+
+
 def projected_writing_docs_are_exact(
     manifests: dict[str, Any],
     target: AgentTarget,
     actions: list[dict[str, Any]],
 ) -> bool:
     active_operations = {"create", "update", "noop", "backup-replace", "migrate-install"}
-    for name in WRITING_DOCS:
-        path, _, expected_hash = writing_doc_expected(manifests, target, name)
+    for name, (path, _, expected_hash) in expected_writing_files(manifests, target).items():
         expected_path = os.path.normcase(os.path.abspath(path))
         action = next(
             (
@@ -1807,8 +1848,8 @@ def writing_document_mutation_planned(
 ) -> bool:
     mutating = {"create", "update", "backup-replace", "migrate-install"}
     expected_paths = {
-        os.path.normcase(os.path.abspath(writing_doc_expected(manifests, target, name)[0]))
-        for name in WRITING_DOCS
+        os.path.normcase(os.path.abspath(path))
+        for path, _, _ in expected_writing_files(manifests, target).values()
     }
     return any(
         action.get("agent") == target.name
@@ -2345,7 +2386,9 @@ def classify_file_action(
                     classification = "conflict"
                     operation = "skip"
                     reason = "managed target changed since install"
-            elif MANAGED_MARKER in current:
+            elif MANAGED_MARKER in current and not (
+                artifact_type == "instruction-doc" and path.name == WRITING_SCHEMA.name
+            ):
                 classification = "managed"
                 operation = "update"
             elif previous_state_artifact is not None:
