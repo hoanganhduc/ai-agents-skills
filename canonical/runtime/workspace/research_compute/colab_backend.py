@@ -39,6 +39,10 @@ def _error_code(raw: bytes, status: int) -> str:
                  "UNAUTHENTICATED", "RESOURCE_EXHAUSTED", "NOT_FOUND", "DEADLINE_EXCEEDED", "UNAVAILABLE"):
         if code.encode("ascii") in raw:
             return code
+    # The MCP endpoint reports a missing runtime as an HTTP 200 JSON-RPC result marked isError
+    # with a plain message and no code. Without this, reconciling a lost create never ends.
+    if b"Requested entity was not found" in raw:
+        return "NOT_FOUND"
     return {401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND",
             409: "ALREADY_EXISTS", 429: "RESOURCE_EXHAUSTED", 504: "DEADLINE_EXCEEDED",
             502: "UNAVAILABLE", 503: "UNAVAILABLE"}.get(status, "PROVIDER_ERROR")

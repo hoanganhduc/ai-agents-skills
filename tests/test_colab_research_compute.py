@@ -196,6 +196,15 @@ class PortableInputLimits(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "linux", "the Colab controller is Linux-only")
+class ProviderErrorCodes(unittest.TestCase):
+    def test_plain_not_found_result_counts_as_not_found(self):
+        # A missing runtime comes back as HTTP 200 with a JSON-RPC result marked isError.
+        raw = json.dumps({"jsonrpc": "2.0", "id": "x", "result": {"isError": True, "content": [
+            {"type": "text", "text": "Requested entity was not found."}]}}).encode()
+        self.assertEqual(backend._error_code(raw, 200), "NOT_FOUND")
+        self.assertEqual(backend._error_code(b'{"result": {"isError": true}}', 200), "PROVIDER_ERROR")
+
+
 class ColabCase(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
