@@ -541,7 +541,8 @@ class PackagedGroupTests(unittest.TestCase):
             "Bash(sudo npm install -g *)",
             "Bash(sudo apt-get install *)",
             "Bash(cargo uninstall *)",
-            "Bash(systemctl *)",
+            "Bash(systemctl start *)",
+            "Bash(systemctl --user stop *)",
             "Bash(crontab *)",
             "Bash(at *)",
             "Edit(~/.claude/settings.json)",
@@ -1149,12 +1150,43 @@ class RuntimeInstallGateTests(unittest.TestCase):
         self.assertEqual({row["classification"] for row in rows}, {"candidate"})
 
     def test_rendered_outputs_hold_no_persistence_marker(self) -> None:
-        # The renderers live in runtime text, so their fixed strings are gated too.
+        # The renderers live in runtime text, so their fixed strings are gated too. The one exception is the ask
+        # rules of the "background processes and schedules" group, which guard against these very commands: a marker
+        # may appear only in a line that one of those rules renders to.
+        markers = ("crontab -", " crontab ", "systemctl enable", "launchctl load")
+        groups = SC.load_action_groups()
+        self.assertEqual(sum(group["id"] == "background-schedules" for group in groups), 1)
+        # The same groups, with the background group reduced to one command that renders no marker.
+        reduced = [dict(group, commands=[["disown"]]) if group["id"] == "background-schedules" else group
+                   for group in groups]
+
+        def lines(value: object) -> list[str]:
+            if isinstance(value, dict):
+                return [line for item in value.values() for line in lines(item)]
+            if isinstance(value, (list, tuple)):
+                return [line for item in value for line in lines(item)]
+            return str(value).splitlines()
+
         for agent in SC.RULE_AGENTS:
-            text = json.dumps(SC.render_host_rules(agent, HOME), default=str)
+            without = set(lines(SC.render_host_rules(agent, HOME, groups=reduced)))
+            guards = {line for line in lines(SC.render_host_rules(agent, HOME, groups=groups))
+                      if line not in without and any(marker in line.lower() for marker in markers)}
             with self.subTest(agent=agent):
-                for marker in ("crontab -", " crontab ", "systemctl enable", "launchctl load"):
-                    self.assertNotIn(marker, text.lower())
+                for line in lines(SC.render_host_rules(agent, HOME)):
+                    if line not in guards:
+                        for marker in markers:
+                            self.assertNotIn(marker, line.lower())
+
+    def test_systemctl_asks_only_for_state_changing_subcommands(self) -> None:
+        # Read-only calls (list-units, status, show, is-active) do not ask; changes to units or the system do.
+        rules = SC.render_host_rules("claude", HOME, platform="linux")["rules"]
+        for expected in ("Bash(systemctl start *)", "Bash(systemctl enable *)", "Bash(systemctl daemon-reload *)",
+                         "Bash(systemctl --user stop *)", "Bash(systemctl --user mask *)"):
+            self.assertIn(expected, rules)
+        for absent in ("Bash(systemctl *)", "Bash(systemctl list-units *)", "Bash(systemctl status *)",
+                       "Bash(systemctl --user show *)", "Bash(systemctl is-active *)"):
+            self.assertNotIn(absent, rules)
+        self.assertEqual(sum(rule.startswith("Bash(systemctl ") for rule in rules), 82)
 
     def test_manifests_declare_a_runtime_backed_skill(self) -> None:
         skills = self.manifests["skills"]["skills"]

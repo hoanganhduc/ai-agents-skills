@@ -99,7 +99,10 @@ start without being asked, plus subagents and workflows that nobody called for:
    writes to a Zotero or Calibre library.
 3. Installing or removing software.
 4. Long-running background processes and schedules: `nohup`, `setsid`,
-   `disown`, `systemctl`, `launchctl`, `crontab`, `at`.
+   `disown`, the `systemctl` subcommands that change units or the system (`start`,
+   `stop`, `enable`, `disable`, `mask`, `kill`, `daemon-reload`, `reboot` and
+   the like, with or without `--user`), `launchctl`, `crontab`, `at`. Read-only
+   `systemctl` calls (`status`, `list-units`, `show`) are not in the group.
 5. Agent configuration: settings, hooks, permissions and instruction files in an
    agent home or in a project, and the `ai-agents-skills` installer's `--apply`.
 6. Task and plan files: `TASKS.md`, `TODO.md`, files under `tasks/`, and plan
@@ -283,8 +286,11 @@ What the rules do not do:
     a path under the home folder, because how they match a Windows path is
     unverified. On native Windows, Claude needs `PowerShell(...)` rules, which
     are not written.
+- A `systemctl` rule names the subcommand right after `systemctl` or
+  `systemctl --user`: with another option before the subcommand
+  (`systemctl --no-block stop`), no rule asks.
 - Some rules ask more than the group needs: `gh release list` and `view`,
-  `git clean -n`, the read-only forms of `crontab` and `systemctl`, `--dry-run`
+  `git clean -n`, the read-only forms of `crontab`, `--dry-run`
   of the e-mail command, every `python3 -m installer.ai_agents_skills` call
   (plans and checks included), the installer's `make` and `bootstrap.sh`
   targets run as a dry run, and, on Grok, a longer word after a command prefix
